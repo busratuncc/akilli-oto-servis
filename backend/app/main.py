@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import work_order_review
+from app import speech_evaluation, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 
@@ -422,7 +422,7 @@ def deposit_state(record: models.Estimate) -> schemas.DepositState:
     if record.deposit_required == 0:
         return "not_required"
     if record.deposit is not None:
-        return "paid"
+        return "refunded" if record.deposit.refund else "paid"
     if record.status != "approved":
         return "awaiting_approval"
     return "expired" if estimate.is_expired(record.deposit_due_at) else "awaiting_payment"
@@ -454,22 +454,61 @@ def check_repair_appointment(
         require_repair_clearance(work_order_estimate(order.id, db))
 
 
+def has_pending_extra(record: models.Estimate) -> bool:
+    return any(item.status == "pending" for item in record.extras)
+
+
+def can_request_extra(record: models.Estimate) -> bool:
+    return (
+        record.status in {"approved", "converted"}
+        and deposit_state(record) == "paid"
+        and record.work_order.status != "cancelled"
+        and not record.work_order.delivered_at
+        and not has_pending_extra(record)
+    )
+
+
+def can_refund_deposit(record: models.Estimate) -> bool:
+    invoice = record.converted_invoice
+    return (
+        record.status in {"approved", "converted"}
+        and record.deposit is not None
+        and record.deposit.method == "test_card"
+        and record.deposit.refund is None
+        and not record.work_order.delivered_at
+        and (invoice is None or (
+            invoice.status != "cancelled" and all(payment.id == record.deposit.id for payment in invoice.payments)
+        ))
+    )
+
+
+def revised_estimate_total(record: models.Estimate) -> Decimal:
+    return record.total_amount + sum(
+        (extra.charged_amount for extra in record.extras if extra.status == "approved"), Decimal("0")
+    )
+
+
 def estimate_payment_summary(record: models.Estimate) -> dict:
-    paid = record.deposit.amount if record.deposit else Decimal("0")
-    balance = finance.money(record.total_amount - paid)
+    paid = record.deposit.amount if record.deposit and not record.deposit.refund else Decimal("0")
+    revised_total = revised_estimate_total(record)
+    balance = finance.money(revised_total - paid)
     available = False
     if record.converted_invoice_id:
         invoice = record.converted_invoice
         if invoice and invoice.status != "cancelled":
             balance = finance.balance_due(invoice)
-            available = record.work_order.status == "completed" and balance > 0
+            available = record.work_order.status == "completed" and balance > 0 and not has_pending_extra(record)
     return {
         "deposit_required": record.deposit_required,
         "deposit_paid": paid,
         "deposit_state": deposit_state(record),
         "deposit_due_at": record.deposit_due_at,
-        "balance_due": balance,
+        "balance_due": Decimal("0.00") if record.status == "cancelled" else balance,
         "balance_payment_available": available,
+        "revised_total": revised_total,
+        "extras": [schemas.EstimateExtraRead.model_validate(item) for item in record.extras],
+        "refund": schemas.DepositRefundRead.model_validate(record.deposit.refund)
+        if record.deposit and record.deposit.refund else None,
     }
 
 
@@ -494,6 +533,8 @@ def estimate_read(estimate_record: models.Estimate) -> schemas.EstimateRead:
         response_note=estimate_record.response_note,
         created_at=estimate_record.created_at,
         updated_at=estimate_record.updated_at,
+        can_request_extra=can_request_extra(estimate_record),
+        can_refund_deposit=can_refund_deposit(estimate_record),
         line_items=[
             schemas.EstimateLineRead.model_validate(item) for item in estimate_record.line_items
         ],
@@ -576,6 +617,56 @@ def estimate_display_status(record: models.Estimate) -> str:
     return record.status
 
 
+def require_no_pending_extra(db: Session, invoice_id: uuid.UUID) -> None:
+    pending = db.scalar(
+        select(models.EstimateExtra.id)
+        .join(models.Estimate, models.Estimate.id == models.EstimateExtra.estimate_id)
+        .where(models.Estimate.converted_invoice_id == invoice_id, models.EstimateExtra.status == "pending")
+        .limit(1)
+    )
+    if pending:
+        raise HTTPException(status_code=409, detail="Ek masraf kararı tamamlanmadan tahsilat veya teslim yapılamaz")
+
+
+def apply_invoice_stock(
+    db: Session, invoice: models.Invoice, items: list[schemas.InvoiceLineCreate]
+) -> int:
+    part_requirements: dict[uuid.UUID, Decimal] = {}
+    for item in items:
+        if item.inventory_part_id is None:
+            continue
+        if item.item_type != "part":
+            raise HTTPException(status_code=422, detail="Stok parçası yalnızca parça kalemine bağlanabilir")
+        part_id = item.inventory_part_id
+        part_requirements[part_id] = part_requirements.get(part_id, Decimal("0")) + item.quantity
+    if not part_requirements:
+        return 0
+    parts = db.scalars(
+        select(models.InventoryPart)
+        .where(
+            models.InventoryPart.owner_id == invoice.owner_id,
+            models.InventoryPart.active.is_(True),
+            models.InventoryPart.id.in_(part_requirements),
+        )
+        .order_by(models.InventoryPart.id)
+        .with_for_update()
+    ).all()
+    if len(parts) != len(part_requirements):
+        raise HTTPException(status_code=404, detail="Faturadaki stok parçalarından biri bulunamadı")
+    for part in parts:
+        try:
+            delta, balance = inventory.apply_movement(part.stock_quantity, "invoice_sale", part_requirements[part.id])
+        except inventory.InsufficientStockError as exc:
+            raise HTTPException(status_code=409, detail=f"{part.name} için stok yetersiz") from exc
+        part.stock_quantity = balance
+        db.add(models.StockMovement(
+            part_id=part.id, created_by_id=invoice.owner_id, movement_type="invoice_sale",
+            quantity_delta=delta, balance_after=balance, reference_type="invoice",
+            reference_id=invoice.id, notes=invoice.invoice_number,
+        ))
+    return len(parts)
+
+
 def build_invoice_record(
     *,
     work_order: models.WorkOrder,
@@ -585,54 +676,6 @@ def build_invoice_record(
 ) -> tuple[models.Invoice, int]:
     if db.scalar(select(models.Invoice.id).where(models.Invoice.work_order_id == work_order.id)):
         raise HTTPException(status_code=409, detail="Bu iş emri için zaten fatura oluşturulmuş")
-
-    part_requirements: dict[uuid.UUID, Decimal] = {}
-    for item in payload.line_items:
-        if item.inventory_part_id is None:
-            continue
-        if item.item_type != "part":
-            raise HTTPException(
-                status_code=422,
-                detail="Stok parçası yalnızca parça türündeki fatura kalemine bağlanabilir",
-            )
-        part_requirements[item.inventory_part_id] = (
-            part_requirements.get(item.inventory_part_id, Decimal("0")) + item.quantity
-        )
-
-    stock_parts: dict[uuid.UUID, models.InventoryPart] = {}
-    stock_updates: dict[uuid.UUID, tuple[Decimal, Decimal]] = {}
-    if part_requirements:
-        locked_parts = list(
-            db.scalars(
-                select(models.InventoryPart)
-                .where(
-                    models.InventoryPart.owner_id == user_id,
-                    models.InventoryPart.active.is_(True),
-                    models.InventoryPart.id.in_(part_requirements),
-                )
-                .order_by(models.InventoryPart.id)
-                .with_for_update()
-            ).all()
-        )
-        stock_parts = {part.id: part for part in locked_parts}
-        if len(stock_parts) != len(part_requirements):
-            raise HTTPException(status_code=404, detail="Faturadaki stok parçalarından biri bulunamadı")
-        for part_id, required in part_requirements.items():
-            part = stock_parts[part_id]
-            try:
-                stock_updates[part_id] = inventory.apply_movement(
-                    part.stock_quantity,
-                    "invoice_sale",
-                    required,
-                )
-            except inventory.InsufficientStockError as exc:
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        f"{part.name} için stok yetersiz. "
-                        f"Gerekli: {required}, mevcut: {part.stock_quantity} {part.unit}"
-                    ),
-                ) from exc
 
     try:
         line_totals, subtotal, tax_amount, total_amount = finance.calculate_invoice(
@@ -669,22 +712,7 @@ def build_invoice_record(
         ],
     )
     db.add(invoice)
-    for part_id, (delta, balance) in stock_updates.items():
-        part = stock_parts[part_id]
-        part.stock_quantity = balance
-        db.add(
-            models.StockMovement(
-                part_id=part.id,
-                created_by_id=user_id,
-                movement_type="invoice_sale",
-                quantity_delta=delta,
-                balance_after=balance,
-                reference_type="invoice",
-                reference_id=invoice.id,
-                notes=invoice.invoice_number,
-            )
-        )
-    return invoice, len(stock_updates)
+    return invoice, apply_invoice_stock(db, invoice, payload.line_items)
 
 
 def validate_estimate_payload(
@@ -1214,6 +1242,10 @@ def update_work_order(
     new_status = update_data.get("status", work_order.status)
     if work_order.delivered_at and new_status != work_order.status:
         raise HTTPException(status_code=409, detail="Teslim edilen iş emrinin durumu değiştirilemez")
+    if work_order.status == "cancelled" and new_status != "cancelled":
+        previous_estimate = work_order_estimate(work_order.id, db)
+        if previous_estimate and previous_estimate.deposit and previous_estimate.deposit.refund:
+            raise HTTPException(status_code=409, detail="Kapora iadesiyle iptal edilen iş emri yeniden açılamaz")
     starts_work = new_status != work_order.status and new_status in {"repairing", "waiting_parts", "completed"}
     assigns_technician = (
         update_data.get("technician_id") is not None
@@ -1293,6 +1325,7 @@ def deliver_work_order(
     if invoice_id is None:
         raise HTTPException(status_code=409, detail="Teslimden önce faturayı oluşturun")
     invoice = get_invoice_or_404(invoice_id, user_id, db, lock_for_update=True)
+    require_no_pending_extra(db, invoice.id)
     if invoice.status == "cancelled" or finance.balance_due(invoice) > 0:
         raise HTTPException(status_code=409, detail="Kalan fatura bakiyesi ödenmeden araç teslim edilemez")
     order.delivered_at = datetime.now(timezone.utc)
@@ -1586,6 +1619,7 @@ def record_payment(
     )
     if invoice.status == "cancelled":
         raise HTTPException(status_code=409, detail="İptal edilmiş faturaya ödeme eklenemez")
+    require_no_pending_extra(db, invoice.id)
     remaining = finance.balance_due(invoice)
     amount = finance.money(payload.amount)
     if amount > remaining:
@@ -1641,6 +1675,7 @@ def start_test_card_payment(
     )
     if invoice.status == "cancelled":
         raise HTTPException(status_code=409, detail="İptal edilmiş fatura ödenemez")
+    require_no_pending_extra(db, invoice.id)
     amount = finance.money(payload.amount)
     remaining = finance.balance_due(invoice)
     if amount > remaining:
@@ -1790,6 +1825,7 @@ def verify_test_card_challenge(
         db,
         lock_for_update=True,
     )
+    require_no_pending_extra(db, invoice.id)
     remaining = finance.balance_due(invoice)
     if invoice.status == "cancelled" or challenge.amount > remaining:
         challenge.status = "failed"
@@ -1855,7 +1891,11 @@ def finance_summary(request: Request, db: Session = Depends(get_db)) -> schemas.
     unapplied_deposits = db.scalar(
         select(func.coalesce(func.sum(models.Payment.amount), 0))
         .join(models.Estimate, models.Estimate.id == models.Payment.estimate_id)
-        .where(models.Estimate.owner_id == request.state.user.id, models.Payment.invoice_id.is_(None))
+        .outerjoin(models.DepositRefund, models.DepositRefund.payment_id == models.Payment.id)
+        .where(
+            models.Estimate.owner_id == request.state.user.id, models.Payment.invoice_id.is_(None),
+            models.DepositRefund.id.is_(None),
+        )
     )
     today = date.today()
     return schemas.FinanceSummary(
@@ -2004,6 +2044,52 @@ async def transcribe_audio(
         await audio.close()
         if not retain_audio:
             target.unlink(missing_ok=True)
+
+
+@app.get(f"{settings.api_prefix}/speech-evaluations", response_model=list[schemas.SpeechEvaluationRead])
+def list_speech_evaluations(request: Request, db: Session = Depends(get_db)):
+    return db.scalars(
+        select(models.SpeechEvaluation)
+        .where(models.SpeechEvaluation.owner_id == request.state.user.id)
+        .order_by(models.SpeechEvaluation.created_at.desc(), models.SpeechEvaluation.id.desc())
+    ).all()
+
+
+@app.post(
+    f"{settings.api_prefix}/speech-evaluations",
+    response_model=schemas.SpeechEvaluationRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def save_speech_evaluation(
+    payload: schemas.SpeechEvaluationCreate, request: Request, db: Session = Depends(get_db)
+):
+    try:
+        metrics = speech_evaluation.measure(payload.reference, payload.transcript)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not payload.sample_label.strip():
+        raise HTTPException(status_code=422, detail="Örnek adı boş olamaz")
+    corrected_fields = None
+    values = payload.model_dump()
+    values["sample_label"] = payload.sample_label.strip()
+    if payload.work_order_id:
+        order = get_work_order_or_404(payload.work_order_id, request.state.user.id, db)
+        draft = work_order_review.first_extraction(db, order.id)
+        revision = db.scalar(work_order_review.revision_query(draft.id).limit(1)) if draft else None
+        if not order.approved_by_mechanic or revision is None:
+            raise HTTPException(status_code=409, detail="İş emrinde kayıtlı bir usta onayı bulunmalı")
+        if draft.raw_text.strip() != payload.transcript.strip():
+            raise HTTPException(status_code=422, detail="İş emrinin ilk taslağı bu otomatik metinle eşleşmiyor")
+        before = work_order_review.draft_fields(draft.extracted_json).model_dump()
+        corrected_fields = [field for field, value in before.items() if value != revision.verified_fields.get(field)]
+        values["provider"] = "saved-transcript"
+    entry = models.SpeechEvaluation(
+        **values, owner_id=request.state.user.id, metrics=metrics, corrected_fields=corrected_fields
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    return entry
 
 
 @app.post(
@@ -3128,8 +3214,11 @@ def public_estimate_decision(
         estimate_record.responded_at = datetime.now(timezone.utc)
         estimate_record.response_note = payload.note.strip() if payload.note else None
         if payload.decision == "approved" and estimate_record.deposit_required > 0:
+            expires_at = estimate_record.approval_expires_at
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
             estimate_record.deposit_due_at = min(
-                estimate_record.responded_at + timedelta(hours=24), estimate_record.approval_expires_at
+                estimate_record.responded_at + timedelta(hours=24), expires_at
             )
         other_active = list(
             db.scalars(
@@ -3222,6 +3311,7 @@ def customer_payment_target(
     if record.status != "converted" or record.work_order.status != "completed" or not record.converted_invoice_id:
         raise HTTPException(status_code=409, detail="Kalan tutar, onarım tamamlandıktan ve fatura oluşturulduktan sonra ödenebilir")
     invoice = get_invoice_or_404(record.converted_invoice_id, record.owner_id, db, lock_for_update=True)
+    require_no_pending_extra(db, invoice.id)
     balance = finance.balance_due(invoice)
     if invoice.status == "cancelled" or balance <= 0:
         raise HTTPException(status_code=409, detail="Ödenebilir fatura bakiyesi bulunamadı")
@@ -3241,6 +3331,8 @@ def start_customer_payment(
     record = public_estimate_or_404(estimate_id, payload.token, db, lock_for_update=True)
     invoice, amount, deadline = customer_payment_target(record, payload.stage, db)
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.test_3d_expiry_minutes)
+    if deadline is not None:
+        expires_at = min(expires_at, deadline if deadline.tzinfo else deadline.replace(tzinfo=timezone.utc))
     raw_token, hashed_token = test_bank.create_token()
     challenge = models.CardPaymentChallenge(
         owner_id=record.owner_id,
@@ -3249,7 +3341,7 @@ def start_customer_payment(
         token_hash=hashed_token,
         amount=amount,
         card_last4="4242",
-        expires_at=min(expires_at, deadline) if deadline else expires_at,
+        expires_at=expires_at,
     )
     db.add(challenge)
     db.flush()
@@ -3377,6 +3469,210 @@ def verify_customer_payment(
 
 
 @app.post(
+    f"{settings.api_prefix}/estimates/{{estimate_id}}/extras",
+    response_model=schemas.EstimateRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def request_estimate_extra(
+    estimate_id: uuid.UUID, payload: schemas.EstimateExtraCreate,
+    request: Request, db: Session = Depends(get_db),
+):
+    user_id = request.state.user.id
+    record = get_estimate_or_404(estimate_id, user_id, db, lock_for_update=True)
+    if not can_request_extra(record):
+        raise HTTPException(status_code=409, detail="Ek masraf için ödenmiş kapora ve açık bir iş emri gerekir")
+    approved = [item for item in record.extras if item.status == "approved"]
+    if len(record.line_items) + len(approved) >= 100:
+        raise HTTPException(status_code=409, detail="Teklif en fazla 100 onaylı kalem içerebilir")
+    description, reason = payload.description.strip(), payload.reason.strip()
+    if len(description) < 2 or len(reason) < 3:
+        raise HTTPException(status_code=422, detail="Ek masraf açıklaması ve gerekçesi gerekli")
+    line_total = finance.money(payload.quantity * payload.unit_price)
+    if not 0 < line_total <= 100_000_000:
+        raise HTTPException(status_code=422, detail="Ek masraf tutarı izin verilen aralıkta olmalı")
+    if payload.inventory_part_id:
+        part = get_inventory_part_or_404(payload.inventory_part_id, user_id, db)
+        if payload.item_type != "part" or not part.active:
+            raise HTTPException(status_code=422, detail="Etkin bir stok parçası seçin")
+    if record.converted_invoice_id:
+        invoice = get_invoice_or_404(record.converted_invoice_id, user_id, db, lock_for_update=True)
+        if invoice.status == "cancelled":
+            raise HTTPException(status_code=409, detail="İptal edilmiş fatura güncellenemez")
+    taxable = record.subtotal - record.discount_amount + sum(item.line_total for item in approved)
+    new_tax = finance.money((taxable + line_total) * record.tax_rate / 100)
+    old_tax = finance.money(taxable * record.tax_rate / 100)
+    charged_amount = line_total + new_tax - old_tax
+    if revised_estimate_total(record) + charged_amount > Decimal("9999999999.99"):
+        raise HTTPException(status_code=422, detail="Yeni teklif toplamı izin verilen tutarı aşıyor")
+    extra = models.EstimateExtra(
+        item_type=payload.item_type, inventory_part_id=payload.inventory_part_id,
+        description=description, reason=reason, quantity=payload.quantity, unit_price=payload.unit_price,
+        line_total=line_total, charged_amount=charged_amount, status="pending",
+    )
+    record.extras.append(extra)
+    db.flush()
+    auth.add_audit_event(
+        db, user_id, "estimate.extra_requested", entity_type="estimate_extra", entity_id=extra.id,
+        event_data={"estimate_number": record.estimate_number, "amount": str(charged_amount)},
+    )
+    db.commit()
+    return estimate_read(record)
+
+
+def find_extra(record: models.Estimate, extra_id: uuid.UUID) -> models.EstimateExtra:
+    for item in record.extras:
+        if item.id == extra_id:
+            return item
+    raise HTTPException(status_code=404, detail="Ek masraf kaydı bulunamadı")
+
+
+@app.post(
+    f"{settings.api_prefix}/estimates/{{estimate_id}}/extras/{{extra_id}}/withdraw",
+    response_model=schemas.EstimateRead,
+)
+def withdraw_estimate_extra(
+    estimate_id: uuid.UUID, extra_id: uuid.UUID, request: Request, db: Session = Depends(get_db)
+):
+    user_id = request.state.user.id
+    record = get_estimate_or_404(estimate_id, user_id, db, lock_for_update=True)
+    extra = find_extra(record, extra_id)
+    if extra.status not in {"pending", "withdrawn"}:
+        raise HTTPException(status_code=409, detail="Yalnızca karar bekleyen ek masraf geri çekilebilir")
+    if extra.status == "pending":
+        extra.status = "withdrawn"
+        extra.decided_at = datetime.now(timezone.utc)
+        auth.add_audit_event(db, user_id, "estimate.extra_withdrawn", entity_type="estimate_extra", entity_id=extra.id)
+        db.commit()
+    return estimate_read(record)
+
+
+@app.post(
+    f"{settings.api_prefix}/public/estimates/{{estimate_id}}/extras/{{extra_id}}/decision",
+    response_model=schemas.EstimatePublicRead,
+)
+def decide_estimate_extra(
+    estimate_id: uuid.UUID, extra_id: uuid.UUID, payload: schemas.EstimatePublicDecision,
+    db: Session = Depends(get_db),
+):
+    record = public_estimate_or_404(estimate_id, payload.token, db, lock_for_update=True)
+    extra = find_extra(record, extra_id)
+    if extra.status != payload.decision:
+        if (
+            extra.status != "pending" or record.status not in {"approved", "converted"}
+            or record.work_order.status == "cancelled" or record.work_order.delivered_at
+            or deposit_state(record) != "paid"
+        ):
+            raise HTTPException(status_code=409, detail="Bu ek masraf artık yanıtlanamaz")
+        if payload.decision == "approved" and record.converted_invoice_id:
+            invoice = get_invoice_or_404(record.converted_invoice_id, record.owner_id, db, lock_for_update=True)
+            if invoice.status == "cancelled":
+                raise HTTPException(status_code=409, detail="İptal edilmiş fatura güncellenemez")
+            item = schemas.InvoiceLineCreate(
+                item_type=extra.item_type, inventory_part_id=extra.inventory_part_id,
+                description=extra.description, quantity=extra.quantity, unit_price=extra.unit_price,
+            )
+            apply_invoice_stock(db, invoice, [item])
+            invoice.line_items.append(models.InvoiceLineItem(**item.model_dump(), line_total=extra.line_total))
+            invoice.subtotal += extra.line_total
+            invoice.tax_amount += extra.charged_amount - extra.line_total
+            invoice.total_amount += extra.charged_amount
+            finance.update_status(invoice)
+        extra.status = payload.decision
+        extra.decided_at = datetime.now(timezone.utc)
+        auth.add_audit_event(
+            db, record.owner_id, f"estimate.extra_{payload.decision}",
+            entity_type="estimate_extra", entity_id=extra.id,
+            event_data={"amount": str(extra.charged_amount)},
+        )
+        db.commit()
+    workshop = db.scalar(select(models.User.workshop_name).where(models.User.id == record.owner_id))
+    return public_estimate_read(record, workshop or "Akıllı Oto Servis")
+
+
+def return_cancelled_invoice_parts(db: Session, invoice: models.Invoice, reason: str) -> None:
+    quantities = dict(db.execute(
+        select(models.StockMovement.part_id, func.sum(models.StockMovement.quantity_delta))
+        .where(
+            models.StockMovement.reference_type == "invoice", models.StockMovement.reference_id == invoice.id,
+            models.StockMovement.movement_type == "invoice_sale",
+        )
+        .group_by(models.StockMovement.part_id)
+    ).all())
+    if not quantities:
+        return
+    parts = db.scalars(
+        select(models.InventoryPart)
+        .where(models.InventoryPart.owner_id == invoice.owner_id, models.InventoryPart.id.in_(quantities))
+        .order_by(models.InventoryPart.id).with_for_update()
+    ).all()
+    for part in parts:
+        delta, balance = inventory.apply_movement(part.stock_quantity, "stock_in", -quantities[part.id])
+        part.stock_quantity = balance
+        db.add(models.StockMovement(
+            part_id=part.id, created_by_id=invoice.owner_id, movement_type="stock_in",
+            quantity_delta=delta, balance_after=balance, reference_type="invoice_refund",
+            reference_id=invoice.id, notes=reason,
+        ))
+
+
+@app.post(
+    f"{settings.api_prefix}/estimates/{{estimate_id}}/cancel-and-refund",
+    response_model=schemas.EstimateRead,
+)
+def cancel_and_refund_deposit(
+    estimate_id: uuid.UUID, payload: schemas.DepositRefundCreate, request: Request,
+    db: Session = Depends(get_db),
+):
+    user_id = request.state.user.id
+    record = get_estimate_or_404(estimate_id, user_id, db, lock_for_update=True)
+    if record.deposit and record.deposit.refund:
+        return estimate_read(record)
+    invoice = (
+        get_invoice_or_404(record.converted_invoice_id, user_id, db, lock_for_update=True)
+        if record.converted_invoice_id else None
+    )
+    if not can_refund_deposit(record):
+        raise HTTPException(status_code=409, detail="İade, teslim öncesi ve yalnızca test kartı kaporası olan işler için kullanılabilir")
+    reason = payload.reason.strip()
+    if len(reason) < 3:
+        raise HTTPException(status_code=422, detail="İade gerekçesi gerekli")
+    refund = models.DepositRefund(
+        amount=record.deposit.amount, reason=reason, reference=f"TEST-REF-{uuid.uuid4().hex.upper()[:24]}",
+    )
+    record.deposit.refund = refund
+    if invoice:
+        if payload.return_unused_parts:
+            return_cancelled_invoice_parts(db, invoice, reason)
+        invoice.status = "cancelled"
+    record.status = "cancelled"
+    record.work_order.status = "cancelled"
+    record.work_order.completed_at = None
+    db.execute(
+        update(models.Appointment)
+        .where(
+            models.Appointment.work_order_id == record.work_order_id,
+            models.Appointment.status.in_(("scheduled", "confirmed", "checked_in", "in_service")),
+        )
+        .values(status="cancelled")
+    )
+    for item in record.extras:
+        if item.status == "pending":
+            item.status = "withdrawn"
+            item.decided_at = datetime.now(timezone.utc)
+    db.flush()
+    auth.add_audit_event(
+        db, user_id, "estimate.deposit_refunded", entity_type="deposit_refund", entity_id=refund.id,
+        event_data={
+            "estimate_number": record.estimate_number, "payment_id": str(record.deposit.id),
+            "amount": str(refund.amount), "reference": refund.reference,
+            "return_unused_parts": payload.return_unused_parts,
+        },
+    )
+    db.commit()
+    return estimate_read(record)
+
+
+@app.post(
     f"{settings.api_prefix}/estimates/{{estimate_id}}/invoice",
     response_model=schemas.InvoiceRead,
     status_code=status.HTTP_201_CREATED,
@@ -3395,6 +3691,8 @@ def convert_estimate_to_invoice(
     if estimate_record.work_order.status == "cancelled":
         raise HTTPException(status_code=409, detail="İptal edilmiş iş emrinin teklifi faturaya dönüştürülemez")
     require_repair_clearance(estimate_record)
+    if has_pending_extra(estimate_record):
+        raise HTTPException(status_code=409, detail="Ek masraf kararı tamamlanmadan fatura oluşturulamaz")
     invoice_payload = schemas.InvoiceCreate(
         line_items=[
             schemas.InvoiceLineCreate(
@@ -3404,14 +3702,17 @@ def convert_estimate_to_invoice(
                 quantity=item.quantity,
                 unit_price=item.unit_price,
             )
-            for item in estimate_record.line_items
+            for item in [
+                *estimate_record.line_items,
+                *(extra for extra in estimate_record.extras if extra.status == "approved"),
+            ]
         ],
         discount_amount=estimate_record.discount_amount,
         tax_rate=estimate_record.tax_rate,
         notes=(
             f"{estimate_record.estimate_number} numaralı onaylı tekliften oluşturuldu."
             + (f" {estimate_record.notes}" if estimate_record.notes else "")
-        ),
+        )[:2000],
         due_date=payload.due_date,
     )
     invoice, stock_part_count = build_invoice_record(

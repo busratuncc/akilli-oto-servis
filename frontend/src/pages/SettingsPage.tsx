@@ -59,6 +59,11 @@ const EVENT_LABEL_KEYS: Record<string, string> = {
   "estimate.rejected": "settings.eventEstimateRejected",
   "estimate.converted": "settings.eventEstimateConverted",
   "estimate.deposit_paid": "settings.eventDepositPaid",
+  "estimate.extra_requested": "extra.request",
+  "estimate.extra_approved": "extra.approvedEvent",
+  "estimate.extra_rejected": "extra.rejectedEvent",
+  "estimate.extra_withdrawn": "extra.withdrawnEvent",
+  "estimate.deposit_refunded": "extra.refunded",
   "work_order.delivered": "orders.delivered",
 };
 

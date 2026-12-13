@@ -337,7 +337,14 @@ export function FinancePage({ vehicles, orders, notify, reportError }: Props) {
                 </>
               )}
 
-              <div className="payment-history"><strong>{t("finance.paymentHistory")}</strong>{selected.payments.length === 0 ? <small>{t("finance.noPayments")}</small> : selected.payments.map((item) => <div key={item.id}><span><Banknote size={16} /><span><strong>{t(`finance.method.${item.method}`)}</strong><small>{formatDate(item.received_at, language)}{item.reference ? ` · ${item.reference}` : ""}</small></span></span><strong>{formatCurrency(item.amount, language)}</strong></div>)}</div>
+              <div className="payment-history">
+                <strong>{t("finance.paymentHistory")}</strong>
+                {selected.payments.length === 0 && <small>{t("finance.noPayments")}</small>}
+                {selected.payments.flatMap((item) => [
+                  <div key={item.id}><span><Banknote size={16} /><span><strong>{t(`finance.method.${item.method}`)}</strong><small>{formatDate(item.received_at, language)}{item.reference ? ` · ${item.reference}` : ""}</small></span></span><strong>{formatCurrency(item.amount, language)}</strong></div>,
+                  ...(item.refund ? [<div key={item.refund.reference}><span><Banknote size={16} /><span><strong>{t("extra.refunded")}</strong><small>{formatDate(item.refund.created_at, language)} · {item.refund.reference}</small></span></span><strong>{formatCurrency(-Number(item.refund.amount), language)}</strong></div>] : []),
+                ])}
+              </div>
             </>
           )}
         </aside>

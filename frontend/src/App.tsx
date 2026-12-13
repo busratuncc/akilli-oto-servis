@@ -26,6 +26,7 @@ const TechniciansPage = lazy(() => import("./pages/TechniciansPage").then((modul
 const InspectionsPage = lazy(() => import("./pages/InspectionsPage").then((module) => ({ default: module.InspectionsPage })));
 const EstimatesPage = lazy(() => import("./pages/EstimatesPage").then((module) => ({ default: module.EstimatesPage })));
 const EstimateApprovalPage = lazy(() => import("./pages/EstimateApprovalPage").then((module) => ({ default: module.EstimateApprovalPage })));
+const SpeechEvaluationPage = lazy(() => import("./pages/SpeechEvaluationPage").then((module) => ({ default: module.SpeechEvaluationPage })));
 
 const PAGE_TITLE_KEYS: Record<string, string> = {
   "/": "nav.dashboard",
@@ -40,6 +41,7 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
   "/finance": "nav.finance",
   "/assistant": "nav.assistant",
   "/evaluation": "nav.evaluation",
+  "/speech-evaluation": "speech.title",
   "/settings": "nav.settings",
 };
 
@@ -200,6 +202,7 @@ function App() {
             <Route path="/finance/card-payment/:invoiceId" element={<CardPaymentPage reportError={setError} />} />
             <Route path="/assistant" element={<AssistantPage onUseDraft={useAssistantDraft} notify={setNotice} reportError={setError} />} />
             <Route path="/evaluation" element={<EvaluationPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
+            <Route path="/speech-evaluation" element={<SpeechEvaluationPage orders={orders} />} />
             <Route path="/settings" element={<SettingsPage user={user} onUserUpdated={setUser} notify={setNotice} reportError={setError} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes></Suspense>

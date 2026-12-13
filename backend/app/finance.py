@@ -30,7 +30,10 @@ def calculate_invoice(
 
 
 def paid_amount(invoice: models.Invoice) -> Decimal:
-    return money(sum((payment.amount for payment in invoice.payments), Decimal("0")))
+    return money(sum((
+        payment.amount - (payment.refund.amount if payment.refund else 0)
+        for payment in invoice.payments
+    ), Decimal("0")))
 
 
 def balance_due(invoice: models.Invoice) -> Decimal:
@@ -61,7 +64,7 @@ def to_read(invoice: models.Invoice) -> schemas.InvoiceRead:
         tax_amount=invoice.tax_amount,
         total_amount=invoice.total_amount,
         paid_amount=paid,
-        balance_due=max(money(invoice.total_amount - paid), Decimal("0.00")),
+        balance_due=Decimal("0.00") if invoice.status == "cancelled" else balance_due(invoice),
         notes=invoice.notes,
         issued_at=invoice.issued_at,
         due_date=invoice.due_date,

@@ -518,6 +518,34 @@ class EvidenceResponse(BaseModel):
     evidence: list[CaseSearchResult]
 
 
+class SpeechEvaluationCreate(BaseModel):
+    sample_label: str = Field(min_length=1, max_length=100)
+    environment: Literal["quiet", "noisy"]
+    provider: str = Field(min_length=1, max_length=120)
+    reference: str = Field(min_length=1, max_length=3000)
+    transcript: str = Field(min_length=1, max_length=3000)
+    work_order_id: uuid.UUID | None = None
+
+
+class SpeechMetrics(BaseModel):
+    word_errors: int
+    reference_words: int
+    character_errors: int
+    reference_characters: int
+    matched_codes: list[str]
+    missing_codes: list[str]
+    extra_codes: list[str]
+
+
+class SpeechEvaluationRead(SpeechEvaluationCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    created_at: datetime
+    metrics: SpeechMetrics
+    corrected_fields: list[str] | None
+
+
 class EvaluationQueryCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     query_text: str = Field(min_length=3, max_length=2000)
@@ -678,7 +706,7 @@ class AnalyticsOverview(BaseModel):
 InvoiceItemType = Literal["part", "labor", "other"]
 InvoiceStatus = Literal["issued", "partially_paid", "paid", "cancelled"]
 PaymentMethod = Literal["cash", "card_pos", "test_card", "bank_transfer", "other"]
-EstimateStatus = Literal["draft", "sent", "approved", "rejected", "expired", "converted"]
+EstimateStatus = Literal["draft", "sent", "approved", "rejected", "expired", "converted", "cancelled"]
 
 
 class InvoiceLineCreate(BaseModel):
@@ -690,7 +718,7 @@ class InvoiceLineCreate(BaseModel):
 
 
 DepositMode = Literal["percent", "fixed", "full"]
-DepositState = Literal["not_required", "awaiting_approval", "awaiting_payment", "expired", "paid"]
+DepositState = Literal["not_required", "awaiting_approval", "awaiting_payment", "expired", "paid", "refunded"]
 
 
 class EstimateCreate(BaseModel):
@@ -726,6 +754,40 @@ class EstimateLineRead(BaseModel):
     position: int
 
 
+class EstimateExtraCreate(InvoiceLineCreate):
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+class EstimateExtraRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    item_type: InvoiceItemType
+    description: str
+    reason: str
+    quantity: Decimal
+    unit_price: Decimal
+    line_total: Decimal
+    charged_amount: Decimal
+    status: Literal["pending", "approved", "rejected", "withdrawn"]
+    created_at: datetime
+    decided_at: datetime | None
+
+
+class DepositRefundCreate(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
+    return_unused_parts: bool = False
+
+
+class DepositRefundRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    amount: Decimal
+    reason: str
+    reference: str
+    created_at: datetime
+
+
 class EstimatePaymentSummary(BaseModel):
     deposit_required: Decimal
     deposit_paid: Decimal
@@ -733,9 +795,14 @@ class EstimatePaymentSummary(BaseModel):
     deposit_due_at: datetime | None
     balance_due: Decimal
     balance_payment_available: bool = False
+    revised_total: Decimal
+    extras: list[EstimateExtraRead]
+    refund: DepositRefundRead | None
 
 
 class EstimateRead(EstimatePaymentSummary):
+    can_request_extra: bool
+    can_refund_deposit: bool
     id: uuid.UUID
     work_order_id: uuid.UUID
     converted_invoice_id: uuid.UUID | None
@@ -843,6 +910,7 @@ class PaymentRead(BaseModel):
     reference: str | None
     notes: str | None
     received_at: datetime
+    refund: DepositRefundRead | None = None
 
 
 class InvoiceRead(BaseModel):

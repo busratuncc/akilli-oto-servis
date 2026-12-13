@@ -31,6 +31,8 @@ def end_of_valid_day(valid_until: date) -> datetime:
 def is_expired(expires_at: datetime | None, now: datetime | None = None) -> bool:
     if expires_at is None:
         return True
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
     reference = now or datetime.now(timezone.utc)
     if reference.tzinfo is None:
         reference = reference.replace(tzinfo=timezone.utc)

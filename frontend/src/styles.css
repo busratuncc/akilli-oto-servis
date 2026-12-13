@@ -180,6 +180,9 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .dtc-history-trigger { align-items: center; min-height: 34px; border: 1px solid #b8caed; }
 .dtc-history-trigger:hover, .dtc-history-trigger[aria-expanded="true"] { background: #dce9ff; border-color: #315db2; }
 .order-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.speech-fields { min-width: 0; border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 12px; align-items: end; }
+.speech-results { display: grid; gap: 10px; margin-top: 14px; }
+.speech-results p, .speech-results h4 { margin: 0; }
 .order-review-panel, .obd-history-panel { display: grid; gap: 10px; margin: 12px 0 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .order-review-panel h4, .order-review-panel p, .obd-history-panel h4, .obd-history-panel p { margin: 0; }
 .order-review-panel .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }

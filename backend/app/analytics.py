@@ -142,11 +142,30 @@ def collection_query(user_id):
         select(models.Payment.received_at, models.Payment.amount)
         .outerjoin(models.Payment.invoice)
         .outerjoin(models.Estimate, models.Estimate.id == models.Payment.estimate_id)
+        .outerjoin(models.DepositRefund, models.DepositRefund.payment_id == models.Payment.id)
         .where(or_(
-            and_(models.Invoice.owner_id == user_id, models.Invoice.status != "cancelled"),
+            and_(models.Invoice.owner_id == user_id, or_(
+                models.Invoice.status != "cancelled", models.DepositRefund.id.is_not(None)
+            )),
             and_(models.Payment.invoice_id.is_(None), models.Estimate.owner_id == user_id),
         ))
     )
+
+
+def refund_query(user_id):
+    return (
+        select(models.DepositRefund.created_at, -models.DepositRefund.amount)
+        .join(models.Payment, models.Payment.id == models.DepositRefund.payment_id)
+        .join(models.Estimate, models.Estimate.id == models.Payment.estimate_id)
+        .where(models.Estimate.owner_id == user_id)
+    )
+
+
+def collection_events(db: Session, user_id, start, end):
+    return db.execute(collection_query(user_id)
+        .where(*_in_window(models.Payment.received_at, start, end))
+        .union_all(refund_query(user_id).where(*_in_window(models.DepositRefund.created_at, start, end)))
+    ).all()
 
 
 def build_overview(db: Session, user_id, days: int) -> schemas.AnalyticsOverview:
@@ -168,15 +187,10 @@ def build_overview(db: Session, user_id, days: int) -> schemas.AnalyticsOverview
         previous_start,
         previous_end,
     )
-    payment_query = collection_query(user_id)
-    current_payments = db.execute(
-        payment_query.where(*_in_window(models.Payment.received_at, current_start, current_end))
-    ).all()
+    current_payments = collection_events(db, user_id, current_start, current_end)
     current_collected = sum((amount for _, amount in current_payments), Decimal("0"))
-    previous_collected = db.scalar(
-        payment_query.with_only_columns(func.coalesce(func.sum(models.Payment.amount), Decimal("0")))
-        .where(*_in_window(models.Payment.received_at, previous_start, previous_end))
-    )
+    previous_payments = collection_events(db, user_id, previous_start, previous_end)
+    previous_collected = sum((amount for _, amount in previous_payments), Decimal("0"))
 
     current_completed = _completed_rows(db, user_id, current_start, current_end)
     previous_completed = _completed_rows(db, user_id, previous_start, previous_end)

@@ -14,6 +14,7 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import { api } from "../api";
+import { EstimateExtraControls } from "../components/EstimateExtras";
 import { useI18n } from "../i18n";
 import type { DepositMode, Estimate, InventoryPart, InvoiceItemType, Vehicle, WorkOrder } from "../types";
 import { formatCurrency, formatDate, formatDateOnly, orderCode } from "../utils";
@@ -273,8 +274,14 @@ export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) 
           <button className="secondary-button" disabled={saving || cashNote.trim().length < 3}>{t("estimate.recordCash")}</button>
         </form>}
         {["approved", "converted"].includes(selected.status) && <button className="secondary-button full-button" disabled={saving} onClick={() => void sendEstimate()}><Link2 size={16} /> {t("estimate.renewCustomerLink")}</button>}
-        {selected.status === "approved" && ["not_required", "paid"].includes(selected.deposit_state) && <div className="estimate-convert"><div className="quality-note"><CheckCircle2 size={17} /> {t("estimate.approvedHelp")}</div><label>{t("finance.dueDate")}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label><button className="primary-button full-button" disabled={saving} onClick={() => void convertToInvoice()}><ReceiptText size={16} /> {t("estimate.convert")}</button></div>}
+        {selected.status === "approved" && ["not_required", "paid"].includes(selected.deposit_state) && !selected.extras.some((item) => item.status === "pending") && <div className="estimate-convert"><div className="quality-note"><CheckCircle2 size={17} /> {t("estimate.approvedHelp")}</div><label>{t("finance.dueDate")}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label><button className="primary-button full-button" disabled={saving} onClick={() => void convertToInvoice()}><ReceiptText size={16} /> {t("estimate.convert")}</button></div>}
         {selected.status === "converted" && <button className="secondary-button full-button" onClick={() => navigate(`/finance?invoice=${selected.converted_invoice_id}`)}><ReceiptText size={16} /> {t("estimate.openInvoice")}</button>}
+        {selected.revised_total !== selected.total_amount && <div className="invoice-totals">
+          <span>{t("extra.revisedTotal")}<strong>{formatCurrency(selected.revised_total, language)}</strong></span>
+        </div>}
+        <EstimateExtraControls key={selected.id} estimate={selected} parts={parts} busy={saving} onChange={(updated) => {
+          setEstimates((current) => current.map((item) => item.id === updated.id ? updated : item));
+        }} />
       </>}</aside></section>
   </div>;
 }

@@ -16,6 +16,7 @@ Türkçe servis anlatımlarını iş emirlerine dönüştüren, atölye sürecin
 - Anahtar kelime ve OBD-II koduyla geçmiş vaka arama
 - Yapay zekâ çıktısı ve usta onayı için araştırma izi
 - Tarayıcıdan ses kaydı ve yerel `faster-whisper` ile Türkçe transkripsiyon
+- Sessiz ve gürültülü kayıtlar için kelime/karakter hata oranı, OBD-II eşleşmeleri ve usta düzeltmelerini inceleme
 - `multilingual-e5-small` ve pgvector ile Türkçe anlamsal/hibrit vaka araması
 - Cosine benzerliği için HNSW vektör indeksi
 - Ad-soyad, işletme, e-posta, ülke kodu ve telefonla kullanıcı kaydı
@@ -135,6 +136,10 @@ Müşteri hesap açmadan bağlantıyı açabilir; yalnızca anonim araç kodu, a
 Yeni tekliflerde servis yüzde, sabit tutar veya tam peşin ödeme seçer. Müşteri onayından sonra kapora, en fazla 24 saat ve teklifin geçerlilik süresi içinde test bankasıyla ödenebilir. Servis sahibi, teslim aldığı nakit kaporayı açıklamaya ekleyerek kaydedebilir.
 
 Ödeme şartı karşılanınca onarıma geçilebilir ve teklif faturaya dönüştürülebilir. Dönüşüm stok yeterliliğini kontrol eder, kaporayı faturaya bağlar ve kalan bakiyeyi hesaplar. Onarım tamamlandığında müşteri aynı bağlantıdan kalan bakiyeyi test bankasıyla ödeyebilir. İş Emri ekranı teslimi kaydetmeden önce faturanın bakiyesini kontrol eder.
+
+Kapora ödendikten sonra servis, ek parça veya işçilik için ayrı bir talep oluşturur. Müşteri mevcut teklif bağlantısından karar verir. Yalnızca onaylanan kalem toplamı artırır. Önceden kesilen servis faturasında ek parça stoğu, müşteri onayı başarılı olduğunda düşer. Kararı bekleyen talep servisten geri çekilebilir.
+
+Servis, teslimden önce ve tek tahsilat test kartı kaporasıysa işi iptal edip tam kapora iadesi kaydedebilir. Referans numarası teklif ve varsa fatura geçmişinde görünür. Kullanılmayan parçaların stoğa dönmesi için iade formundaki seçenek açıkça seçilir. Bu işlem yerel ödeme simülasyonuna aittir.
 
 ### Dijital araç kontrolü ve kalite kapısı
 

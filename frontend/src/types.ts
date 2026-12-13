@@ -55,6 +55,30 @@ export type WorkOrderReviewFields = {
   result: string | null;
 };
 
+export type SpeechEvaluationInput = {
+  sample_label: string;
+  environment: "quiet" | "noisy";
+  provider: string;
+  reference: string;
+  transcript: string;
+  work_order_id: string | null;
+};
+
+export type SpeechEvaluation = SpeechEvaluationInput & {
+  id: string;
+  created_at: string;
+  corrected_fields: string[] | null;
+  metrics: {
+    word_errors: number;
+    reference_words: number;
+    character_errors: number;
+    reference_characters: number;
+    matched_codes: string[];
+    missing_codes: string[];
+    extra_codes: string[];
+  };
+};
+
 export type WorkOrderReview = {
   draft: WorkOrderReviewFields | null;
   revisions: { id: string; created_at: string; verified_fields: WorkOrderReviewFields }[];
@@ -224,6 +248,7 @@ export type Payment = {
   reference: string | null;
   notes: string | null;
   received_at: string;
+  refund: DepositRefund | null;
 };
 
 export type Invoice = {
@@ -517,17 +542,40 @@ export type InspectionReport = {
   unresolved_critical_count: number;
 };
 
-export type EstimateStatus = "draft" | "sent" | "approved" | "rejected" | "expired" | "converted";
+export type EstimateStatus = "draft" | "sent" | "approved" | "rejected" | "expired" | "converted" | "cancelled";
 export type DepositMode = "percent" | "fixed" | "full";
 export type CustomerPaymentStage = "deposit" | "balance";
+
+export type DepositRefund = { amount: string; reason: string; reference: string; created_at: string };
+
+export type EstimateExtraInput = {
+  item_type: InvoiceItemType;
+  inventory_part_id: string | null;
+  description: string;
+  reason: string;
+  quantity: string;
+  unit_price: string;
+};
+
+export type EstimateExtra = Omit<EstimateExtraInput, "inventory_part_id"> & {
+  id: string;
+  line_total: string;
+  charged_amount: string;
+  status: "pending" | "approved" | "rejected" | "withdrawn";
+  created_at: string;
+  decided_at: string | null;
+};
 
 type EstimatePaymentSummary = {
   deposit_required: string;
   deposit_paid: string;
-  deposit_state: "not_required" | "awaiting_approval" | "awaiting_payment" | "expired" | "paid";
+  deposit_state: "not_required" | "awaiting_approval" | "awaiting_payment" | "expired" | "paid" | "refunded";
   deposit_due_at: string | null;
   balance_due: string;
   balance_payment_available: boolean;
+  revised_total: string;
+  extras: EstimateExtra[];
+  refund: DepositRefund | null;
 };
 
 export type EstimateLine = {
@@ -542,6 +590,8 @@ export type EstimateLine = {
 };
 
 export type Estimate = EstimatePaymentSummary & {
+  can_request_extra: boolean;
+  can_refund_deposit: boolean;
   id: string;
   work_order_id: string;
   converted_invoice_id: string | null;

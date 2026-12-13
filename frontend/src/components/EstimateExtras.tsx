@@ -1,0 +1,111 @@
+import { FormEvent, useState } from "react";
+
+import { api } from "../api";
+import { useI18n } from "../i18n";
+import type { DepositRefund, Estimate, EstimateExtra, EstimateExtraInput, InventoryPart } from "../types";
+import { formatCurrency, formatDate } from "../utils";
+
+export function EstimateExtrasList({ extras, refund, renderAction }: {
+  extras: EstimateExtra[];
+  refund: DepositRefund | null;
+  renderAction?: (extra: EstimateExtra) => React.ReactNode;
+}) {
+  const { t, language } = useI18n();
+  return <>
+    {extras.length > 0 && <section className="estimate-convert">
+      <h4>{t("extra.title")}</h4>
+      {extras.map((item) => <article className="estimate-note" key={item.id}>
+        <strong>{item.description} · {formatCurrency(item.charged_amount, language)}</strong>
+        <p>{item.quantity} × {formatCurrency(item.unit_price, language)} · {t(`finance.${item.item_type}`)}</p>
+        <p>{item.reason}</p>
+        <span className={`estimate-status estimate-status-${item.status === "pending" ? "sent" : item.status}`}>{t(`extra.status.${item.status}`)}</span>
+        {item.decided_at && <small> · {formatDate(item.decided_at, language)}</small>}
+        {item.status === "pending" && renderAction?.(item)}
+      </article>)}
+    </section>}
+    {refund && <section className="estimate-response">
+      <strong>{t("extra.refunded")} · {formatCurrency(refund.amount, language)}</strong>
+      <p>{refund.reference} · {formatDate(refund.created_at, language)}</p>
+      <p>{refund.reason}</p>
+    </section>}
+  </>;
+}
+
+const emptyExtra: EstimateExtraInput = {
+  item_type: "labor", inventory_part_id: null, description: "", reason: "", quantity: "1", unit_price: "",
+};
+
+export function EstimateExtraControls({ estimate, parts, busy, onChange }: {
+  estimate: Estimate;
+  parts: InventoryPart[];
+  busy: boolean;
+  onChange: (value: Estimate) => void;
+}) {
+  const { t, language } = useI18n();
+  const [extra, setExtra] = useState(emptyExtra);
+  const [showExtra, setShowExtra] = useState(false);
+  const [showRefund, setShowRefund] = useState(false);
+  const [reason, setReason] = useState("");
+  const [returnParts, setReturnParts] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const disabled = busy || saving;
+
+  async function run(action: () => Promise<Estimate>) {
+    setSaving(true);
+    setError("");
+    try {
+      onChange(await action());
+      setShowExtra(false);
+      setShowRefund(false);
+      setExtra(emptyExtra);
+      setReason("");
+      setReturnParts(false);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : t("extra.error"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function submitExtra(event: FormEvent) {
+    event.preventDefault();
+    void run(() => api.requestEstimateExtra(estimate.id, extra));
+  }
+
+  return <>
+    <EstimateExtrasList extras={estimate.extras} refund={estimate.refund} renderAction={(item) =>
+      <button className="ghost-button full-button" disabled={disabled} onClick={() => void run(() => api.withdrawEstimateExtra(estimate.id, item.id))}>{t("extra.withdraw")}</button>
+    } />
+    {estimate.extras.some((item) => item.status === "pending") && <p className="muted-text">{t("extra.shareHelp")}</p>}
+    {estimate.can_request_extra && !showExtra && <button className="secondary-button full-button" disabled={disabled} onClick={() => { setShowRefund(false); setShowExtra(true); }}>{t("extra.add")}</button>}
+    {showExtra && estimate.can_request_extra && <form className="estimate-convert" onSubmit={submitExtra}>
+      <h4>{t("extra.add")}</h4>
+      <label>{t("finance.itemType")}<select value={extra.item_type} onChange={(event) => setExtra({ ...extra, item_type: event.target.value as EstimateExtraInput["item_type"], inventory_part_id: null })}>
+        {(["labor", "part", "other"] as const).map((type) => <option key={type} value={type}>{t(`finance.${type}`)}</option>)}
+      </select></label>
+      {extra.item_type === "part" && <label>{t("extra.stockPart")}<select value={extra.inventory_part_id ?? ""} onChange={(event) => {
+        const part = parts.find((item) => item.id === event.target.value);
+        setExtra({ ...extra, inventory_part_id: part?.id ?? null, description: part?.name ?? extra.description, unit_price: part?.sale_price ?? extra.unit_price });
+      }}><option value="">{t("finance.manualPart")}</option>{parts.map((part) => <option key={part.id} value={part.id}>{part.name} · {part.stock_quantity}</option>)}</select></label>}
+      <label>{t("finance.description")}<input required minLength={2} maxLength={240} value={extra.description} onChange={(event) => setExtra({ ...extra, description: event.target.value })} /></label>
+      <label>{t("extra.reason")}<textarea required minLength={3} maxLength={1000} value={extra.reason} onChange={(event) => setExtra({ ...extra, reason: event.target.value })} /></label>
+      <div className="estimate-form-top">
+        <label>{t("finance.quantity")}<input required type="number" min="0.01" max="100000" step="0.01" value={extra.quantity} onChange={(event) => setExtra({ ...extra, quantity: event.target.value })} /></label>
+        <label>{t("finance.unitPrice")}<input required type="number" min="0.01" max="100000000" step="0.01" value={extra.unit_price} onChange={(event) => setExtra({ ...extra, unit_price: event.target.value })} /></label>
+      </div>
+      <div className="form-actions"><button type="button" className="ghost-button" disabled={disabled} onClick={() => setShowExtra(false)}>{t("common.cancel")}</button><button className="primary-button" disabled={disabled}>{t("extra.request")}</button></div>
+    </form>}
+    {estimate.can_refund_deposit && !showRefund && <button className="ghost-button full-button" disabled={disabled} onClick={() => { setShowExtra(false); setShowRefund(true); }}>{t("extra.cancelRefund")}</button>}
+    {estimate.can_refund_deposit && showRefund && <form className="estimate-convert" onSubmit={(event) => {
+      event.preventDefault();
+      void run(() => api.refundDeposit(estimate.id, reason, returnParts));
+    }}>
+      <p>{t("extra.refundHelp", { amount: formatCurrency(estimate.deposit_paid, language) })}</p>
+      <label>{t("extra.refundReason")}<textarea required minLength={3} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+      {estimate.converted_invoice_id && <label className="check-label"><input type="checkbox" checked={returnParts} onChange={(event) => setReturnParts(event.target.checked)} />{t("extra.returnParts")}</label>}
+      <div className="form-actions"><button type="button" className="ghost-button" disabled={disabled} onClick={() => setShowRefund(false)}>{t("common.cancel")}</button><button className="reject-button" disabled={disabled || reason.trim().length < 3}>{t("extra.confirmRefund")}</button></div>
+    </form>}
+    {error && <p className="inline-warning" role="alert">{error}</p>}
+  </>;
+}

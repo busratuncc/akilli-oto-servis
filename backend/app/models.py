@@ -130,6 +130,26 @@ class WorkOrderReview(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class SpeechEvaluation(Base):
+    __tablename__ = "speech_evaluations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    sample_label: Mapped[str] = mapped_column(String(100))
+    environment: Mapped[str] = mapped_column(String(12))
+    provider: Mapped[str] = mapped_column(String(120))
+    reference: Mapped[str] = mapped_column(Text)
+    transcript: Mapped[str] = mapped_column(Text)
+    metrics: Mapped[dict] = mapped_column(JSON)
+    work_order_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="SET NULL"), nullable=True
+    )
+    corrected_fields: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (
@@ -366,6 +386,31 @@ class Estimate(Base):
         back_populates="estimate", cascade="all, delete-orphan", order_by="EstimateLineItem.position"
     )
     deposit: Mapped["Payment | None"] = relationship(lazy="selectin")
+    extras: Mapped[list["EstimateExtra"]] = relationship(
+        order_by="EstimateExtra.created_at, EstimateExtra.id", lazy="selectin"
+    )
+
+
+class EstimateExtra(Base):
+    __tablename__ = "estimate_extras"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    estimate_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("estimates.id", ondelete="CASCADE"), index=True
+    )
+    inventory_part_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("inventory_parts.id", ondelete="SET NULL"), nullable=True
+    )
+    item_type: Mapped[str] = mapped_column(String(20))
+    description: Mapped[str] = mapped_column(String(240))
+    reason: Mapped[str] = mapped_column(String(1000))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    line_total: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    charged_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    status: Mapped[str] = mapped_column(String(12))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class EstimateLineItem(Base):
@@ -468,6 +513,20 @@ class Payment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     invoice: Mapped[Invoice | None] = relationship(back_populates="payments")
+    refund: Mapped["DepositRefund | None"] = relationship(lazy="selectin")
+
+
+class DepositRefund(Base):
+    __tablename__ = "deposit_refunds"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    payment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("payments.id", ondelete="RESTRICT"), unique=True
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    reason: Mapped[str] = mapped_column(String(1000))
+    reference: Mapped[str] = mapped_column(String(40), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class CardPaymentChallenge(Base):

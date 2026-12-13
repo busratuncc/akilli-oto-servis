@@ -7,6 +7,8 @@ import type {
   Vehicle,
   WorkOrder,
   WorkOrderReview,
+  SpeechEvaluation,
+  SpeechEvaluationInput,
   TranscriptionResult,
   AuthMessage,
   AuthResponse,
@@ -39,6 +41,7 @@ import type {
   InspectionReport,
   InspectionStatus,
   Estimate,
+  EstimateExtraInput,
   EstimateSendResponse,
   PublicEstimate,
   DepositMode,
@@ -113,6 +116,9 @@ export const api = {
   updateVehicle: (id: string, payload: Record<string, unknown>) =>
     request<Vehicle>(`/vehicles/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   listWorkOrders: () => request<WorkOrder[]>("/work-orders"),
+  listSpeechEvaluations: () => request<SpeechEvaluation[]>("/speech-evaluations"),
+  saveSpeechEvaluation: (payload: SpeechEvaluationInput) =>
+    request<SpeechEvaluation>("/speech-evaluations", { method: "POST", body: JSON.stringify(payload) }),
   getWorkOrderReview: (id: string) => request<WorkOrderReview>(`/work-orders/${id}/review`),
   getVehicleObdHistory: (vehicleId: string, code: string) =>
     request<WorkOrder[]>(`/vehicles/${vehicleId}/obd/${encodeURIComponent(code)}/history`),
@@ -183,7 +189,7 @@ export const api = {
   transcribeAudio: (audio: Blob) => {
     const form = new FormData();
     const extension = audio.type.includes("ogg") ? "ogg" : audio.type.includes("wav") ? "wav" : audio.type.includes("flac") ? "flac" : "webm";
-    form.append("audio", audio, `servis-kaydi.${extension}`);
+    form.append("audio", audio, audio instanceof File ? audio.name : `servis-kaydi.${extension}`);
     form.append("retain_audio", "false");
     return request<TranscriptionResult>("/audio/transcribe", { method: "POST", body: form });
   },
@@ -345,6 +351,18 @@ export const api = {
   sendEstimate: (id: string) => request<EstimateSendResponse>(`/estimates/${id}/send`, {
     method: "POST",
   }),
+  requestEstimateExtra: (id: string, payload: EstimateExtraInput) =>
+    request<Estimate>(`/estimates/${id}/extras`, { method: "POST", body: JSON.stringify(payload) }),
+  withdrawEstimateExtra: (id: string, extraId: string) =>
+    request<Estimate>(`/estimates/${id}/extras/${extraId}/withdraw`, { method: "POST" }),
+  refundDeposit: (id: string, reason: string, returnUnusedParts: boolean) =>
+    request<Estimate>(`/estimates/${id}/cancel-and-refund`, {
+      method: "POST", body: JSON.stringify({ reason, return_unused_parts: returnUnusedParts }),
+    }),
+  decideEstimateExtra: (id: string, extraId: string, token: string, decision: "approved" | "rejected") =>
+    request<PublicEstimate>(`/public/estimates/${id}/extras/${extraId}/decision`, {
+      method: "POST", body: JSON.stringify({ token, decision }),
+    }),
   convertEstimateToInvoice: (id: string, dueDate: string | null) =>
     request<Invoice>(`/estimates/${id}/invoice`, {
       method: "POST",

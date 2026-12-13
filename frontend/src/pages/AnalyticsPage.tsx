@@ -57,10 +57,12 @@ function RevenueChart({ rows }: { rows: AnalyticsSeriesPoint[] }) {
   const bottom = 40;
   const plotWidth = width - left - right;
   const plotHeight = height - top - bottom;
-  const maxValue = Math.max(1, ...rows.flatMap((row) => [Number(row.invoiced), Number(row.collected)]));
+  const values = rows.flatMap((row) => [Number(row.invoiced), Number(row.collected)]);
+  const maxValue = Math.max(1, ...values);
+  const minValue = Math.min(0, ...values);
   const point = (value: number, index: number) => {
     const x = left + (rows.length <= 1 ? plotWidth / 2 : (index / (rows.length - 1)) * plotWidth);
-    const y = top + plotHeight - (value / maxValue) * plotHeight;
+    const y = top + ((maxValue - value) / (maxValue - minValue)) * plotHeight;
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   };
   const labelIndexes = Array.from(new Set([0, Math.floor((rows.length - 1) / 2), rows.length - 1]));
@@ -74,7 +76,7 @@ function RevenueChart({ rows }: { rows: AnalyticsSeriesPoint[] }) {
       <svg className="revenue-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={t("analytics.revenueTrend")}>
         {[0, 0.5, 1].map((ratio) => {
           const y = top + plotHeight * ratio;
-          const value = maxValue * (1 - ratio);
+          const value = maxValue - (maxValue - minValue) * ratio;
           return <g key={ratio}><line x1={left} x2={width - right} y1={y} y2={y} className="chart-grid-line" /><text x={left - 10} y={y + 4} textAnchor="end" className="chart-axis-label">{compactMoney(value, language)}</text></g>;
         })}
         <polyline points={rows.map((row, index) => point(Number(row.invoiced), index)).join(" ")} className="chart-line invoiced" />
