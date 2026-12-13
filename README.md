@@ -1,8 +1,8 @@
 # Akıllı Oto Servis
 
-Türkçe servis anlatımlarını yapılandırılmış iş emirlerine dönüştürmek, atölyedeki servis sürecini izlemek, OBD-II kodlarını kaydetmek ve geçmiş vakalar arasında arama yapmak için geliştirilen tez uygulaması.
+Türkçe servis anlatımlarını iş emirlerine dönüştüren, atölye sürecini izleyen, OBD-II kodlarını kaydeden ve geçmiş vakalarda arama yapan servis yönetim uygulaması.
 
-## Mevcut uygulama (v1.4)
+## Mevcut uygulama (v1.5)
 
 - Atölye özetlerini ve iş emri dağılımını gösteren dashboard
 - Anonim kodla araç kaydı ve araç servis geçmişi
@@ -11,6 +11,8 @@ Türkçe servis anlatımlarını yapılandırılmış iş emirlerine dönüştü
 - Bir iş emrine birden fazla OBD-II kodu ekleme
 - Yaygın OBD-II kodları için yerel açıklama bilgi tabanı
 - Türkçe anlatımdan kilometre, belirti, yapılan işlem ve OBD-II kodu çıkarma
+- İlk asistan taslağıyla usta onaylı alanları karşılaştırma, tarihli onay geçmişi ve CSV dışa aktarma
+- İş emrindeki OBD-II kodundan aynı araca ait geçmiş vakaları açma
 - Anahtar kelime ve OBD-II koduyla geçmiş vaka arama
 - Yapay zekâ çıktısı ve usta onayı için araştırma izi
 - Tarayıcıdan ses kaydı ve yerel `faster-whisper` ile Türkçe transkripsiyon
@@ -43,7 +45,12 @@ Türkçe servis anlatımlarını yapılandırılmış iş emirlerine dönüştü
 - Faturada stoktan parça seçimi, otomatik açıklama/fiyat doldurma ve güvenli stok düşümü
 - Yetersiz veya eksi stok girişimini engelleyen sunucu taraflı kontrol ve işlem kilidi
 - Haftalık randevu takvimi, servis türü ve randevu durum yönetimi
+- Hesaba özel usta kayıtları, uzmanlık, telefon, aktiflik ve haftalık kapasite yönetimi
+- Randevu ve iş emirlerinde ortak usta kimliğiyle tutarlı atama
 - Aynı ustaya çakışan aktif randevu atanmasını engelleyen sunucu taraflı kontrol
+- Yedi günlük planlanan saat, kapasite doluluk oranı ve uygun/yoğun/aşırı yüklü durumu
+- Usta başına aktif iş emri ile atanmamış randevu/iş yükü özeti
+- İş emirlerinde tahmini ve gerçekleşen işçilik süresi takibi
 - Tarih ve/veya araç kilometresiyle çalışan bakım hatırlatmaları
 - Geciken ve yaklaşan bakımları önceliklendiren operasyon özeti
 - Müşteri adı veya telefonu tutmadan anonim araç koduna bağlı randevu mimarisi
@@ -66,6 +73,8 @@ Türkçe servis anlatımlarını yapılandırılmış iş emirlerine dönüştü
 - Masaüstü ve mobil ekranlara uyumlu React arayüzü
 
 ## Başlangıç kapsamı
+
+İş Emirleri ekranındaki **Usta incelemesi** bölümünde asistanın ilk taslağı ile güncel kaydı karşılaştırabilir, düzeltmeleri onaylayabilir ve önceki onayları açabilirsiniz. Elle oluşturulan iş emirlerinde ilk düzeltmeden önceki alanlar başlangıç olarak saklanır. **Usta düzeltmelerini CSV indir** düğmesi, hesabınıza ait onayları alan bazında dışa aktarır. İş emrindeki OBD-II koduna tıklayarak aynı aracın o kodla eşleşen iş emirlerini, teşhis ve onarım sonuçlarıyla görebilirsiniz.
 
 - Araç kaydı
 - Servis iş emri kaydı
@@ -99,7 +108,15 @@ Windows için aynı işlemi yapan yardımcı komut:
 5. Sağlık kontrolü: http://localhost:8000/api/health
 6. Geliştirme e-posta kutusu (Mailpit): http://localhost:8026
 
-Uygulama menüsü on iki bölümden oluşur: **Gösterge paneli**, **Araçlar**, **İş emirleri**, **Randevu & bakım**, **Analitik**, **Araç kontrolü**, **Teklifler**, **Stok**, **Finans**, **Akıllı asistan**, **AI deneyleri** ve **Hesap ayarları**.
+Uygulama menüsü on üç bölümden oluşur: **Gösterge paneli**, **Araçlar**, **İş emirleri**, **Randevu & bakım**, **Usta & kapasite**, **Analitik**, **Araç kontrolü**, **Teklifler**, **Stok**, **Finans**, **Akıllı asistan**, **AI deneyleri** ve **Hesap ayarları**.
+
+### Usta ve kapasite yönetimi
+
+**Usta & kapasite** ekranında her ekip üyesi ad, uzmanlık, telefon, takvim rengi ve haftalık çalışma kapasitesiyle kaydedilir. Aynı hesap içinde normalize edilmiş usta adı tekrar kullanılamaz. Pasife alınan bir usta geçmiş kayıtlarda kalır ancak yeni randevuya veya iş emrine atanamaz.
+
+Sistem, önümüzdeki yedi güne giren aktif randevuların sürelerini hesaplayıp haftalık kapasiteye böler. Doluluk yüzdesi ile aktif iş emri sayısı birlikte kullanılarak usta **uygun**, **yoğun** veya **aşırı yüklü** olarak sınıflandırılır. Ekran ayrıca atanmamış aktif işleri gösterir; böylece yalnızca takvim çakışması değil, kapasite dağılımı da görülebilir.
+
+İş emrinde sorumlu usta ile tahmini ve gerçekleşen işçilik saatleri saklanır. Bu alanlar ileride usta verimliliği, tahmin doğruluğu ve işçilik maliyeti analizleri için ölçülebilir veri oluşturur.
 
 ### Operasyon ve performans analitiği
 
@@ -115,7 +132,9 @@ Onaya gönderme işlemi rastgele ve tahmin edilmesi güç bir bağlantı anahtar
 
 Müşteri hesap açmadan bağlantıyı açabilir; yalnızca anonim araç kodu, araç açıklaması, bildirilen servis ihtiyacı ve teklif kalemlerini görür. İsim, telefon, açık plaka veya kart bilgisi gösterilmez ve istenmez. Müşteri teklifi onaylayabilir veya reddedebilir ve isteğe bağlı not bırakabilir. Daha önce verilen karar farklı bir kararla değiştirilemez.
 
-Yalnızca onaylanmış teklif faturaya dönüştürülebilir. Dönüşüm sırasında stoklu parçalar tekrar kontrol edilir ve satılacak miktarlar veritabanı kilidi altında düşülür; stok yetersizse fatura ve stok hareketi birlikte iptal edilir. Müşteri onay ekranı ödeme almaz; ödeme süreci Finans bölümündeki ayrı test banka akışında kalır.
+Yeni tekliflerde servis yüzde, sabit tutar veya tam peşin ödeme seçer. Müşteri onayından sonra kapora, en fazla 24 saat ve teklifin geçerlilik süresi içinde test bankasıyla ödenebilir. Servis sahibi, teslim aldığı nakit kaporayı açıklamaya ekleyerek kaydedebilir.
+
+Ödeme şartı karşılanınca onarıma geçilebilir ve teklif faturaya dönüştürülebilir. Dönüşüm stok yeterliliğini kontrol eder, kaporayı faturaya bağlar ve kalan bakiyeyi hesaplar. Onarım tamamlandığında müşteri aynı bağlantıdan kalan bakiyeyi test bankasıyla ödeyebilir. İş Emri ekranı teslimi kaydetmeden önce faturanın bakiyesini kontrol eder.
 
 ### Dijital araç kontrolü ve kalite kapısı
 
@@ -127,9 +146,9 @@ Formun tamamlanması için bütün maddelerin değerlendirilmesi, kritik bulgula
 
 ### Randevu ve bakım planı
 
-**Randevu & bakım** ekranı haftayı pazartesiden pazara sütunlar halinde gösterir. Her randevu anonim araç kodu, servis türü, başlangıç/bitiş zamanı ve isteğe bağlı usta atamasıyla kaydedilir. Planlanan, onaylanan, araç geldi, serviste, tamamlandı, iptal ve gelmedi durumları takvim üzerinden değiştirilebilir.
+**Randevu & bakım** ekranı haftayı pazartesiden pazara sütunlar halinde gösterir. Her randevu anonim araç kodu, servis türü, başlangıç/bitiş zamanı ve isteğe bağlı usta kaydıyla ilişkilendirilerek kaydedilir. Planlanan, onaylanan, araç geldi, serviste, tamamlandı, iptal ve gelmedi durumları takvim üzerinden değiştirilebilir.
 
-Aynı usta adına birbiriyle kesişen iki aktif zaman aralığı girilirse API ikinci randevuyu reddeder. Tamamlanan, iptal edilen veya gelmedi durumundaki randevular kapasiteyi bloke etmez. Bu kontrol yalnızca arayüzde değil veritabanına yazmadan önce sunucuda yapılır.
+Aynı usta kimliğine birbiriyle kesişen iki aktif zaman aralığı girilirse API ikinci randevuyu reddeder. Tamamlanan, iptal edilen veya gelmedi durumundaki randevular kapasiteyi bloke etmez. Bu kontrol yalnızca arayüzde değil veritabanına yazmadan önce sunucuda yapılır.
 
 Bakım hatırlatmaları bir hedef tarih, hedef kilometre veya ikisi birlikte kullanılarak oluşturulur. Sistem aracın kayıtlı güncel kilometresini hedefle karşılaştırır; hedefe 500 km veya 7 gün kaldığında “yaklaşıyor”, hedef geçildiğinde “gecikti” durumunu üretir. Randevu ve hatırlatma değişiklikleri hesap bazında izole edilir ve denetim geçmişine yazılır. Gizlilik yaklaşımı gereği bu modülde müşteri adı, telefon veya açık plaka tutulmaz.
 

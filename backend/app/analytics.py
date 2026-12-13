@@ -2,7 +2,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app import inspection, models, scheduling, schemas
@@ -137,6 +137,18 @@ def _no_show_rate(db: Session, user_id, start: datetime, end: datetime) -> tuple
     return rate(no_shows, resolved), no_shows, resolved
 
 
+def collection_query(user_id):
+    return (
+        select(models.Payment.received_at, models.Payment.amount)
+        .outerjoin(models.Payment.invoice)
+        .outerjoin(models.Estimate, models.Estimate.id == models.Payment.estimate_id)
+        .where(or_(
+            and_(models.Invoice.owner_id == user_id, models.Invoice.status != "cancelled"),
+            and_(models.Payment.invoice_id.is_(None), models.Estimate.owner_id == user_id),
+        ))
+    )
+
+
 def build_overview(db: Session, user_id, days: int) -> schemas.AnalyticsOverview:
     current_start, current_end, previous_start, previous_end = period_bounds(days)
 
@@ -156,29 +168,14 @@ def build_overview(db: Session, user_id, days: int) -> schemas.AnalyticsOverview
         previous_start,
         previous_end,
     )
-    current_collected = Decimal(
-        db.scalar(
-            select(func.coalesce(func.sum(models.Payment.amount), Decimal("0")))
-            .join(models.Payment.invoice)
-            .where(
-                models.Invoice.owner_id == user_id,
-                models.Invoice.status != "cancelled",
-                *_in_window(models.Payment.received_at, current_start, current_end),
-            )
-        )
-        or 0
-    )
-    previous_collected = Decimal(
-        db.scalar(
-            select(func.coalesce(func.sum(models.Payment.amount), Decimal("0")))
-            .join(models.Payment.invoice)
-            .where(
-                models.Invoice.owner_id == user_id,
-                models.Invoice.status != "cancelled",
-                *_in_window(models.Payment.received_at, previous_start, previous_end),
-            )
-        )
-        or 0
+    payment_query = collection_query(user_id)
+    current_payments = db.execute(
+        payment_query.where(*_in_window(models.Payment.received_at, current_start, current_end))
+    ).all()
+    current_collected = sum((amount for _, amount in current_payments), Decimal("0"))
+    previous_collected = db.scalar(
+        payment_query.with_only_columns(func.coalesce(func.sum(models.Payment.amount), Decimal("0")))
+        .where(*_in_window(models.Payment.received_at, previous_start, previous_end))
     )
 
     current_completed = _completed_rows(db, user_id, current_start, current_end)
@@ -301,18 +298,9 @@ def build_overview(db: Session, user_id, days: int) -> schemas.AnalyticsOverview
             *_in_window(models.Invoice.issued_at, current_start, current_end),
         )
     ).all()
-    payment_rows = db.execute(
-        select(models.Payment.received_at, models.Payment.amount)
-        .join(models.Payment.invoice)
-        .where(
-            models.Invoice.owner_id == user_id,
-            models.Invoice.status != "cancelled",
-            *_in_window(models.Payment.received_at, current_start, current_end),
-        )
-    ).all()
     for issued_at, total in invoice_rows:
         series_map[local_date(issued_at)]["invoiced"] += Decimal(total)
-    for received_at, amount in payment_rows:
+    for received_at, amount in current_payments:
         series_map[local_date(received_at)]["collected"] += Decimal(amount)
     for order in current_completed:
         if order.completed_at is not None:

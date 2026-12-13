@@ -48,7 +48,11 @@ class WorkOrder(Base):
     vehicle_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("vehicles.id", ondelete="CASCADE"), index=True
     )
+    technician_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("technicians.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     customer_complaint: Mapped[str] = mapped_column(Text)
+    mileage: Mapped[int | None] = mapped_column(Integer, nullable=True)
     symptoms: Mapped[str | None] = mapped_column(Text, nullable=True)
     diagnosis: Mapped[str | None] = mapped_column(Text, nullable=True)
     actions: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -65,8 +69,12 @@ class WorkOrder(Base):
     completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True
     )
+    estimated_labor_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    actual_labor_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     vehicle: Mapped[Vehicle] = relationship(back_populates="work_orders")
+    technician: Mapped["Technician | None"] = relationship(back_populates="work_orders")
     dtc_codes: Mapped[list["DtcCode"]] = relationship(
         back_populates="work_order", cascade="all, delete-orphan"
     )
@@ -99,12 +107,26 @@ class AIExtraction(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     work_order_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="SET NULL"), nullable=True
+        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="SET NULL"), nullable=True, index=True
     )
     provider: Mapped[str] = mapped_column(String(80))
     raw_text: Mapped[str] = mapped_column(Text)
     extracted_json: Mapped[dict] = mapped_column(JSON)
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WorkOrderReview(Base):
+    __tablename__ = "work_order_reviews"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    extraction_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ai_extractions.id", ondelete="CASCADE"), index=True
+    )
+    reviewer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    verified_fields: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -137,6 +159,9 @@ class User(Base):
     audit_events: Mapped[list["AuditEvent"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    technicians: Mapped[list["Technician"]] = relationship(
+        back_populates="owner", cascade="all, delete-orphan"
+    )
 
 
 class AuditEvent(Base):
@@ -157,6 +182,33 @@ class AuditEvent(Base):
     user: Mapped[User] = relationship(back_populates="audit_events")
 
 
+class Technician(Base):
+    __tablename__ = "technicians"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "normalized_name", name="uq_technicians_owner_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    full_name: Mapped[str] = mapped_column(String(120))
+    normalized_name: Mapped[str] = mapped_column(String(120))
+    specialty: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    weekly_capacity_hours: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=40)
+    color: Mapped[str] = mapped_column(String(7), default="#3468D4")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    owner: Mapped[User] = relationship(back_populates="technicians")
+    appointments: Mapped[list["Appointment"]] = relationship(back_populates="technician")
+    work_orders: Mapped[list[WorkOrder]] = relationship(back_populates="technician")
+
+
 class Appointment(Base):
     __tablename__ = "appointments"
 
@@ -166,6 +218,12 @@ class Appointment(Base):
     )
     vehicle_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("vehicles.id", ondelete="CASCADE"), index=True
+    )
+    work_order_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    technician_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("technicians.id", ondelete="SET NULL"), nullable=True, index=True
     )
     scheduled_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     scheduled_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -180,6 +238,7 @@ class Appointment(Base):
     )
 
     vehicle: Mapped[Vehicle] = relationship(back_populates="appointments")
+    technician: Mapped[Technician | None] = relationship(back_populates="appointments")
 
 
 class MaintenanceReminder(Base):
@@ -291,6 +350,10 @@ class Estimate(Base):
     approval_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     approval_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deposit_mode: Mapped[str] = mapped_column(String(12), default="percent", server_default="percent")
+    deposit_value: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0, server_default="0")
+    deposit_required: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0, server_default="0")
+    deposit_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     response_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -298,9 +361,11 @@ class Estimate(Base):
     )
 
     work_order: Mapped[WorkOrder] = relationship(back_populates="estimates")
+    converted_invoice: Mapped["Invoice | None"] = relationship()
     line_items: Mapped[list["EstimateLineItem"]] = relationship(
         back_populates="estimate", cascade="all, delete-orphan", order_by="EstimateLineItem.position"
     )
+    deposit: Mapped["Payment | None"] = relationship(lazy="selectin")
 
 
 class EstimateLineItem(Base):
@@ -386,8 +451,11 @@ class Payment(Base):
     __tablename__ = "payments"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    invoice_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="CASCADE"), index=True
+    invoice_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    estimate_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("estimates.id", ondelete="CASCADE"), nullable=True, unique=True
     )
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -399,7 +467,7 @@ class Payment(Base):
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    invoice: Mapped[Invoice] = relationship(back_populates="payments")
+    invoice: Mapped[Invoice | None] = relationship(back_populates="payments")
 
 
 class CardPaymentChallenge(Base):
@@ -409,8 +477,11 @@ class CardPaymentChallenge(Base):
     owner_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
-    invoice_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="CASCADE"), index=True
+    invoice_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    estimate_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("estimates.id", ondelete="CASCADE"), nullable=True, index=True
     )
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
@@ -421,7 +492,7 @@ class CardPaymentChallenge(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    invoice: Mapped[Invoice] = relationship(back_populates="card_challenges")
+    invoice: Mapped[Invoice | None] = relationship(back_populates="card_challenges")
 
 
 class InventoryPart(Base):

@@ -46,6 +46,8 @@ const EVENT_LABEL_KEYS: Record<string, string> = {
   "evaluation.run_completed": "settings.eventEvaluationRunCompleted",
   "appointment.created": "settings.eventAppointmentCreated",
   "appointment.updated": "settings.eventAppointmentUpdated",
+  "technician.created": "settings.eventTechnicianCreated",
+  "technician.updated": "settings.eventTechnicianUpdated",
   "maintenance_reminder.created": "settings.eventReminderCreated",
   "maintenance_reminder.updated": "settings.eventReminderUpdated",
   "inspection.created": "settings.eventInspectionCreated",
@@ -56,6 +58,8 @@ const EVENT_LABEL_KEYS: Record<string, string> = {
   "estimate.approved": "settings.eventEstimateApproved",
   "estimate.rejected": "settings.eventEstimateRejected",
   "estimate.converted": "settings.eventEstimateConverted",
+  "estimate.deposit_paid": "settings.eventDepositPaid",
+  "work_order.delivered": "orders.delivered",
 };
 
 export function SettingsPage({ user, onUserUpdated, notify, reportError }: Props) {

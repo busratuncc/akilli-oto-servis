@@ -1,4 +1,4 @@
-# Tez ve ürün yol haritası
+# Ürün yol haritası
 
 ## Faz 1 - Çalışan kayıt sistemi (tamamlandı)
 

@@ -6,6 +6,7 @@ import type {
   ExtractionPreview,
   Vehicle,
   WorkOrder,
+  WorkOrderReview,
   TranscriptionResult,
   AuthMessage,
   AuthResponse,
@@ -29,6 +30,8 @@ import type {
   EvidenceResponse,
   Appointment,
   AppointmentStatus,
+  Technician,
+  TechnicianSummary,
   MaintenanceReminder,
   ReminderStatus,
   ScheduleSummary,
@@ -38,6 +41,8 @@ import type {
   Estimate,
   EstimateSendResponse,
   PublicEstimate,
+  DepositMode,
+  CustomerPaymentStage,
 } from "./types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api";
@@ -108,6 +113,10 @@ export const api = {
   updateVehicle: (id: string, payload: Record<string, unknown>) =>
     request<Vehicle>(`/vehicles/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   listWorkOrders: () => request<WorkOrder[]>("/work-orders"),
+  getWorkOrderReview: (id: string) => request<WorkOrderReview>(`/work-orders/${id}/review`),
+  getVehicleObdHistory: (vehicleId: string, code: string) =>
+    request<WorkOrder[]>(`/vehicles/${vehicleId}/obd/${encodeURIComponent(code)}/history`),
+  workOrderReviewsCsvUrl: `${API_URL}/work-orders/reviews/export.csv`,
   createWorkOrder: (payload: Record<string, unknown>) =>
     request<WorkOrder>("/work-orders", { method: "POST", body: JSON.stringify(payload) }),
   updateWorkOrder: (id: string, payload: Record<string, unknown>) =>
@@ -115,6 +124,8 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  deliverWorkOrder: (id: string) =>
+    request<WorkOrder>(`/work-orders/${id}/deliver`, { method: "POST" }),
   listInvoices: () => request<Invoice[]>("/invoices"),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),
   financeSummary: () => request<FinanceSummary>("/finance/summary"),
@@ -224,13 +235,38 @@ export const api = {
     }),
   evaluationSummary: () => request<EvaluationSummary>("/evaluation/summary"),
   listAppointments: () => request<Appointment[]>("/appointments"),
+  listTechnicians: () => request<Technician[]>("/technicians"),
+  technicianSummary: () => request<TechnicianSummary>("/technicians/summary"),
+  createTechnician: (payload: {
+    full_name: string;
+    specialty: string | null;
+    phone: string | null;
+    weekly_capacity_hours: string;
+    color: string;
+  }) => request<Technician>("/technicians", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  updateTechnician: (id: string, payload: Partial<{
+    full_name: string;
+    specialty: string | null;
+    phone: string | null;
+    weekly_capacity_hours: string;
+    color: string;
+    active: boolean;
+  }>) => request<Technician>(`/technicians/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  }),
   createAppointment: (payload: {
     vehicle_id: string;
+    work_order_id?: string | null;
     scheduled_start: string;
     scheduled_end: string;
     service_type: string;
     customer_complaint: string;
-    assigned_technician: string | null;
+    technician_id: string | null;
+    assigned_technician?: string | null;
     notes: string | null;
   }) => request<Appointment>("/appointments", {
     method: "POST",
@@ -243,6 +279,7 @@ export const api = {
     service_type: string;
     customer_complaint: string;
     status: AppointmentStatus;
+    technician_id: string | null;
     assigned_technician: string | null;
     notes: string | null;
   }>) => request<Appointment>(`/appointments/${id}`, {
@@ -299,6 +336,8 @@ export const api = {
     tax_rate: string;
     notes: string | null;
     valid_until: string;
+    deposit_mode: DepositMode;
+    deposit_value: string;
   }) => request<Estimate>(`/work-orders/${workOrderId}/estimates`, {
     method: "POST",
     body: JSON.stringify(payload),
@@ -310,6 +349,26 @@ export const api = {
     request<Invoice>(`/estimates/${id}/invoice`, {
       method: "POST",
       body: JSON.stringify({ due_date: dueDate }),
+    }),
+  recordCashDeposit: (id: string, note: string) =>
+    request<Estimate>(`/estimates/${id}/cash-deposit`, {
+      method: "POST",
+      body: JSON.stringify({ note }),
+    }),
+  startCustomerPayment: (id: string, token: string, stage: CustomerPaymentStage) =>
+    request<CardPaymentStartResult>(`/public/estimates/${id}/payment/start`, {
+      method: "POST",
+      body: JSON.stringify({ token, stage }),
+    }),
+  customerChallengeDetails: (id: string, challengeId: string, token: string, challengeToken: string) =>
+    request<CardChallenge>(`/public/estimates/${id}/payment/${challengeId}/details`, {
+      method: "POST",
+      body: JSON.stringify({ token, challenge_token: challengeToken }),
+    }),
+  verifyCustomerPayment: (id: string, challengeId: string, token: string, challengeToken: string, code: string) =>
+    request<CardChallengeVerifyResult>(`/public/estimates/${id}/payment/${challengeId}/verify`, {
+      method: "POST",
+      body: JSON.stringify({ token, challenge_token: challengeToken, code }),
     }),
   publicEstimateDetails: (id: string, token: string) =>
     request<PublicEstimate>(`/public/estimates/${id}/details`, {

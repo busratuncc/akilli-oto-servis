@@ -14,8 +14,15 @@ const BANK_THEMES = [
 
 export function TestBank3DPage() {
   const { language, t } = useI18n();
-  const challengeId = new URLSearchParams(window.location.search).get("challenge_id") ?? "";
-  const token = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
+  const params = new URLSearchParams(window.location.search);
+  const fragment = new URLSearchParams(window.location.hash.slice(1));
+  const challengeId = params.get("challenge_id") ?? "";
+  const estimateId = params.get("estimate_id") ?? "";
+  const estimateToken = fragment.get("estimate_token") ?? "";
+  const token = fragment.get("token") ?? "";
+  const returnUrl = estimateId && estimateToken
+    ? `/estimate-approval/${encodeURIComponent(estimateId)}#token=${encodeURIComponent(estimateToken)}`
+    : "/finance";
   const [challenge, setChallenge] = useState<CardChallenge | null>(null);
   const [code, setCode] = useState("");
   const [status, setStatus] = useState<CardChallengeStatus>("pending");
@@ -38,7 +45,10 @@ export function TestBank3DPage() {
       setLoading(false);
       return () => { active = false; };
     }
-    void api.testCardChallengeDetails(challengeId, token)
+    const details = estimateId
+      ? api.customerChallengeDetails(estimateId, challengeId, estimateToken, token)
+      : api.testCardChallengeDetails(challengeId, token);
+    void details
       .then((result) => {
         if (!active) return;
         setChallenge(result);
@@ -53,7 +63,7 @@ export function TestBank3DPage() {
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [challengeId, t, token]);
+  }, [challengeId, estimateId, estimateToken, t, token]);
 
   useEffect(() => {
     if (!challenge || status !== "pending") return;
@@ -71,7 +81,9 @@ export function TestBank3DPage() {
     setVerifying(true);
     setMessage("");
     try {
-      const result = await api.verifyTestCardChallenge(challengeId, token, code);
+      const result = estimateId
+        ? await api.verifyCustomerPayment(estimateId, challengeId, estimateToken, token, code)
+        : await api.verifyTestCardChallenge(challengeId, token, code);
       setStatus(result.status);
       setMessage(result.message);
       setAttempts(result.attempts_remaining);
@@ -95,7 +107,7 @@ export function TestBank3DPage() {
         <header className="test-bank-header"><div className="test-bank-logo">{bank.short}</div><div><strong>{bank.name}</strong><small>{t("bank.testEnvironment")}</small></div><ShieldCheck size={27} /></header>
         <div className="bank-security-strip"><LockKeyhole size={16} /> {t("bank.securePayment")}</div>
 
-        {loading ? <div className="bank-state"><Clock3 className="spin" size={34} /><p>{t("bank.loading")}</p></div> : status === "succeeded" ? <div className="bank-state success"><CheckCircle2 size={52} /><h2>{t("bank.successTitle")}</h2><p>{message || t("bank.successText")}</p></div> : status === "failed" || status === "expired" ? <div className="bank-state failed"><XCircle size={52} /><h2>{status === "expired" ? t("bank.expiredTitle") : t("bank.failedTitle")}</h2><p>{message || (status === "expired" ? t("bank.expiredText") : t("bank.failedText"))}</p><button onClick={() => window.location.assign("/finance")}>{t("bank.return")}</button></div> : challenge && <>
+        {loading ? <div className="bank-state"><Clock3 className="spin" size={34} /><p>{t("bank.loading")}</p></div> : status === "succeeded" ? <div className="bank-state success"><CheckCircle2 size={52} /><h2>{t("bank.successTitle")}</h2><p>{message || t("bank.successText")}</p><button onClick={() => window.location.assign(returnUrl)}>{t(estimateId ? "bank.returnEstimate" : "bank.return")}</button></div> : status === "failed" || status === "expired" ? <div className="bank-state failed"><XCircle size={52} /><h2>{status === "expired" ? t("bank.expiredTitle") : t("bank.failedTitle")}</h2><p>{message || (status === "expired" ? t("bank.expiredText") : t("bank.failedText"))}</p><button onClick={() => window.location.assign(returnUrl)}>{t(estimateId ? "bank.returnEstimate" : "bank.return")}</button></div> : challenge && <>
           <div className="bank-transaction"><span>{t("bank.merchant")}<strong>{t("app.name")}</strong></span><span>{t("bank.invoice")}<strong>{challenge.invoice_number}</strong></span><span>{t("bank.card")}<strong>•••• •••• •••• {challenge.card_last4}</strong></span><span>{t("bank.amount")}<strong>{formatCurrency(challenge.amount, language)}</strong></span></div>
           <div className="bank-challenge-copy"><LockKeyhole size={34} /><h2>{t("bank.confirmTitle")}</h2><p>{t("bank.confirmText")}</p></div>
           <form className="bank-code-form" onSubmit={verify}><label>{t("bank.code")}<input autoFocus inputMode="numeric" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="••••••" /></label><div className="bank-code-meta"><span><Clock3 size={15} /> {minutes}:{seconds}</span><span>{t("bank.attempts", { count: attempts })}</span></div>{message && <div className="bank-code-error"><XCircle size={16} /> {message}</div>}<button disabled={verifying || code.length !== 6}>{verifying ? t("bank.verifying") : t("bank.confirm")}</button></form>

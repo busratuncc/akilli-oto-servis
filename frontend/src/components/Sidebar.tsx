@@ -5,7 +5,6 @@ import {
   Gauge,
   ReceiptText,
   Settings,
-  ShieldCheck,
   Wrench,
   Warehouse,
   FlaskConical,
@@ -13,6 +12,7 @@ import {
   ClipboardCheck,
   FileCheck2,
   ChartNoAxesCombined,
+  UsersRound,
 } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { useI18n } from "../i18n";
@@ -22,6 +22,7 @@ const links = [
   { to: "/vehicles", label: "nav.vehicles", icon: CarFront },
   { to: "/work-orders", label: "nav.orders", icon: ClipboardList },
   { to: "/appointments", label: "nav.appointments", icon: CalendarDays },
+  { to: "/technicians", label: "nav.technicians", icon: UsersRound },
   { to: "/analytics", label: "nav.analytics", icon: ChartNoAxesCombined },
   { to: "/inspections", label: "nav.inspections", icon: ClipboardCheck },
   { to: "/estimates", label: "nav.estimates", icon: FileCheck2 },
@@ -53,10 +54,6 @@ export function Sidebar() {
         ))}
       </nav>
 
-      <div className="sidebar-footer">
-        <ShieldCheck size={17} />
-        <span>{t("app.prototype")}</span>
-      </div>
     </aside>
   );
 }

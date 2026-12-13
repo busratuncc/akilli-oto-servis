@@ -12,14 +12,15 @@ import { useParams, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { PublicEstimate } from "../types";
-import { formatCurrency, formatDateOnly } from "../utils";
+import type { CustomerPaymentStage, PublicEstimate } from "../types";
+import { formatCurrency, formatDate, formatDateOnly } from "../utils";
 
 export function EstimateApprovalPage() {
   const { language, t } = useI18n();
   const { estimateId = "" } = useParams();
   const [searchParams] = useSearchParams();
-  const token = searchParams.get("token") ?? "";
+  const token = new URLSearchParams(window.location.hash.slice(1)).get("token")
+    ?? searchParams.get("token") ?? "";
   const [estimate, setEstimate] = useState<PublicEstimate | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
@@ -42,10 +43,26 @@ export function EstimateApprovalPage() {
     setSubmitting(true);
     setError("");
     try {
-      setEstimate(await api.publicEstimateDecision(estimateId, token, decision, note.trim() || null));
+      const updated = await api.publicEstimateDecision(estimateId, token, decision, note.trim() || null);
+      setEstimate(updated);
+      if (decision === "approved" && updated.deposit_state === "awaiting_payment") {
+        await pay("deposit");
+      }
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : t("publicEstimate.decisionError"));
     } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function pay(stage: CustomerPaymentStage) {
+    setSubmitting(true);
+    setError("");
+    try {
+      const result = await api.startCustomerPayment(estimateId, token, stage);
+      window.location.assign(result.redirect_url);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : t("card.startError"));
       setSubmitting(false);
     }
   }
@@ -57,6 +74,8 @@ export function EstimateApprovalPage() {
   if (!estimate) return null;
   const decided = ["approved", "rejected", "converted"].includes(estimate.status);
   const actionable = estimate.status === "sent";
+  const paymentStage = estimate.deposit_state === "awaiting_payment" ? "deposit"
+    : estimate.balance_payment_available ? "balance" : null;
 
   return <div className="public-estimate-page">
     <div className="public-estimate-shell">
@@ -80,7 +99,35 @@ export function EstimateApprovalPage() {
         {estimate.notes && <section className="public-estimate-note"><strong>{t("publicEstimate.workshopNote")}</strong><p>{estimate.notes}</p></section>}
         {estimate.response_note && <section className="public-estimate-note response"><strong>{t("publicEstimate.yourNote")}</strong><p>{estimate.response_note}</p></section>}
 
-        {actionable && <section className="public-decision"><div><span className="section-kicker">{t("publicEstimate.decisionKicker")}</span><h3>{t("publicEstimate.decisionTitle")}</h3><p>{t("publicEstimate.decisionHelp")}</p></div><label>{t("publicEstimate.optionalNote")}<textarea rows={3} maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("publicEstimate.notePlaceholder")} /></label>{error && <div className="card-form-error">{error}</div>}<div className="public-decision-actions"><button className="reject-button" disabled={submitting} onClick={() => void decide("rejected")}><XCircle size={18} /> {t("publicEstimate.reject")}</button><button className="approve-button" disabled={submitting} onClick={() => void decide("approved")}><CheckCircle2 size={18} /> {submitting ? t("common.saving") : t("publicEstimate.approve")}</button></div><small className="public-legal"><ShieldCheck size={14} /> {t("publicEstimate.legalNote")}</small></section>}
+        {actionable && <section className="public-decision">
+          <div><h3>{t("publicEstimate.decisionTitle")}</h3><p>{t("publicEstimate.decisionHelp")}</p></div>
+          <label>{t("publicEstimate.optionalNote")}<textarea rows={3} maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("publicEstimate.notePlaceholder")} /></label>
+          <div className="public-decision-actions">
+            <button className="reject-button" disabled={submitting} onClick={() => void decide("rejected")}><XCircle size={18} /> {t("publicEstimate.reject")}</button>
+            <button className="approve-button" disabled={submitting} onClick={() => void decide("approved")}><CheckCircle2 size={18} /> {submitting ? t("common.saving") : t(Number(estimate.deposit_required) > 0 ? "estimate.approveAndContinue" : "publicEstimate.approve")}</button>
+          </div>
+        </section>}
+
+        {(Number(estimate.deposit_required) > 0 || estimate.status === "converted") && <section className="public-decision">
+          <h3>{t("estimate.paymentTitle")}</h3>
+          {Number(estimate.deposit_required) > 0 && <div className="invoice-totals">
+            <span>{t("estimate.depositRequired")}<strong>{formatCurrency(estimate.deposit_required, language)}</strong></span>
+            <span>{t("estimate.depositPaid")}<strong>{formatCurrency(estimate.deposit_paid, language)}</strong></span>
+          </div>}
+          <div className="invoice-totals"><span>{t("finance.balance")}<strong>{formatCurrency(estimate.balance_due, language)}</strong></span></div>
+          {Number(estimate.deposit_required) > 0 && <p>{t(`estimate.depositState.${estimate.deposit_state}`)}</p>}
+          {estimate.deposit_state === "awaiting_payment" && estimate.deposit_due_at && <p>{t("estimate.depositDeadline", { date: formatDate(estimate.deposit_due_at, language) })}</p>}
+          {paymentStage && <>
+            <div className="test-mode-banner"><ShieldCheck size={19} /><span>{t("estimate.testPaymentHelp")}</span></div>
+            <button className="approve-button" disabled={submitting} onClick={() => void pay(paymentStage)}>
+              {submitting ? t("card.redirecting") : t(paymentStage === "deposit" ? "estimate.payDeposit" : "estimate.payBalance")}
+            </button>
+            {paymentStage === "deposit" && <p>{t("estimate.cashHelp")}</p>}
+          </>}
+          {estimate.status === "converted" && Number(estimate.balance_due) === 0 && <p>{t("estimate.paidInFull")}</p>}
+          {estimate.status === "converted" && Number(estimate.balance_due) > 0 && !paymentStage && <p>{t("estimate.balanceAfterRepair")}</p>}
+        </section>}
+        {error && <div className="card-form-error" role="alert">{error}</div>}
       </main>
     </div>
   </div>;

@@ -183,7 +183,11 @@ class DtcCodeRead(DtcCodeCreate):
 
 class WorkOrderCreate(BaseModel):
     vehicle_id: uuid.UUID
+    technician_id: uuid.UUID | None = None
+    estimated_labor_hours: Decimal | None = Field(default=None, ge=0, le=10_000, decimal_places=2)
+    actual_labor_hours: Decimal | None = Field(default=None, ge=0, le=10_000, decimal_places=2)
     customer_complaint: str = Field(min_length=3)
+    mileage: int | None = Field(default=None, ge=0, le=5_000_000)
     symptoms: str | None = None
     diagnosis: str | None = None
     actions: str | None = None
@@ -195,7 +199,12 @@ class WorkOrderCreate(BaseModel):
 
 
 class WorkOrderUpdate(BaseModel):
+    technician_id: uuid.UUID | None = None
+    estimated_labor_hours: Decimal | None = Field(default=None, ge=0, le=10_000, decimal_places=2)
+    actual_labor_hours: Decimal | None = Field(default=None, ge=0, le=10_000, decimal_places=2)
     customer_complaint: str | None = Field(default=None, min_length=3)
+    mileage: int | None = Field(default=None, ge=0, le=5_000_000)
+    review_version: datetime | None = None
     symptoms: str | None = None
     diagnosis: str | None = None
     actions: str | None = None
@@ -211,7 +220,11 @@ class WorkOrderRead(BaseModel):
 
     id: uuid.UUID
     vehicle_id: uuid.UUID
+    technician_id: uuid.UUID | None
+    estimated_labor_hours: Decimal | None
+    actual_labor_hours: Decimal | None
     customer_complaint: str
+    mileage: int | None
     symptoms: str | None
     diagnosis: str | None
     actions: str | None
@@ -222,16 +235,87 @@ class WorkOrderRead(BaseModel):
     created_at: datetime
     updated_at: datetime
     completed_at: datetime | None
+    delivered_at: datetime | None
     dtc_codes: list[DtcCodeRead]
+
+
+class WorkOrderReviewFields(BaseModel):
+    mileage: int | None = None
+    dtc_codes: list[str] = Field(default_factory=list)
+    symptoms: str | None = None
+    diagnosis: str | None = None
+    actions: str | None = None
+    result: str | None = None
+
+
+class WorkOrderReviewRevision(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    created_at: datetime
+    verified_fields: WorkOrderReviewFields
+
+
+class WorkOrderReviewRead(BaseModel):
+    draft: WorkOrderReviewFields | None
+    revisions: list[WorkOrderReviewRevision]
+
+
+TechnicianWorkloadState = Literal["available", "busy", "overloaded"]
+
+
+class TechnicianCreate(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    specialty: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=24, pattern=r"^[0-9+() -]*$")
+    weekly_capacity_hours: Decimal = Field(default=Decimal("40"), gt=0, le=168, decimal_places=2)
+    color: str = Field(default="#3468D4", pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class TechnicianUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=120)
+    specialty: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=24, pattern=r"^[0-9+() -]*$")
+    weekly_capacity_hours: Decimal | None = Field(default=None, gt=0, le=168, decimal_places=2)
+    color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    active: bool | None = None
+
+
+class TechnicianRead(BaseModel):
+    id: uuid.UUID
+    full_name: str
+    specialty: str | None
+    phone: str | None
+    weekly_capacity_hours: Decimal
+    color: str
+    active: bool
+    scheduled_hours_next_7_days: Decimal
+    active_work_orders: int
+    utilization_percent: float | None
+    workload_state: TechnicianWorkloadState
+    created_at: datetime
+    updated_at: datetime
+
+
+class TechnicianSummary(BaseModel):
+    total_technicians: int
+    active_technicians: int
+    available_technicians: int
+    overloaded_technicians: int
+    scheduled_hours_next_7_days: Decimal
+    unassigned_active_appointments: int
+    unassigned_active_work_orders: int
 
 
 class AppointmentCreate(BaseModel):
     vehicle_id: uuid.UUID
+    work_order_id: uuid.UUID | None = None
     scheduled_start: datetime
     scheduled_end: datetime
     service_type: str = Field(min_length=2, max_length=120)
     customer_complaint: str = Field(min_length=3, max_length=2_000)
     status: AppointmentStatus = "scheduled"
+    technician_id: uuid.UUID | None = None
     assigned_technician: str | None = Field(default=None, max_length=120)
     notes: str | None = Field(default=None, max_length=2_000)
 
@@ -251,6 +335,7 @@ class AppointmentUpdate(BaseModel):
     service_type: str | None = Field(default=None, min_length=2, max_length=120)
     customer_complaint: str | None = Field(default=None, min_length=3, max_length=2_000)
     status: AppointmentStatus | None = None
+    technician_id: uuid.UUID | None = None
     assigned_technician: str | None = Field(default=None, max_length=120)
     notes: str | None = Field(default=None, max_length=2_000)
 
@@ -260,11 +345,13 @@ class AppointmentRead(BaseModel):
 
     id: uuid.UUID
     vehicle_id: uuid.UUID
+    work_order_id: uuid.UUID | None
     scheduled_start: datetime
     scheduled_end: datetime
     service_type: str
     customer_complaint: str
     status: AppointmentStatus
+    technician_id: uuid.UUID | None
     assigned_technician: str | None
     notes: str | None
     created_at: datetime
@@ -602,12 +689,18 @@ class InvoiceLineCreate(BaseModel):
     unit_price: Decimal = Field(ge=0, le=100_000_000, decimal_places=2)
 
 
+DepositMode = Literal["percent", "fixed", "full"]
+DepositState = Literal["not_required", "awaiting_approval", "awaiting_payment", "expired", "paid"]
+
+
 class EstimateCreate(BaseModel):
     line_items: list[InvoiceLineCreate] = Field(min_length=1, max_length=100)
     discount_amount: Decimal = Field(default=Decimal("0"), ge=0, le=100_000_000, decimal_places=2)
     tax_rate: Decimal = Field(default=Decimal("20"), ge=0, le=100, decimal_places=2)
     notes: str | None = Field(default=None, max_length=2000)
     valid_until: date
+    deposit_mode: DepositMode = "percent"
+    deposit_value: Decimal = Field(default=Decimal("20"), ge=0, le=100_000_000, decimal_places=2)
 
 
 class EstimateUpdate(BaseModel):
@@ -616,6 +709,8 @@ class EstimateUpdate(BaseModel):
     tax_rate: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)
     notes: str | None = Field(default=None, max_length=2000)
     valid_until: date | None = None
+    deposit_mode: DepositMode | None = None
+    deposit_value: Decimal | None = Field(default=None, ge=0, le=100_000_000, decimal_places=2)
 
 
 class EstimateLineRead(BaseModel):
@@ -631,7 +726,16 @@ class EstimateLineRead(BaseModel):
     position: int
 
 
-class EstimateRead(BaseModel):
+class EstimatePaymentSummary(BaseModel):
+    deposit_required: Decimal
+    deposit_paid: Decimal
+    deposit_state: DepositState
+    deposit_due_at: datetime | None
+    balance_due: Decimal
+    balance_payment_available: bool = False
+
+
+class EstimateRead(EstimatePaymentSummary):
     id: uuid.UUID
     work_order_id: uuid.UUID
     converted_invoice_id: uuid.UUID | None
@@ -669,7 +773,7 @@ class EstimatePublicDecision(EstimatePublicAccess):
     note: str | None = Field(default=None, max_length=1000)
 
 
-class EstimatePublicRead(BaseModel):
+class EstimatePublicRead(EstimatePaymentSummary):
     id: uuid.UUID
     estimate_number: str
     status: EstimateStatus
@@ -695,6 +799,14 @@ class EstimateConvertRequest(BaseModel):
     due_date: date | None = None
 
 
+class CashDepositRequest(BaseModel):
+    note: str = Field(min_length=3, max_length=1000)
+
+
+class CustomerPaymentStart(EstimatePublicAccess):
+    stage: Literal["deposit", "balance"]
+
+
 class InvoiceCreate(BaseModel):
     line_items: list[InvoiceLineCreate] = Field(min_length=1, max_length=100)
     discount_amount: Decimal = Field(default=Decimal("0"), ge=0, le=100_000_000, decimal_places=2)
@@ -717,7 +829,7 @@ class InvoiceLineRead(BaseModel):
 
 class PaymentCreate(BaseModel):
     amount: Decimal = Field(gt=0, le=100_000_000, decimal_places=2)
-    method: PaymentMethod
+    method: Literal["cash", "card_pos", "bank_transfer", "other"]
     reference: str | None = Field(default=None, max_length=120)
     notes: str | None = Field(default=None, max_length=1000)
 
@@ -788,7 +900,7 @@ class CardChallengeVerify(CardChallengeAccess):
 
 class CardChallengeRead(BaseModel):
     challenge_id: uuid.UUID
-    invoice_id: uuid.UUID
+    invoice_id: uuid.UUID | None
     invoice_number: str
     amount: Decimal
     currency: str
@@ -803,6 +915,14 @@ class CardChallengeVerifyResponse(BaseModel):
     message: str
     attempts_remaining: int
     redirect_url: str | None = None
+
+
+class CustomerChallengeAccess(EstimatePublicAccess):
+    challenge_token: str = Field(min_length=40, max_length=200)
+
+
+class CustomerChallengeVerify(CustomerChallengeAccess):
+    code: str = Field(pattern=r"^\d{6}$")
 
 
 StockMovementType = Literal["initial", "stock_in", "stock_out", "invoice_sale"]

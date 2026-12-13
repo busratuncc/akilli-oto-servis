@@ -52,6 +52,7 @@ export function FinancePage({ vehicles, orders, notify, reportError }: Props) {
   const location = useLocation();
   const navigate = useNavigate();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [estimatedOrderIds, setEstimatedOrderIds] = useState<Set<string>>(() => new Set());
   const [inventoryParts, setInventoryParts] = useState<InventoryPart[]>([]);
   const [summary, setSummary] = useState<FinanceSummary | null>(null);
   const [selectedId, setSelectedId] = useState("");
@@ -71,19 +72,24 @@ export function FinancePage({ vehicles, orders, notify, reportError }: Props) {
     notes: string;
   }>({ amount: "", method: "cash", reference: "", notes: "" });
   const [recording, setRecording] = useState(false);
+  const requestedInvoiceId = new URLSearchParams(location.search).get("invoice");
 
   const loadFinance = useCallback(async () => {
     try {
-      const [invoiceData, summaryData, partData] = await Promise.all([
+      const [invoiceData, summaryData, partData, estimates] = await Promise.all([
         api.listInvoices(),
         api.financeSummary(),
         api.listInventoryParts(),
+        api.listEstimates(),
       ]);
       setInvoices(invoiceData);
+      setEstimatedOrderIds(new Set(estimates.map((item) => item.work_order_id)));
       setSummary(summaryData);
       setInventoryParts(partData.filter((part) => part.active));
       setSelectedId((current) =>
-        current && invoiceData.some((invoice) => invoice.id === current)
+        requestedInvoiceId && invoiceData.some((invoice) => invoice.id === requestedInvoiceId)
+          ? requestedInvoiceId
+          : current && invoiceData.some((invoice) => invoice.id === current)
           ? current
           : invoiceData[0]?.id ?? "",
       );
@@ -92,7 +98,7 @@ export function FinancePage({ vehicles, orders, notify, reportError }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [reportError, t]);
+  }, [reportError, requestedInvoiceId, t]);
 
   useEffect(() => {
     void loadFinance();
@@ -103,8 +109,8 @@ export function FinancePage({ vehicles, orders, notify, reportError }: Props) {
     if (params.get("payment") !== "success") return;
     notify(t("card.paymentSuccess"));
     void loadFinance();
-    navigate("/finance", { replace: true });
-  }, [loadFinance, location.search, navigate, notify, t]);
+    navigate(requestedInvoiceId ? `/finance?invoice=${requestedInvoiceId}` : "/finance", { replace: true });
+  }, [loadFinance, location.search, navigate, notify, requestedInvoiceId, t]);
 
   const vehicleMap = useMemo(
     () => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])),
@@ -115,7 +121,9 @@ export function FinancePage({ vehicles, orders, notify, reportError }: Props) {
     () => new Set(invoices.map((invoice) => invoice.work_order_id)),
     [invoices],
   );
-  const availableOrders = orders.filter((order) => !invoicedOrderIds.has(order.id));
+  const availableOrders = orders.filter((order) =>
+    !invoicedOrderIds.has(order.id) && !estimatedOrderIds.has(order.id)
+  );
   const selected = invoices.find((invoice) => invoice.id === selectedId) ?? null;
 
   const preview = useMemo(() => {

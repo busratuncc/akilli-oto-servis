@@ -15,8 +15,8 @@ import { useNavigate } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { Estimate, InventoryPart, InvoiceItemType, Vehicle, WorkOrder } from "../types";
-import { formatCurrency, formatDateOnly, orderCode } from "../utils";
+import type { DepositMode, Estimate, InventoryPart, InvoiceItemType, Vehicle, WorkOrder } from "../types";
+import { formatCurrency, formatDate, formatDateOnly, orderCode } from "../utils";
 
 type DraftLine = {
   item_type: InvoiceItemType;
@@ -64,6 +64,9 @@ export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) 
   const [taxRate, setTaxRate] = useState("20");
   const [validUntil, setValidUntil] = useState(defaultValidUntil);
   const [notes, setNotes] = useState("");
+  const [depositMode, setDepositMode] = useState<DepositMode>("percent");
+  const [depositValue, setDepositValue] = useState("20");
+  const [cashNote, setCashNote] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -84,6 +87,11 @@ export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) 
   }, [reportError, t]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const reloadOnFocus = () => { void load(); };
+    window.addEventListener("focus", reloadOnFocus);
+    return () => window.removeEventListener("focus", reloadOnFocus);
+  }, [load]);
 
   const vehicleMap = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);
   const orderMap = useMemo(() => new Map(orders.map((order) => [order.id, order])), [orders]);
@@ -92,7 +100,7 @@ export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) 
     () => new Set(estimates.filter((item) => item.status === "converted").map((item) => item.work_order_id)),
     [estimates],
   );
-  const availableOrders = orders.filter((order) => !convertedOrders.has(order.id));
+  const availableOrders = orders.filter((order) => order.status !== "cancelled" && !convertedOrders.has(order.id));
   const metrics = useMemo(() => ({
     draft: estimates.filter((item) => item.status === "draft").length,
     sent: estimates.filter((item) => item.status === "sent").length,
@@ -130,6 +138,8 @@ export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) 
         tax_rate: taxRate || "0",
         notes: notes.trim() || null,
         valid_until: validUntil,
+        deposit_mode: depositMode,
+        deposit_value: depositMode === "full" ? "0" : depositValue,
       });
       setShowForm(false);
       setWorkOrderId("");
@@ -138,6 +148,8 @@ export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) 
       setTaxRate("20");
       setValidUntil(defaultValidUntil());
       setNotes("");
+      setDepositMode("percent");
+      setDepositValue("20");
       setSelectedId(created.id);
       notify(t("estimate.created", { number: created.estimate_number }));
       await load();
@@ -176,12 +188,28 @@ export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) 
     if (!selected) return;
     setSaving(true);
     try {
-      await api.convertEstimateToInvoice(selected.id, dueDate || null);
+      const invoice = await api.convertEstimateToInvoice(selected.id, dueDate || null);
       notify(t("estimate.converted"));
       await load();
-      navigate("/finance");
+      navigate(`/finance?invoice=${invoice.id}`);
     } catch (error) {
       reportError(error instanceof Error ? error.message : t("estimate.convertError"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function recordCash(event: FormEvent) {
+    event.preventDefault();
+    if (!selected) return;
+    setSaving(true);
+    try {
+      await api.recordCashDeposit(selected.id, cashNote.trim());
+      setCashNote("");
+      notify(t("finance.paymentSaved"));
+      await load();
+    } catch (error) {
+      reportError(error instanceof Error ? error.message : t("finance.paymentError"));
     } finally {
       setSaving(false);
     }
@@ -206,6 +234,22 @@ export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) 
           <label>{t("finance.quantity")}<input required type="number" min="0.01" step="0.01" value={line.quantity} onChange={(event) => updateLine(index, "quantity", event.target.value)} /></label><label>{t("finance.unitPrice")}<input required type="number" min="0" step="0.01" value={line.unit_price} onChange={(event) => updateLine(index, "unit_price", event.target.value)} /></label><strong className="line-total">{formatCurrency(Number(line.quantity || 0) * Number(line.unit_price || 0), language)}</strong><button type="button" className="line-delete" disabled={lines.length === 1} onClick={() => setLines((current) => current.filter((_, i) => i !== index))}><Trash2 size={16} /></button>
         </div>)}</div>
         <div className="invoice-bottom-grid"><label>{t("finance.discount")}<input type="number" min="0" step="0.01" value={discount} onChange={(event) => setDiscount(event.target.value)} /></label><label>{t("finance.taxRate")}<input type="number" min="0" max="100" step="0.01" value={taxRate} onChange={(event) => setTaxRate(event.target.value)} /></label><label className="span-2">{t("estimate.notes")}<textarea rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} /></label><div className="invoice-preview"><span>{t("finance.subtotal")}<strong>{formatCurrency(preview.subtotal, language)}</strong></span><span>{t("finance.tax")}<strong>{formatCurrency(preview.tax, language)}</strong></span><span className="preview-total">{t("finance.total")}<strong>{formatCurrency(preview.total, language)}</strong></span></div></div>
+        <div className="estimate-form-top">
+          <label>{t("estimate.depositMode")}
+            <select value={depositMode} onChange={(event) => {
+              const mode = event.target.value as DepositMode;
+              setDepositMode(mode);
+              setDepositValue(mode === "percent" ? "20" : "");
+            }}>
+              <option value="percent">{t("estimate.depositPercent")}</option>
+              <option value="fixed">{t("estimate.depositFixed")}</option>
+              <option value="full">{t("estimate.depositFull")}</option>
+            </select>
+          </label>
+          {depositMode !== "full" && <label>{t(depositMode === "percent" ? "estimate.depositPercent" : "estimate.depositFixed")}
+            <input required type="number" value={depositValue} min="0.01" step="0.01" max={depositMode === "percent" ? "100" : undefined} onChange={(event) => setDepositValue(event.target.value)} />
+          </label>}
+        </div>
         <div className="form-actions"><button type="button" className="ghost-button" onClick={() => setShowForm(false)}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("estimate.create")}</button></div>
       </form>
     </section>}
@@ -215,8 +259,22 @@ export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) 
       <aside className="panel estimate-detail">{!selected ? <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.select")}</p></div> : <><div className="detail-head"><div><span className="section-kicker">{selected.estimate_number}</span><h3>{formatCurrency(selected.total_amount, language)}</h3></div><span className={`estimate-status estimate-status-${selected.status}`}>{t(`estimate.status.${selected.status}`)}</span></div><div className="estimate-validity"><span>{t("estimate.version")} <strong>v{selected.version}</strong></span><span>{t("estimate.validUntil")} <strong>{formatDateOnly(selected.valid_until, language)}</strong></span></div><div className="invoice-detail-lines">{selected.line_items.map((item) => <div key={item.id}><span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)} · {item.quantity} × {formatCurrency(item.unit_price, language)}</small></span><strong>{formatCurrency(item.line_total, language)}</strong></div>)}</div><div className="invoice-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(selected.subtotal, language)}</strong></span><span>{t("finance.discount")}<strong>-{formatCurrency(selected.discount_amount, language)}</strong></span><span>{t("finance.tax")} ({selected.tax_rate}%)<strong>{formatCurrency(selected.tax_amount, language)}</strong></span></div>{selected.notes && <div className="estimate-note">{selected.notes}</div>}{selected.response_note && <div className="estimate-response"><strong>{t("estimate.customerNote")}</strong><p>{selected.response_note}</p></div>}
         {shareLink && <div className="share-link-box"><span><Link2 size={16} /> {t("estimate.oneTimeLink")}</span><input readOnly value={shareLink} /><button className="secondary-button" onClick={() => void copyLink()}><ClipboardCopy size={16} /> {t("estimate.copy")}</button><small>{t("estimate.linkSecurity")}</small></div>}
         {["draft", "sent", "rejected", "expired"].includes(selected.status) && <button className="primary-button full-button" disabled={saving} onClick={() => void sendEstimate()}><Send size={16} /> {selected.status === "sent" ? t("estimate.renewLink") : t("estimate.sendApproval")}</button>}
-        {selected.status === "approved" && <div className="estimate-convert"><div className="quality-note"><CheckCircle2 size={17} /> {t("estimate.approvedHelp")}</div><label>{t("finance.dueDate")}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label><button className="primary-button full-button" disabled={saving} onClick={() => void convertToInvoice()}><ReceiptText size={16} /> {t("estimate.convert")}</button></div>}
-        {selected.status === "converted" && <button className="secondary-button full-button" onClick={() => navigate("/finance")}><ReceiptText size={16} /> {t("estimate.openInvoice")}</button>}
+        {Number(selected.deposit_required) > 0 && <section className="estimate-convert">
+          <div className="quality-note">{t(`estimate.depositState.${selected.deposit_state}`)}</div>
+          <div className="invoice-totals">
+            <span>{t("estimate.depositRequired")}<strong>{formatCurrency(selected.deposit_required, language)}</strong></span>
+            <span>{t("estimate.depositPaid")}<strong>{formatCurrency(selected.deposit_paid, language)}</strong></span>
+            <span>{t("finance.balance")}<strong>{formatCurrency(selected.balance_due, language)}</strong></span>
+          </div>
+          {selected.deposit_state === "awaiting_payment" && selected.deposit_due_at && <small>{t("estimate.depositDeadline", { date: formatDate(selected.deposit_due_at, language) })}</small>}
+        </section>}
+        {selected.deposit_state === "awaiting_payment" && <form className="estimate-convert" onSubmit={recordCash}>
+          <label>{t("estimate.cashNote")}<input value={cashNote} minLength={3} maxLength={1000} required onChange={(event) => setCashNote(event.target.value)} /></label>
+          <button className="secondary-button" disabled={saving || cashNote.trim().length < 3}>{t("estimate.recordCash")}</button>
+        </form>}
+        {["approved", "converted"].includes(selected.status) && <button className="secondary-button full-button" disabled={saving} onClick={() => void sendEstimate()}><Link2 size={16} /> {t("estimate.renewCustomerLink")}</button>}
+        {selected.status === "approved" && ["not_required", "paid"].includes(selected.deposit_state) && <div className="estimate-convert"><div className="quality-note"><CheckCircle2 size={17} /> {t("estimate.approvedHelp")}</div><label>{t("finance.dueDate")}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label><button className="primary-button full-button" disabled={saving} onClick={() => void convertToInvoice()}><ReceiptText size={16} /> {t("estimate.convert")}</button></div>}
+        {selected.status === "converted" && <button className="secondary-button full-button" onClick={() => navigate(`/finance?invoice=${selected.converted_invoice_id}`)}><ReceiptText size={16} /> {t("estimate.openInvoice")}</button>}
       </>}</aside></section>
   </div>;
 }

@@ -176,6 +176,15 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
       actions,
       dtc_code: preview.dtc_codes.join(", "),
       voice_transcript: preview.raw_text,
+      mileage: preview.mileage == null ? "" : String(preview.mileage),
+      comparison: {
+        mileage: preview.mileage,
+        dtc_codes: [...preview.dtc_codes].sort(),
+        symptoms: symptoms || null,
+        diagnosis: null,
+        actions: actions || null,
+        result: null,
+      },
     });
   }
 

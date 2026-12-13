@@ -20,11 +20,15 @@ import type {
   MaintenanceReminder,
   ReminderStatus,
   ScheduleSummary,
+  Technician,
   Vehicle,
+  WorkOrder,
 } from "../types";
+import { orderCode } from "../utils";
 
 type Props = {
   vehicles: Vehicle[];
+  orders: WorkOrder[];
   notify: (message: string) => void;
   reportError: (message: string) => void;
 };
@@ -61,13 +65,14 @@ function dateKey(date: Date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-export function AppointmentsPage({ vehicles, notify, reportError }: Props) {
+export function AppointmentsPage({ vehicles, orders, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const locale = language === "tr" ? "tr-TR" : "en-US";
   const times = useMemo(initialTimes, []);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [reminders, setReminders] = useState<MaintenanceReminder[]>([]);
   const [summary, setSummary] = useState<ScheduleSummary | null>(null);
+  const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()));
   const [showAppointmentForm, setShowAppointmentForm] = useState(false);
   const [showReminderForm, setShowReminderForm] = useState(false);
@@ -75,11 +80,12 @@ export function AppointmentsPage({ vehicles, notify, reportError }: Props) {
   const [loading, setLoading] = useState(true);
   const [appointmentForm, setAppointmentForm] = useState({
     vehicle_id: "",
+    work_order_id: "",
     service_type: "",
     customer_complaint: "",
     scheduled_start: times.start,
     scheduled_end: times.end,
-    assigned_technician: "",
+    technician_id: "",
     notes: "",
   });
   const [reminderForm, setReminderForm] = useState({
@@ -92,14 +98,16 @@ export function AppointmentsPage({ vehicles, notify, reportError }: Props) {
 
   const loadSchedule = useCallback(async () => {
     try {
-      const [appointmentData, reminderData, summaryData] = await Promise.all([
+      const [appointmentData, reminderData, summaryData, technicianData] = await Promise.all([
         api.listAppointments(),
         api.listMaintenanceReminders(),
         api.scheduleSummary(),
+        api.listTechnicians(),
       ]);
       setAppointments(appointmentData);
       setReminders(reminderData);
       setSummary(summaryData);
+      setTechnicians(technicianData);
     } catch (error) {
       reportError(error instanceof Error ? error.message : t("schedule.loadError"));
     } finally {
@@ -156,21 +164,23 @@ export function AppointmentsPage({ vehicles, notify, reportError }: Props) {
     try {
       await api.createAppointment({
         vehicle_id: appointmentForm.vehicle_id,
+        work_order_id: appointmentForm.work_order_id || null,
         service_type: appointmentForm.service_type.trim(),
         customer_complaint: appointmentForm.customer_complaint.trim(),
         scheduled_start: new Date(appointmentForm.scheduled_start).toISOString(),
         scheduled_end: new Date(appointmentForm.scheduled_end).toISOString(),
-        assigned_technician: appointmentForm.assigned_technician.trim() || null,
+        technician_id: appointmentForm.technician_id || null,
         notes: appointmentForm.notes.trim() || null,
       });
       const resetTimes = initialTimes();
       setAppointmentForm((current) => ({
         ...current,
+        work_order_id: "",
         service_type: "",
         customer_complaint: "",
         scheduled_start: resetTimes.start,
         scheduled_end: resetTimes.end,
-        assigned_technician: "",
+        technician_id: "",
         notes: "",
       }));
       setShowAppointmentForm(false);
@@ -259,9 +269,17 @@ export function AppointmentsPage({ vehicles, notify, reportError }: Props) {
         <div className="panel-heading"><div><span className="section-kicker">{t("schedule.appointmentFormKicker")}</span><h3>{t("schedule.appointmentFormTitle")}</h3></div><ShieldCheck size={22} /></div>
         <div className="privacy-note"><ShieldCheck size={17} /><span>{t("schedule.privacyNote")}</span></div>
         <div className="form-grid schedule-form-grid">
-          <label>{t("schedule.vehicle")}<select required value={appointmentForm.vehicle_id} onChange={(event) => setAppointmentForm({ ...appointmentForm, vehicle_id: event.target.value })}><option value="">{t("common.select")}</option>{vehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicleLabel(vehicle.id)}</option>)}</select></label>
+          <label>{t("schedule.vehicle")}<select required value={appointmentForm.vehicle_id} onChange={(event) => setAppointmentForm({ ...appointmentForm, vehicle_id: event.target.value, work_order_id: "" })}><option value="">{t("common.select")}</option>{vehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicleLabel(vehicle.id)}</option>)}</select></label>
+          <label>{t("schedule.linkWorkOrder")}
+            <select value={appointmentForm.work_order_id} disabled={!appointmentForm.vehicle_id} onChange={(event) => setAppointmentForm({ ...appointmentForm, work_order_id: event.target.value })}>
+              <option value="">{t("schedule.noWorkOrder")}</option>
+              {orders.filter((order) => order.vehicle_id === appointmentForm.vehicle_id && order.status !== "cancelled" && !order.delivered_at).map((order) => (
+                <option key={order.id} value={order.id}>{orderCode(order.id)} · {order.customer_complaint}</option>
+              ))}
+            </select>
+          </label>
           <label>{t("schedule.serviceType")}<input required minLength={2} value={appointmentForm.service_type} onChange={(event) => setAppointmentForm({ ...appointmentForm, service_type: event.target.value })} placeholder={t("schedule.servicePlaceholder")} /></label>
-          <label>{t("schedule.technician")}<input value={appointmentForm.assigned_technician} onChange={(event) => setAppointmentForm({ ...appointmentForm, assigned_technician: event.target.value })} placeholder={t("schedule.technicianPlaceholder")} /></label>
+          <label>{t("schedule.technician")}<select value={appointmentForm.technician_id} onChange={(event) => setAppointmentForm({ ...appointmentForm, technician_id: event.target.value })}><option value="">{t("schedule.noTechnician")}</option>{technicians.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.full_name}{item.specialty ? ` · ${item.specialty}` : ""}</option>)}</select></label>
           <label>{t("schedule.start")}<input type="datetime-local" required value={appointmentForm.scheduled_start} onChange={(event) => setAppointmentForm({ ...appointmentForm, scheduled_start: event.target.value })} /></label>
           <label>{t("schedule.end")}<input type="datetime-local" required min={appointmentForm.scheduled_start} value={appointmentForm.scheduled_end} onChange={(event) => setAppointmentForm({ ...appointmentForm, scheduled_end: event.target.value })} /></label>
           <label className="span-2">{t("schedule.complaint")}<textarea required minLength={3} rows={3} value={appointmentForm.customer_complaint} onChange={(event) => setAppointmentForm({ ...appointmentForm, customer_complaint: event.target.value })} placeholder={t("schedule.complaintPlaceholder")} /></label>

@@ -27,7 +27,11 @@ export type WorkOrderStatus =
 export type WorkOrder = {
   id: string;
   vehicle_id: string;
+  technician_id: string | null;
+  estimated_labor_hours: string | null;
+  actual_labor_hours: string | null;
   customer_complaint: string;
+  mileage: number | null;
   symptoms: string | null;
   diagnosis: string | null;
   actions: string | null;
@@ -38,7 +42,22 @@ export type WorkOrder = {
   created_at: string;
   updated_at: string;
   completed_at: string | null;
+  delivered_at: string | null;
   dtc_codes: DtcCode[];
+};
+
+export type WorkOrderReviewFields = {
+  mileage: number | null;
+  dtc_codes: string[];
+  symptoms: string | null;
+  diagnosis: string | null;
+  actions: string | null;
+  result: string | null;
+};
+
+export type WorkOrderReview = {
+  draft: WorkOrderReviewFields | null;
+  revisions: { id: string; created_at: string; verified_fields: WorkOrderReviewFields }[];
 };
 
 export type ExtractionPreview = {
@@ -308,7 +327,7 @@ export type CardChallengeStatus = "pending" | "succeeded" | "failed" | "expired"
 
 export type CardChallenge = {
   challenge_id: string;
-  invoice_id: string;
+  invoice_id: string | null;
   invoice_number: string;
   amount: string;
   currency: string;
@@ -397,15 +416,45 @@ export type AppointmentStatus =
 export type Appointment = {
   id: string;
   vehicle_id: string;
+  work_order_id: string | null;
   scheduled_start: string;
   scheduled_end: string;
   service_type: string;
   customer_complaint: string;
   status: AppointmentStatus;
+  technician_id: string | null;
   assigned_technician: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type TechnicianWorkloadState = "available" | "busy" | "overloaded";
+
+export type Technician = {
+  id: string;
+  full_name: string;
+  specialty: string | null;
+  phone: string | null;
+  weekly_capacity_hours: string;
+  color: string;
+  active: boolean;
+  scheduled_hours_next_7_days: string;
+  active_work_orders: number;
+  utilization_percent: number | null;
+  workload_state: TechnicianWorkloadState;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TechnicianSummary = {
+  total_technicians: number;
+  active_technicians: number;
+  available_technicians: number;
+  overloaded_technicians: number;
+  scheduled_hours_next_7_days: string;
+  unassigned_active_appointments: number;
+  unassigned_active_work_orders: number;
 };
 
 export type ReminderStatus = "pending" | "completed" | "dismissed";
@@ -469,6 +518,17 @@ export type InspectionReport = {
 };
 
 export type EstimateStatus = "draft" | "sent" | "approved" | "rejected" | "expired" | "converted";
+export type DepositMode = "percent" | "fixed" | "full";
+export type CustomerPaymentStage = "deposit" | "balance";
+
+type EstimatePaymentSummary = {
+  deposit_required: string;
+  deposit_paid: string;
+  deposit_state: "not_required" | "awaiting_approval" | "awaiting_payment" | "expired" | "paid";
+  deposit_due_at: string | null;
+  balance_due: string;
+  balance_payment_available: boolean;
+};
 
 export type EstimateLine = {
   id: string;
@@ -481,7 +541,7 @@ export type EstimateLine = {
   position: number;
 };
 
-export type Estimate = {
+export type Estimate = EstimatePaymentSummary & {
   id: string;
   work_order_id: string;
   converted_invoice_id: string | null;
@@ -510,7 +570,7 @@ export type EstimateSendResponse = {
   expires_at: string;
 };
 
-export type PublicEstimate = {
+export type PublicEstimate = EstimatePaymentSummary & {
   id: string;
   estimate_number: string;
   status: EstimateStatus;

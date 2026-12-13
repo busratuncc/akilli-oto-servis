@@ -6,12 +6,13 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
-from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, test_bank
+from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
+from app import work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 
@@ -59,8 +60,10 @@ def get_work_order_or_404(
     work_order_id: uuid.UUID,
     user_id: uuid.UUID,
     db: Session,
+    *,
+    lock_for_update: bool = False,
 ) -> models.WorkOrder:
-    work_order = db.scalar(
+    query = (
         select(models.WorkOrder)
         .join(models.WorkOrder.vehicle)
         .options(selectinload(models.WorkOrder.dtc_codes))
@@ -69,6 +72,9 @@ def get_work_order_or_404(
             models.Vehicle.owner_id == user_id,
         )
     )
+    if lock_for_update:
+        query = query.with_for_update(of=models.WorkOrder)
+    work_order = db.scalar(query)
     if work_order is None:
         raise HTTPException(status_code=404, detail="İş emri bulunamadı")
     return work_order
@@ -165,21 +171,65 @@ def ensure_owned_vehicle(vehicle_id: uuid.UUID, user_id: uuid.UUID, db: Session)
     return vehicle
 
 
+def get_technician_or_404(
+    technician_id: uuid.UUID,
+    user_id: uuid.UUID,
+    db: Session,
+    *,
+    require_active: bool = False,
+) -> models.Technician:
+    technician_record = db.scalar(
+        select(models.Technician).where(
+            models.Technician.id == technician_id,
+            models.Technician.owner_id == user_id,
+        )
+    )
+    if technician_record is None:
+        raise HTTPException(status_code=404, detail="Usta kaydı bulunamadı")
+    if require_active and not technician_record.active:
+        raise HTTPException(status_code=409, detail="Pasif usta yeni bir işe atanamaz")
+    return technician_record
+
+
+def resolve_technician_assignment(
+    *,
+    user_id: uuid.UUID,
+    technician_id: uuid.UUID | None,
+    legacy_name: str | None,
+    db: Session,
+    require_active: bool = True,
+) -> tuple[uuid.UUID | None, str | None]:
+    if technician_id is not None:
+        technician_record = get_technician_or_404(
+            technician_id, user_id, db, require_active=require_active
+        )
+        return technician_record.id, technician_record.full_name
+    return None, legacy_name.strip() if legacy_name and legacy_name.strip() else None
+
+
 def ensure_technician_available(
     *,
     user_id: uuid.UUID,
-    technician: str | None,
+    technician_id: uuid.UUID | None,
+    technician_name: str | None,
     scheduled_start: datetime,
     scheduled_end: datetime,
     appointment_status: str,
     db: Session,
     exclude_id: uuid.UUID | None = None,
 ) -> None:
-    if not technician or appointment_status in {"completed", "cancelled", "no_show"}:
+    if (technician_id is None and not technician_name) or appointment_status in {
+        "completed", "cancelled", "no_show"
+    }:
         return
+    assignment_filter = (
+        models.Appointment.technician_id == technician_id
+        if technician_id is not None
+        else func.lower(models.Appointment.assigned_technician) == technician_name.strip().lower()
+    )
     query = select(models.Appointment.id).where(
         models.Appointment.owner_id == user_id,
-        func.lower(models.Appointment.assigned_technician) == technician.strip().lower(),
+        assignment_filter,
         models.Appointment.status.notin_(["completed", "cancelled", "no_show"]),
         models.Appointment.scheduled_start < scheduled_end,
         models.Appointment.scheduled_end > scheduled_start,
@@ -191,6 +241,79 @@ def ensure_technician_available(
             status_code=409,
             detail="Bu usta için seçilen saat aralığında başka bir randevu var",
         )
+
+
+def technician_reads(user_id: uuid.UUID, db: Session) -> list[schemas.TechnicianRead]:
+    records = list(
+        db.scalars(
+            select(models.Technician)
+            .where(models.Technician.owner_id == user_id)
+            .order_by(models.Technician.active.desc(), models.Technician.full_name)
+        ).all()
+    )
+    now = datetime.now(timezone.utc)
+    horizon = now + timedelta(days=7)
+    appointment_rows = db.execute(
+        select(
+            models.Appointment.technician_id,
+            models.Appointment.scheduled_start,
+            models.Appointment.scheduled_end,
+        ).where(
+            models.Appointment.owner_id == user_id,
+            models.Appointment.technician_id.is_not(None),
+            models.Appointment.status.not_in(("completed", "cancelled", "no_show")),
+            models.Appointment.scheduled_start < horizon,
+            models.Appointment.scheduled_end > now,
+        )
+    ).all()
+    scheduled_by_technician: dict[uuid.UUID, Decimal] = {}
+    for technician_id, start, end in appointment_rows:
+        clipped_start = max(start, now)
+        clipped_end = min(end, horizon)
+        scheduled_by_technician[technician_id] = (
+            scheduled_by_technician.get(technician_id, Decimal("0"))
+            + technician_service.appointment_hours(clipped_start, clipped_end)
+        )
+
+    work_order_rows = db.execute(
+        select(models.WorkOrder.technician_id, func.count())
+        .join(models.WorkOrder.vehicle)
+        .where(
+            models.Vehicle.owner_id == user_id,
+            models.WorkOrder.technician_id.is_not(None),
+            models.WorkOrder.status.not_in(("completed", "cancelled")),
+        )
+        .group_by(models.WorkOrder.technician_id)
+    ).all()
+    active_orders_by_technician = dict(work_order_rows)
+
+    result: list[schemas.TechnicianRead] = []
+    for record in records:
+        scheduled_hours = scheduled_by_technician.get(record.id, Decimal("0"))
+        active_work_orders = active_orders_by_technician.get(record.id, 0)
+        utilization = technician_service.utilization_percent(
+            scheduled_hours, record.weekly_capacity_hours
+        )
+        result.append(
+            schemas.TechnicianRead(
+                id=record.id,
+                full_name=record.full_name,
+                specialty=record.specialty,
+                phone=record.phone,
+                weekly_capacity_hours=record.weekly_capacity_hours,
+                color=record.color,
+                active=record.active,
+                scheduled_hours_next_7_days=scheduled_hours,
+                active_work_orders=active_work_orders,
+                utilization_percent=utilization,
+                workload_state=technician_service.workload_state(
+                    utilization, active_work_orders
+                ),
+                created_at=record.created_at,
+                updated_at=record.updated_at,
+            )
+        )
+    return result
 
 
 def reminder_read(reminder: models.MaintenanceReminder) -> schemas.MaintenanceReminderRead:
@@ -272,11 +395,82 @@ def get_estimate_or_404(
         )
     )
     if lock_for_update:
+        work_order_id = db.scalar(
+            select(models.Estimate.work_order_id).where(
+                models.Estimate.id == estimate_id, models.Estimate.owner_id == user_id
+            )
+        )
+        get_work_order_or_404(work_order_id, user_id, db, lock_for_update=True)
         query = query.with_for_update()
     estimate_record = db.scalar(query)
     if estimate_record is None:
         raise HTTPException(status_code=404, detail="Teklif bulunamadı")
     return estimate_record
+
+
+def work_order_estimate(work_order_id: uuid.UUID, db: Session) -> models.Estimate | None:
+    approved = models.Estimate.status.in_(("approved", "converted"))
+    return db.scalar(
+        select(models.Estimate)
+        .where(models.Estimate.work_order_id == work_order_id)
+        .order_by(approved.desc(), (models.Estimate.status == "sent").desc(), models.Estimate.version.desc())
+        .limit(1)
+    )
+
+
+def deposit_state(record: models.Estimate) -> schemas.DepositState:
+    if record.deposit_required == 0:
+        return "not_required"
+    if record.deposit is not None:
+        return "paid"
+    if record.status != "approved":
+        return "awaiting_approval"
+    return "expired" if estimate.is_expired(record.deposit_due_at) else "awaiting_payment"
+
+
+def require_repair_clearance(record: models.Estimate | None) -> None:
+    if record is None:
+        return
+    if record.status not in {"approved", "converted"}:
+        raise HTTPException(status_code=409, detail="İşleme başlamak için müşteri teklifi onaylamalı")
+    if deposit_state(record) not in {"not_required", "paid"}:
+        raise HTTPException(status_code=409, detail="Kapora ödenmeden onarım veya usta ataması yapılamaz")
+
+
+def check_repair_appointment(
+    work_order_id: uuid.UUID,
+    vehicle_id: uuid.UUID,
+    user_id: uuid.UUID,
+    db: Session,
+    *,
+    requires_clearance: bool,
+) -> None:
+    order = get_work_order_or_404(work_order_id, user_id, db, lock_for_update=True)
+    if order.vehicle_id != vehicle_id:
+        raise HTTPException(status_code=422, detail="Randevu ve iş emri aynı araca ait olmalıdır")
+    if requires_clearance:
+        if order.status == "cancelled" or order.delivered_at:
+            raise HTTPException(status_code=409, detail="Bu iş emrine servis randevusu planlanamaz")
+        require_repair_clearance(work_order_estimate(order.id, db))
+
+
+def estimate_payment_summary(record: models.Estimate) -> dict:
+    paid = record.deposit.amount if record.deposit else Decimal("0")
+    balance = finance.money(record.total_amount - paid)
+    available = False
+    if record.converted_invoice_id:
+        invoice = record.converted_invoice
+        if invoice and invoice.status != "cancelled":
+            balance = finance.balance_due(invoice)
+            available = record.work_order.status == "completed" and balance > 0
+    return {
+        "deposit_required": record.deposit_required,
+        "deposit_paid": paid,
+        "deposit_state": deposit_state(record),
+        "deposit_due_at": record.deposit_due_at,
+        "balance_due": balance,
+        "balance_payment_available": available,
+    }
 
 
 def estimate_read(estimate_record: models.Estimate) -> schemas.EstimateRead:
@@ -286,7 +480,7 @@ def estimate_read(estimate_record: models.Estimate) -> schemas.EstimateRead:
         converted_invoice_id=estimate_record.converted_invoice_id,
         estimate_number=estimate_record.estimate_number,
         version=estimate_record.version,
-        status=estimate_record.status,
+        status=estimate_display_status(estimate_record),
         currency=estimate_record.currency,
         subtotal=estimate_record.subtotal,
         discount_amount=estimate_record.discount_amount,
@@ -303,6 +497,7 @@ def estimate_read(estimate_record: models.Estimate) -> schemas.EstimateRead:
         line_items=[
             schemas.EstimateLineRead.model_validate(item) for item in estimate_record.line_items
         ],
+        **estimate_payment_summary(estimate_record),
     )
 
 
@@ -322,6 +517,16 @@ def public_estimate_or_404(
         .where(models.Estimate.id == estimate_id)
     )
     if lock_for_update:
+        owner_and_order = db.execute(
+            select(models.Estimate.owner_id, models.Estimate.work_order_id).where(
+                models.Estimate.id == estimate_id,
+                models.Estimate.approval_token_hash == estimate.token_hash(token),
+            )
+        ).one_or_none()
+        if owner_and_order is None:
+            raise HTTPException(status_code=404, detail="Teklif bağlantısı geçersiz")
+        owner_id, work_order_id = owner_and_order
+        get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
         query = query.with_for_update()
     estimate_record = db.scalar(query)
     if estimate_record is None or not estimate.token_matches(
@@ -342,7 +547,7 @@ def public_estimate_read(
     return schemas.EstimatePublicRead(
         id=estimate_record.id,
         estimate_number=estimate_record.estimate_number,
-        status=estimate_record.status,
+        status=estimate_display_status(estimate_record),
         workshop_name=workshop_name,
         vehicle_code=vehicle.anonymous_code,
         vehicle_description=vehicle_description,
@@ -361,7 +566,14 @@ def public_estimate_read(
         line_items=[
             schemas.EstimateLineRead.model_validate(item) for item in estimate_record.line_items
         ],
+        **estimate_payment_summary(estimate_record),
     )
+
+
+def estimate_display_status(record: models.Estimate) -> str:
+    if record.status == "sent" and estimate.is_expired(record.approval_expires_at):
+        return "expired"
+    return record.status
 
 
 def build_invoice_record(
@@ -398,6 +610,7 @@ def build_invoice_record(
                     models.InventoryPart.active.is_(True),
                     models.InventoryPart.id.in_(part_requirements),
                 )
+                .order_by(models.InventoryPart.id)
                 .with_for_update()
             ).all()
         )
@@ -527,6 +740,21 @@ def apply_estimate_payload(
     estimate_record.tax_rate = payload.tax_rate
     estimate_record.tax_amount = tax_amount
     estimate_record.total_amount = total_amount
+    if payload.deposit_mode == "percent":
+        if not 0 < payload.deposit_value <= 100:
+            raise HTTPException(status_code=422, detail="Kapora oranı 0 ile 100 arasında olmalıdır")
+        required = finance.money(total_amount * payload.deposit_value / 100)
+        if total_amount > 0:
+            required = max(finance.MONEY, required)
+    elif payload.deposit_mode == "fixed":
+        required = finance.money(payload.deposit_value)
+        if not 0 < required <= total_amount:
+            raise HTTPException(status_code=422, detail="Sabit kapora teklif toplamını aşamaz ve sıfırdan büyük olmalıdır")
+    else:
+        required = total_amount
+    estimate_record.deposit_mode = payload.deposit_mode
+    estimate_record.deposit_value = payload.deposit_value
+    estimate_record.deposit_required = required
     estimate_record.notes = payload.notes.strip() if payload.notes else None
     estimate_record.valid_until = payload.valid_until
     estimate_record.line_items = [
@@ -557,6 +785,7 @@ def get_card_challenge_or_404(
         .where(
             models.CardPaymentChallenge.id == challenge_id,
             models.CardPaymentChallenge.owner_id == user_id,
+            models.CardPaymentChallenge.estimate_id.is_(None),
         )
     )
     if lock_for_update:
@@ -843,6 +1072,10 @@ def create_work_order(
     )
     if vehicle is None:
         raise HTTPException(status_code=404, detail="Araç bulunamadı")
+    if payload.technician_id is not None:
+        get_technician_or_404(
+            payload.technician_id, request.state.user.id, db, require_active=True
+        )
 
     data = payload.model_dump(exclude={"dtc_codes"})
     work_order = models.WorkOrder(**data, search_text=services.build_search_text(payload))
@@ -868,15 +1101,16 @@ def create_work_order(
     )
     if payload.voice_transcript:
         preview = services.extract_preview(payload.voice_transcript)
-        db.add(
-            models.AIExtraction(
-                work_order_id=work_order.id,
-                provider=preview.provider,
-                raw_text=payload.voice_transcript,
-                extracted_json=preview.model_dump(mode="json"),
-                confirmed=payload.approved_by_mechanic,
-            )
+        extraction = models.AIExtraction(
+            work_order_id=work_order.id,
+            provider=preview.provider,
+            raw_text=payload.voice_transcript,
+            extracted_json=preview.model_dump(mode="json"),
         )
+        db.add(extraction)
+        if work_order.approved_by_mechanic:
+            db.flush()
+            work_order_review.record_approval(db, work_order, extraction, request.state.user.id)
     db.commit()
 
     return db.scalar(
@@ -898,6 +1132,41 @@ def list_work_orders(request: Request, db: Session = Depends(get_db)) -> list[mo
     return list(db.scalars(query).unique().all())
 
 
+@app.get(f"{settings.api_prefix}/work-orders/reviews/export.csv")
+def export_work_order_reviews(request: Request, db: Session = Depends(get_db)) -> Response:
+    return Response(
+        content=work_order_review.export_reviews(db, request.state.user.id),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="usta-duzeltmeleri.csv"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get(
+    f"{settings.api_prefix}/vehicles/{{vehicle_id}}/obd/{{code}}/history",
+    response_model=list[schemas.WorkOrderRead],
+)
+def vehicle_obd_history(
+    vehicle_id: uuid.UUID, code: str, request: Request, db: Session = Depends(get_db)
+) -> list[models.WorkOrder]:
+    ensure_owned_vehicle(vehicle_id, request.state.user.id, db)
+    try:
+        normalized_code = schemas.DtcCodeCreate(code=code.strip()).code
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Geçerli bir OBD-II kodu girin") from exc
+    return list(db.scalars(
+        select(models.WorkOrder)
+        .options(selectinload(models.WorkOrder.dtc_codes))
+        .where(
+            models.WorkOrder.vehicle_id == vehicle_id,
+            models.WorkOrder.dtc_codes.any(models.DtcCode.code == normalized_code),
+        )
+        .order_by(models.WorkOrder.created_at.desc(), models.WorkOrder.id.desc())
+    ).all())
+
+
 @app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}", response_model=schemas.WorkOrderRead)
 def get_work_order(
     work_order_id: uuid.UUID,
@@ -907,6 +1176,21 @@ def get_work_order(
     return get_work_order_or_404(work_order_id, request.state.user.id, db)
 
 
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/review", response_model=schemas.WorkOrderReviewRead)
+def get_work_order_review(
+    work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db)
+) -> schemas.WorkOrderReviewRead:
+    get_work_order_or_404(work_order_id, request.state.user.id, db)
+    extraction = work_order_review.first_extraction(db, work_order_id)
+    if extraction is None:
+        return schemas.WorkOrderReviewRead(draft=None, revisions=[])
+    revisions = db.scalars(work_order_review.revision_query(extraction.id)).all()
+    return schemas.WorkOrderReviewRead(
+        draft=work_order_review.draft_fields(extraction.extracted_json),
+        revisions=[schemas.WorkOrderReviewRevision.model_validate(item) for item in revisions],
+    )
+
+
 @app.patch(f"{settings.api_prefix}/work-orders/{{work_order_id}}", response_model=schemas.WorkOrderRead)
 def update_work_order(
     work_order_id: uuid.UUID,
@@ -914,15 +1198,40 @@ def update_work_order(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
-    work_order = get_work_order_or_404(work_order_id, request.state.user.id, db)
-    update_data = payload.model_dump(exclude_unset=True, exclude={"dtc_codes"})
+    work_order = get_work_order_or_404(
+        work_order_id, request.state.user.id, db, lock_for_update=True
+    )
+    if payload.review_version is not None and payload.review_version != work_order.updated_at:
+        raise HTTPException(status_code=409, detail="İş emri değişti. Güncel kaydı açıp tekrar deneyin")
+    update_data = payload.model_dump(exclude_unset=True, exclude={"dtc_codes", "review_version"})
 
     if update_data.get("customer_complaint", "not-set") is None:
         raise HTTPException(status_code=422, detail="Müşteri şikâyeti boş bırakılamaz")
     if update_data.get("status", "not-set") is None:
         raise HTTPException(status_code=422, detail="İş emri durumu boş bırakılamaz")
+    if update_data.get("approved_by_mechanic", "not-set") is None:
+        raise HTTPException(status_code=422, detail="Usta onayı boş bırakılamaz")
+    new_status = update_data.get("status", work_order.status)
+    if work_order.delivered_at and new_status != work_order.status:
+        raise HTTPException(status_code=409, detail="Teslim edilen iş emrinin durumu değiştirilemez")
+    starts_work = new_status != work_order.status and new_status in {"repairing", "waiting_parts", "completed"}
+    assigns_technician = (
+        update_data.get("technician_id") is not None
+        and update_data["technician_id"] != work_order.technician_id
+    )
+    if starts_work or assigns_technician:
+        require_repair_clearance(work_order_estimate(work_order.id, db))
+    if new_status == "cancelled" and new_status != work_order.status:
+        record = work_order_estimate(work_order.id, db)
+        if record and record.deposit is not None:
+            raise HTTPException(status_code=409, detail="Kapora tahsil edilmiş iş emri iptal edilemez")
+    if "technician_id" in update_data and update_data["technician_id"] is not None:
+        get_technician_or_404(
+            update_data["technician_id"], request.state.user.id, db, require_active=True
+        )
 
     previous_status = work_order.status
+    previous_review = work_order_review.order_fields(work_order)
     for field, value in update_data.items():
         setattr(work_order, field, value)
 
@@ -940,6 +1249,20 @@ def update_work_order(
             for item in payload.dtc_codes
         ]
 
+    technical_fields_changed = work_order_review.order_fields(work_order) != previous_review
+    if technical_fields_changed and payload.approved_by_mechanic is None:
+        work_order.approved_by_mechanic = False
+    if technical_fields_changed or payload.approved_by_mechanic is not None:
+        extraction = work_order_review.first_extraction(db, work_order.id)
+        if extraction is None and payload.approved_by_mechanic is True and technical_fields_changed:
+            extraction = work_order_review.capture_manual_draft(db, work_order, previous_review)
+        if extraction is not None:
+            if payload.approved_by_mechanic is True:
+                work_order_review.record_approval(db, work_order, extraction, request.state.user.id)
+            else:
+                extraction.confirmed = False
+        work_order.updated_at = datetime.now(timezone.utc)
+
     work_order.search_text = services.build_search_text_from_order(work_order)
     services.refresh_work_order_embedding(work_order)
     auth.add_audit_event(
@@ -952,6 +1275,30 @@ def update_work_order(
     )
     db.commit()
     return get_work_order_or_404(work_order_id, request.state.user.id, db)
+
+
+@app.post(f"{settings.api_prefix}/work-orders/{{work_order_id}}/deliver", response_model=schemas.WorkOrderRead)
+def deliver_work_order(
+    work_order_id: uuid.UUID,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> models.WorkOrder:
+    user_id = request.state.user.id
+    order = get_work_order_or_404(work_order_id, user_id, db, lock_for_update=True)
+    if order.delivered_at:
+        return order
+    if order.status != "completed":
+        raise HTTPException(status_code=409, detail="Teslimden önce onarımı tamamlayın")
+    invoice_id = db.scalar(select(models.Invoice.id).where(models.Invoice.work_order_id == order.id))
+    if invoice_id is None:
+        raise HTTPException(status_code=409, detail="Teslimden önce faturayı oluşturun")
+    invoice = get_invoice_or_404(invoice_id, user_id, db, lock_for_update=True)
+    if invoice.status == "cancelled" or finance.balance_due(invoice) > 0:
+        raise HTTPException(status_code=409, detail="Kalan fatura bakiyesi ödenmeden araç teslim edilemez")
+    order.delivered_at = datetime.now(timezone.utc)
+    auth.add_audit_event(db, user_id, "work_order.delivered", entity_type="work_order", entity_id=order.id)
+    db.commit()
+    return get_work_order_or_404(work_order_id, user_id, db)
 
 
 @app.post(
@@ -1009,7 +1356,7 @@ def list_inventory_parts(
     db: Session = Depends(get_db),
 ) -> list[models.InventoryPart]:
     query = (
-        select(models.InventoryPart)
+                select(models.InventoryPart)
         .where(models.InventoryPart.owner_id == request.state.user.id)
         .order_by(models.InventoryPart.active.desc(), models.InventoryPart.name)
     )
@@ -1166,7 +1513,10 @@ def create_invoice(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.InvoiceRead:
-    work_order = get_work_order_or_404(work_order_id, request.state.user.id, db)
+    work_order = get_work_order_or_404(work_order_id, request.state.user.id, db, lock_for_update=True)
+    source_estimate = work_order_estimate(work_order_id, db)
+    if source_estimate is not None:
+        raise HTTPException(status_code=409, detail="Bu iş emri için faturayı Teklifler ekranından oluşturun")
     invoice, stock_part_count = build_invoice_record(
         work_order=work_order,
         payload=payload,
@@ -1441,7 +1791,7 @@ def verify_test_card_challenge(
         lock_for_update=True,
     )
     remaining = finance.balance_due(invoice)
-    if challenge.amount > remaining:
+    if invoice.status == "cancelled" or challenge.amount > remaining:
         challenge.status = "failed"
         db.commit()
         return schemas.CardChallengeVerifyResponse(
@@ -1502,10 +1852,15 @@ def finance_summary(request: Request, db: Session = Depends(get_db)) -> schemas.
     collected_total = finance.money(
         sum((finance.paid_amount(invoice) for invoice in active_invoices), Decimal("0"))
     )
+    unapplied_deposits = db.scalar(
+        select(func.coalesce(func.sum(models.Payment.amount), 0))
+        .join(models.Estimate, models.Estimate.id == models.Payment.estimate_id)
+        .where(models.Estimate.owner_id == request.state.user.id, models.Payment.invoice_id.is_(None))
+    )
     today = date.today()
     return schemas.FinanceSummary(
         invoiced_total=invoiced_total,
-        collected_total=collected_total,
+        collected_total=finance.money(collected_total + unapplied_deposits),
         outstanding_total=finance.money(invoiced_total - collected_total),
         total_invoices=len(active_invoices),
         paid_invoices=sum(invoice.status == "paid" for invoice in active_invoices),
@@ -1902,6 +2257,145 @@ def search_cases(
     ]
 
 
+@app.get(f"{settings.api_prefix}/technicians", response_model=list[schemas.TechnicianRead])
+def list_technicians(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> list[schemas.TechnicianRead]:
+    return technician_reads(request.state.user.id, db)
+
+
+@app.get(f"{settings.api_prefix}/technicians/summary", response_model=schemas.TechnicianSummary)
+def technician_summary(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> schemas.TechnicianSummary:
+    records = technician_reads(request.state.user.id, db)
+    now = datetime.now(timezone.utc)
+    horizon = now + timedelta(days=7)
+    unassigned_appointments = db.scalar(
+        select(func.count())
+        .select_from(models.Appointment)
+        .where(
+            models.Appointment.owner_id == request.state.user.id,
+            models.Appointment.technician_id.is_(None),
+            models.Appointment.status.not_in(("completed", "cancelled", "no_show")),
+            models.Appointment.scheduled_start < horizon,
+            models.Appointment.scheduled_end > now,
+        )
+    ) or 0
+    unassigned_orders = db.scalar(
+        select(func.count())
+        .select_from(models.WorkOrder)
+        .join(models.WorkOrder.vehicle)
+        .where(
+            models.Vehicle.owner_id == request.state.user.id,
+            models.WorkOrder.technician_id.is_(None),
+            models.WorkOrder.status.not_in(("completed", "cancelled")),
+        )
+    ) or 0
+    return schemas.TechnicianSummary(
+        total_technicians=len(records),
+        active_technicians=sum(record.active for record in records),
+        available_technicians=sum(
+            record.active and record.workload_state == "available" for record in records
+        ),
+        overloaded_technicians=sum(
+            record.active and record.workload_state == "overloaded" for record in records
+        ),
+        scheduled_hours_next_7_days=sum(
+            (record.scheduled_hours_next_7_days for record in records), Decimal("0")
+        ),
+        unassigned_active_appointments=unassigned_appointments,
+        unassigned_active_work_orders=unassigned_orders,
+    )
+
+
+@app.post(
+    f"{settings.api_prefix}/technicians",
+    response_model=schemas.TechnicianRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_technician(
+    payload: schemas.TechnicianCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> schemas.TechnicianRead:
+    full_name = " ".join(payload.full_name.strip().split())
+    record = models.Technician(
+        owner_id=request.state.user.id,
+        full_name=full_name,
+        normalized_name=technician_service.normalize_name(full_name),
+        specialty=payload.specialty.strip() or None if payload.specialty else None,
+        phone=payload.phone.strip() or None if payload.phone else None,
+        weekly_capacity_hours=payload.weekly_capacity_hours,
+        color=payload.color.upper(),
+    )
+    db.add(record)
+    try:
+        db.flush()
+        auth.add_audit_event(
+            db,
+            request.state.user.id,
+            "technician.created",
+            entity_type="technician",
+            entity_id=record.id,
+            event_data={"full_name": record.full_name},
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Bu isimde bir usta zaten kayıtlı") from exc
+    return next(item for item in technician_reads(request.state.user.id, db) if item.id == record.id)
+
+
+@app.patch(
+    f"{settings.api_prefix}/technicians/{{technician_id}}",
+    response_model=schemas.TechnicianRead,
+)
+def update_technician(
+    technician_id: uuid.UUID,
+    payload: schemas.TechnicianUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> schemas.TechnicianRead:
+    record = get_technician_or_404(technician_id, request.state.user.id, db)
+    changes = payload.model_dump(exclude_unset=True)
+    if "full_name" in changes:
+        if changes["full_name"] is None:
+            raise HTTPException(status_code=422, detail="Usta adı boş bırakılamaz")
+        full_name = " ".join(changes["full_name"].strip().split())
+        changes["full_name"] = full_name
+        changes["normalized_name"] = technician_service.normalize_name(full_name)
+    for field in ("specialty", "phone"):
+        if field in changes and changes[field] is not None:
+            changes[field] = changes[field].strip() or None
+    if "color" in changes and changes["color"] is not None:
+        changes["color"] = changes["color"].upper()
+    for field, value in changes.items():
+        setattr(record, field, value)
+    if "full_name" in changes:
+        db.execute(
+            update(models.Appointment)
+            .where(models.Appointment.technician_id == record.id)
+            .values(assigned_technician=record.full_name)
+        )
+    try:
+        auth.add_audit_event(
+            db,
+            request.state.user.id,
+            "technician.updated",
+            entity_type="technician",
+            entity_id=record.id,
+            event_data={"fields": sorted(payload.model_fields_set)},
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Bu isimde bir usta zaten kayıtlı") from exc
+    return next(item for item in technician_reads(request.state.user.id, db) if item.id == record.id)
+
+
 @app.post(
     f"{settings.api_prefix}/appointments",
     response_model=schemas.AppointmentRead,
@@ -1919,21 +2413,38 @@ def create_appointment(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    technician = payload.assigned_technician.strip() if payload.assigned_technician else None
+    technician_id, technician_name = resolve_technician_assignment(
+        user_id=request.state.user.id,
+        technician_id=payload.technician_id,
+        legacy_name=payload.assigned_technician,
+        db=db,
+    )
+    if payload.work_order_id:
+        check_repair_appointment(
+            payload.work_order_id, payload.vehicle_id, request.state.user.id, db,
+            requires_clearance=(
+                technician_name is not None
+                or payload.status in {"confirmed", "in_service", "completed"}
+            ),
+        )
     ensure_technician_available(
         user_id=request.state.user.id,
-        technician=technician,
+        technician_id=technician_id,
+        technician_name=technician_name,
         scheduled_start=scheduled_start,
         scheduled_end=scheduled_end,
         appointment_status=payload.status,
         db=db,
     )
     appointment = models.Appointment(
-        **payload.model_dump(exclude={"scheduled_start", "scheduled_end", "assigned_technician"}),
+        **payload.model_dump(
+            exclude={"scheduled_start", "scheduled_end", "technician_id", "assigned_technician"}
+        ),
         owner_id=request.state.user.id,
         scheduled_start=scheduled_start,
         scheduled_end=scheduled_end,
-        assigned_technician=technician,
+        technician_id=technician_id,
+        assigned_technician=technician_name,
     )
     db.add(appointment)
     db.flush()
@@ -1991,12 +2502,33 @@ def update_appointment(
         scheduled_start, scheduled_end = scheduling.normalize_interval(raw_start, raw_end)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    technician_value = changes.get("assigned_technician", appointment.assigned_technician)
-    technician = technician_value.strip() if technician_value else None
+    technician_id = changes.get("technician_id", appointment.technician_id)
+    technician_name = changes.get("assigned_technician", appointment.assigned_technician)
+    if "technician_id" in changes and changes["technician_id"] is None:
+        technician_name = changes.get("assigned_technician")
+    elif "assigned_technician" in changes and "technician_id" not in changes:
+        technician_id = None
+    assignment_changed = bool({"technician_id", "assigned_technician"} & changes.keys())
+    technician_id, technician_name = resolve_technician_assignment(
+        user_id=request.state.user.id,
+        technician_id=technician_id,
+        legacy_name=technician_name,
+        db=db,
+        require_active=assignment_changed,
+    )
     appointment_status = changes.get("status", appointment.status)
+    if appointment.work_order_id:
+        check_repair_appointment(
+            appointment.work_order_id, vehicle_id, request.state.user.id, db,
+            requires_clearance=(
+                appointment_status in {"confirmed", "in_service", "completed"}
+                or (assignment_changed and technician_name is not None)
+            ),
+        )
     ensure_technician_available(
         user_id=request.state.user.id,
-        technician=technician,
+        technician_id=technician_id,
+        technician_name=technician_name,
         scheduled_start=scheduled_start,
         scheduled_end=scheduled_end,
         appointment_status=appointment_status,
@@ -2005,7 +2537,8 @@ def update_appointment(
     )
     changes["scheduled_start"] = scheduled_start
     changes["scheduled_end"] = scheduled_end
-    changes["assigned_technician"] = technician
+    changes["technician_id"] = technician_id
+    changes["assigned_technician"] = technician_name
     for field, value in changes.items():
         setattr(appointment, field, value)
     auth.add_audit_event(
@@ -2362,7 +2895,9 @@ def create_estimate(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.EstimateRead:
-    work_order = get_work_order_or_404(work_order_id, request.state.user.id, db)
+    work_order = get_work_order_or_404(work_order_id, request.state.user.id, db, lock_for_update=True)
+    if work_order.status == "cancelled":
+        raise HTTPException(status_code=409, detail="İptal edilmiş iş emrine teklif eklenemez")
     if db.scalar(select(models.Invoice.id).where(models.Invoice.work_order_id == work_order.id)):
         raise HTTPException(status_code=409, detail="Faturası oluşturulmuş iş emrine teklif eklenemez")
     version = (
@@ -2426,13 +2961,6 @@ def list_estimates(
             .order_by(models.Estimate.created_at.desc())
         ).all()
     )
-    changed = False
-    for record in records:
-        if record.status == "sent" and estimate.is_expired(record.approval_expires_at):
-            record.status = "expired"
-            changed = True
-    if changed:
-        db.commit()
     return [estimate_read(record) for record in records]
 
 
@@ -2446,11 +2974,11 @@ def update_estimate(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.EstimateRead:
-    estimate_record = get_estimate_or_404(estimate_id, request.state.user.id, db)
+    estimate_record = get_estimate_or_404(estimate_id, request.state.user.id, db, lock_for_update=True)
     if estimate_record.status != "draft":
         raise HTTPException(status_code=409, detail="Yalnızca taslak teklifler düzenlenebilir")
     changes = payload.model_dump(exclude_unset=True)
-    required_fields = {"line_items", "discount_amount", "tax_rate", "valid_until"}
+    required_fields = {"line_items", "discount_amount", "tax_rate", "valid_until", "deposit_mode", "deposit_value"}
     if any(field in changes and changes[field] is None for field in required_fields):
         raise HTTPException(status_code=422, detail="Zorunlu teklif alanları boş bırakılamaz")
     merged = schemas.EstimateCreate(
@@ -2471,6 +2999,8 @@ def update_estimate(
         tax_rate=changes.get("tax_rate", estimate_record.tax_rate),
         notes=changes.get("notes", estimate_record.notes),
         valid_until=changes.get("valid_until", estimate_record.valid_until),
+        deposit_mode=changes.get("deposit_mode", estimate_record.deposit_mode),
+        deposit_value=changes.get("deposit_value", estimate_record.deposit_value or Decimal("20")),
     )
     apply_estimate_payload(estimate_record, merged, request.state.user.id, db)
     auth.add_audit_event(
@@ -2497,31 +3027,38 @@ def send_estimate_for_approval(
     estimate_record = get_estimate_or_404(
         estimate_id, request.state.user.id, db, lock_for_update=True
     )
-    if estimate_record.status not in {"draft", "sent", "rejected", "expired"}:
+    if estimate_record.work_order.status == "cancelled":
+        raise HTTPException(status_code=409, detail="İptal edilmiş iş emrinin teklifi gönderilemez")
+    if estimate_record.status not in {"draft", "sent", "rejected", "expired", "approved", "converted"}:
         raise HTTPException(status_code=409, detail="Bu teklif onaya gönderilemez")
     expires_at = estimate.end_of_valid_day(estimate_record.valid_until)
-    if estimate.is_expired(expires_at):
-        raise HTTPException(status_code=409, detail="Geçerlilik tarihi geçmiş teklif gönderilemez")
-
-    other_active = list(
-        db.scalars(
+    if estimate_record.status not in {"approved", "converted"}:
+        if estimate.is_expired(expires_at):
+            raise HTTPException(status_code=409, detail="Geçerlilik tarihi geçmiş teklif gönderilemez")
+        other_active = db.scalars(
             select(models.Estimate).where(
                 models.Estimate.work_order_id == estimate_record.work_order_id,
                 models.Estimate.id != estimate_record.id,
-                models.Estimate.status == "sent",
+                models.Estimate.status.in_(("sent", "approved", "converted")),
             )
         ).all()
-    )
-    for other in other_active:
-        other.status = "expired"
-        other.approval_token_hash = None
+        for other in other_active:
+            if other.status in {"approved", "converted"} and deposit_state(other) != "expired":
+                raise HTTPException(status_code=409, detail="Bu iş emrine ait geçerli bir onaylı teklif var")
+            other.status = "expired"
+            other.approval_token_hash = None
+        estimate_record.status = "sent"
+        estimate_record.responded_at = None
+        estimate_record.response_note = None
+        estimate_record.deposit_due_at = None
+    elif estimate_record.status == "approved" and deposit_state(estimate_record) == "expired":
+        if estimate.is_expired(expires_at):
+            raise HTTPException(status_code=409, detail="Teklifin geçerlilik tarihi geçti. Yeni teklif oluşturun")
+        estimate_record.deposit_due_at = min(datetime.now(timezone.utc) + timedelta(hours=24), expires_at)
 
     raw_token = estimate.new_approval_token()
     estimate_record.approval_token_hash = estimate.token_hash(raw_token)
     estimate_record.approval_expires_at = expires_at
-    estimate_record.status = "sent"
-    estimate_record.responded_at = None
-    estimate_record.response_note = None
     auth.add_audit_event(
         db,
         request.state.user.id,
@@ -2537,7 +3074,7 @@ def send_estimate_for_approval(
     refreshed = get_estimate_or_404(estimate_record.id, request.state.user.id, db)
     approval_url = (
         f"{settings.frontend_public_url.rstrip('/')}/estimate-approval/"
-        f"{estimate_record.id}?token={raw_token}"
+        f"{estimate_record.id}#token={raw_token}"
     )
     return schemas.EstimateSendResponse(
         estimate=estimate_read(refreshed),
@@ -2556,9 +3093,6 @@ def public_estimate_details(
     db: Session = Depends(get_db),
 ) -> schemas.EstimatePublicRead:
     estimate_record = public_estimate_or_404(estimate_id, payload.token, db)
-    if estimate_record.status == "sent" and estimate.is_expired(estimate_record.approval_expires_at):
-        estimate_record.status = "expired"
-        db.commit()
     workshop_name = db.scalar(
         select(models.User.workshop_name).where(models.User.id == estimate_record.owner_id)
     ) or "Akıllı Oto Servis"
@@ -2577,6 +3111,8 @@ def public_estimate_decision(
     estimate_record = public_estimate_or_404(
         estimate_id, payload.token, db, lock_for_update=True
     )
+    if estimate_record.work_order.status == "cancelled":
+        raise HTTPException(status_code=409, detail="İptal edilmiş iş emrinin teklifi yanıtlanamaz")
     if estimate.is_expired(estimate_record.approval_expires_at):
         if estimate_record.status == "sent":
             estimate_record.status = "expired"
@@ -2591,6 +3127,10 @@ def public_estimate_decision(
         estimate_record.status = payload.decision
         estimate_record.responded_at = datetime.now(timezone.utc)
         estimate_record.response_note = payload.note.strip() if payload.note else None
+        if payload.decision == "approved" and estimate_record.deposit_required > 0:
+            estimate_record.deposit_due_at = min(
+                estimate_record.responded_at + timedelta(hours=24), estimate_record.approval_expires_at
+            )
         other_active = list(
             db.scalars(
                 select(models.Estimate).where(
@@ -2618,6 +3158,224 @@ def public_estimate_decision(
     return public_estimate_read(estimate_record, workshop_name)
 
 
+def collect_estimate_deposit(
+    record: models.Estimate,
+    db: Session,
+    *,
+    method: str,
+    note: str | None = None,
+    reference: str | None = None,
+    actor_id: uuid.UUID | None = None,
+) -> None:
+    payment = models.Payment(
+        estimate_id=record.id,
+        created_by_id=actor_id,
+        amount=record.deposit_required,
+        method=method,
+        notes=note,
+        reference=reference,
+    )
+    record.deposit = payment
+    db.add(payment)
+    db.flush()
+    auth.add_audit_event(
+        db,
+        record.owner_id,
+        "estimate.deposit_paid",
+        entity_type="payment",
+        entity_id=payment.id,
+        event_data={
+            "estimate_number": record.estimate_number,
+            "amount": str(payment.amount),
+            "method": method,
+        },
+    )
+
+
+@app.post(f"{settings.api_prefix}/estimates/{{estimate_id}}/cash-deposit", response_model=schemas.EstimateRead)
+def record_cash_deposit(
+    estimate_id: uuid.UUID,
+    payload: schemas.CashDepositRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> schemas.EstimateRead:
+    user_id = request.state.user.id
+    record = get_estimate_or_404(estimate_id, user_id, db, lock_for_update=True)
+    if deposit_state(record) != "awaiting_payment" or record.work_order.status == "cancelled":
+        raise HTTPException(status_code=409, detail="Bu teklif nakit kapora kaydına açık değil")
+    note = payload.note.strip()
+    if len(note) < 3:
+        raise HTTPException(status_code=422, detail="Nakit tahsilat için açıklama girin")
+    collect_estimate_deposit(record, db, method="cash", note=note, actor_id=user_id)
+    db.commit()
+    return estimate_read(record)
+
+
+def customer_payment_target(
+    record: models.Estimate, stage: str, db: Session
+) -> tuple[models.Invoice | None, Decimal, datetime | None]:
+    if stage == "deposit":
+        if deposit_state(record) != "awaiting_payment" or record.work_order.status == "cancelled":
+            raise HTTPException(status_code=409, detail="Bu teklif kapora ödemesine açık değil")
+        return None, record.deposit_required, record.deposit_due_at
+
+    if record.status != "converted" or record.work_order.status != "completed" or not record.converted_invoice_id:
+        raise HTTPException(status_code=409, detail="Kalan tutar, onarım tamamlandıktan ve fatura oluşturulduktan sonra ödenebilir")
+    invoice = get_invoice_or_404(record.converted_invoice_id, record.owner_id, db, lock_for_update=True)
+    balance = finance.balance_due(invoice)
+    if invoice.status == "cancelled" or balance <= 0:
+        raise HTTPException(status_code=409, detail="Ödenebilir fatura bakiyesi bulunamadı")
+    return invoice, balance, None
+
+
+@app.post(
+    f"{settings.api_prefix}/public/estimates/{{estimate_id}}/payment/start",
+    response_model=schemas.CardPaymentStartResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def start_customer_payment(
+    estimate_id: uuid.UUID,
+    payload: schemas.CustomerPaymentStart,
+    db: Session = Depends(get_db),
+) -> schemas.CardPaymentStartResponse:
+    record = public_estimate_or_404(estimate_id, payload.token, db, lock_for_update=True)
+    invoice, amount, deadline = customer_payment_target(record, payload.stage, db)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.test_3d_expiry_minutes)
+    raw_token, hashed_token = test_bank.create_token()
+    challenge = models.CardPaymentChallenge(
+        owner_id=record.owner_id,
+        estimate_id=record.id,
+        invoice_id=invoice.id if invoice else None,
+        token_hash=hashed_token,
+        amount=amount,
+        card_last4="4242",
+        expires_at=min(expires_at, deadline) if deadline else expires_at,
+    )
+    db.add(challenge)
+    db.flush()
+    auth.add_audit_event(
+        db, record.owner_id, "card_payment.challenge_started",
+        entity_type="card_payment_challenge", entity_id=challenge.id,
+        event_data={"estimate_number": record.estimate_number, "amount": str(amount), "stage": payload.stage},
+    )
+    db.commit()
+    return schemas.CardPaymentStartResponse(
+        challenge_id=challenge.id,
+        expires_at=challenge.expires_at,
+        redirect_url=(
+            f"/test-bank/3d?challenge_id={challenge.id}&estimate_id={record.id}"
+            f"#token={raw_token}&estimate_token={payload.token}"
+        ),
+    )
+
+
+def get_customer_challenge(
+    estimate_id: uuid.UUID,
+    challenge_id: uuid.UUID,
+    payload: schemas.CustomerChallengeAccess,
+    db: Session,
+) -> tuple[models.Estimate, models.CardPaymentChallenge]:
+    record = public_estimate_or_404(estimate_id, payload.token, db, lock_for_update=True)
+    challenge = db.scalar(
+        select(models.CardPaymentChallenge)
+        .where(
+            models.CardPaymentChallenge.id == challenge_id,
+            models.CardPaymentChallenge.estimate_id == record.id,
+        )
+        .with_for_update()
+    )
+    if challenge is None or not test_bank.token_matches(payload.challenge_token, challenge.token_hash):
+        raise HTTPException(status_code=404, detail="3D Secure işlemi bulunamadı")
+    if challenge.status == "pending" and test_bank.is_expired(challenge.expires_at):
+        challenge.status = "expired"
+    return record, challenge
+
+
+@app.post(
+    f"{settings.api_prefix}/public/estimates/{{estimate_id}}/payment/{{challenge_id}}/details",
+    response_model=schemas.CardChallengeRead,
+)
+def customer_challenge_details(
+    estimate_id: uuid.UUID,
+    challenge_id: uuid.UUID,
+    payload: schemas.CustomerChallengeAccess,
+    db: Session = Depends(get_db),
+) -> schemas.CardChallengeRead:
+    record, challenge = get_customer_challenge(estimate_id, challenge_id, payload, db)
+    response = schemas.CardChallengeRead(
+        challenge_id=challenge.id,
+        invoice_id=challenge.invoice_id,
+        invoice_number=challenge.invoice.invoice_number if challenge.invoice else record.estimate_number,
+        currency=record.currency,
+        amount=challenge.amount,
+        card_last4=challenge.card_last4,
+        status=challenge.status,
+        expires_at=challenge.expires_at,
+        attempts_remaining=max(settings.test_3d_max_attempts - challenge.attempts, 0),
+    )
+    db.commit()
+    return response
+
+
+@app.post(
+    f"{settings.api_prefix}/public/estimates/{{estimate_id}}/payment/{{challenge_id}}/verify",
+    response_model=schemas.CardChallengeVerifyResponse,
+)
+def verify_customer_payment(
+    estimate_id: uuid.UUID,
+    challenge_id: uuid.UUID,
+    payload: schemas.CustomerChallengeVerify,
+    db: Session = Depends(get_db),
+) -> schemas.CardChallengeVerifyResponse:
+    record, challenge = get_customer_challenge(estimate_id, challenge_id, payload, db)
+    message = "3D Secure işlemi artık tamamlanamaz"
+    if challenge.status == "pending" and payload.code != settings.test_3d_secure_code:
+        challenge.attempts += 1
+        if challenge.attempts >= settings.test_3d_max_attempts:
+            challenge.status = "failed"
+        message = "Doğrulama kodu hatalı"
+    elif challenge.status == "pending":
+        stage = "balance" if challenge.invoice_id else "deposit"
+        try:
+            invoice, amount, _ = customer_payment_target(record, stage, db)
+        except HTTPException as exc:
+            challenge.status = "failed"
+            message = str(exc.detail)
+        else:
+            if amount != challenge.amount or (invoice and invoice.id != challenge.invoice_id):
+                challenge.status = "failed"
+                message = "Ödenecek tutar değişti. Yeni ödeme işlemi başlatın"
+            else:
+                reference = f"3DS-{challenge.id.hex[:10].upper()}"
+                if invoice:
+                    payment = models.Payment(
+                        amount=amount, method="test_card", reference=reference,
+                        notes="Müşteri bağlantısından yapılan test ödemesi",
+                    )
+                    invoice.payments.append(payment)
+                    finance.update_status(invoice)
+                    db.flush()
+                    auth.add_audit_event(
+                        db, record.owner_id, "card_payment.succeeded",
+                        entity_type="payment", entity_id=payment.id,
+                        event_data={"invoice_number": invoice.invoice_number, "amount": str(amount)},
+                    )
+                else:
+                    collect_estimate_deposit(record, db, method="test_card", reference=reference)
+                challenge.status = "succeeded"
+                challenge.completed_at = datetime.now(timezone.utc)
+
+    succeeded = challenge.status == "succeeded"
+    response = schemas.CardChallengeVerifyResponse(
+        status=challenge.status,
+        message="Test ödemesi tamamlandı" if succeeded else message,
+        attempts_remaining=max(settings.test_3d_max_attempts - challenge.attempts, 0),
+        redirect_url=f"/estimate-approval/{record.id}#token={payload.token}" if succeeded else None,
+    )
+    db.commit()
+    return response
+
+
 @app.post(
     f"{settings.api_prefix}/estimates/{{estimate_id}}/invoice",
     response_model=schemas.InvoiceRead,
@@ -2634,6 +3392,9 @@ def convert_estimate_to_invoice(
     )
     if estimate_record.status != "approved":
         raise HTTPException(status_code=409, detail="Yalnızca onaylanmış teklif faturaya dönüştürülebilir")
+    if estimate_record.work_order.status == "cancelled":
+        raise HTTPException(status_code=409, detail="İptal edilmiş iş emrinin teklifi faturaya dönüştürülemez")
+    require_repair_clearance(estimate_record)
     invoice_payload = schemas.InvoiceCreate(
         line_items=[
             schemas.InvoiceLineCreate(
@@ -2661,6 +3422,9 @@ def convert_estimate_to_invoice(
     )
     estimate_record.status = "converted"
     estimate_record.converted_invoice_id = invoice.id
+    if estimate_record.deposit is not None:
+        invoice.payments.append(estimate_record.deposit)
+        finance.update_status(invoice)
     try:
         db.flush()
         auth.add_audit_event(
