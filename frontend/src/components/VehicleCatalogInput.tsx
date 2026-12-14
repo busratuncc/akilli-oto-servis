@@ -30,7 +30,7 @@ export function VehicleCatalogInput({
   const list = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  const acceptedValue = selected === value || options.includes(value);
+  const acceptedValue = selected === undefined ? options.includes(value) : Boolean(selected);
   const query = acceptedValue ? "" : vehicleSearchKey(value);
   const matches = useMemo(() => {
     const prefixMatches: string[] = [];

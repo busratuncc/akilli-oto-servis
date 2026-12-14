@@ -205,6 +205,13 @@ class VehicleUpdate(BaseModel):
     fuel_type: str | None = Field(default=None, max_length=40)
     mileage: int | None = Field(default=None, ge=0, le=5_000_000)
 
+    @field_validator("brand", "model", mode="before")
+    @classmethod
+    def require_vehicle_name(cls, value: str | None) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            raise ValueError("Marka ve model boş bırakılamaz")
+        return value.strip() if isinstance(value, str) else value
+
 
 class DtcCodeCreate(BaseModel):
     code: str = Field(min_length=5, max_length=8)

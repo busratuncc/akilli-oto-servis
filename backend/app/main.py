@@ -1313,12 +1313,18 @@ def update_vehicle(
         select(models.Vehicle).where(
             models.Vehicle.id == vehicle_id,
             models.Vehicle.owner_id == request.state.owner_id,
-        )
+        ).with_for_update()
     )
     if vehicle is None:
         raise HTTPException(status_code=404, detail="Araç bulunamadı")
 
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = {
+        field: value for field, value in payload.model_dump(exclude_unset=True).items()
+        if getattr(vehicle, field) != value
+    }
+    if not changes:
+        return vehicle
+    for field, value in changes.items():
         setattr(vehicle, field, value)
     auth.add_audit_event(
         db,
@@ -1326,7 +1332,7 @@ def update_vehicle(
         "vehicle.updated",
         entity_type="vehicle",
         entity_id=vehicle.id,
-        event_data={"fields": sorted(payload.model_fields_set)},
+        event_data={"fields": sorted(changes)},
     )
     db.commit()
     db.refresh(vehicle)
