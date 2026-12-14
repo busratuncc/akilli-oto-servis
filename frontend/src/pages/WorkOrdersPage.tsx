@@ -12,7 +12,7 @@ import {
   UserRoundCog,
   Wrench,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { CustomerProgressEditor } from "../components/CustomerProgress";
@@ -72,6 +72,8 @@ export function WorkOrdersPage({
   reportError,
 }: Props) {
   const { language, t } = useI18n();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedOrderId = searchParams.get("order");
   const technical = role !== "advisor";
   const intake = role !== "mechanic";
   const permittedStatuses = WORK_ORDER_STATUSES.filter((value) =>
@@ -81,7 +83,7 @@ export function WorkOrdersPage({
   const [sourceDraft, setSourceDraft] = useState<WorkOrderReviewFields | null>(null);
   const [obdSelection, setObdSelection] = useState<{ vehicleId: string; code: string } | null>(null);
   const [obdResult, setObdResult] = useState<{ orders: WorkOrder[]; error: boolean } | null>(null);
-  const [showForm, setShowForm] = useState(orders.length === 0);
+  const [showForm, setShowForm] = useState(orders.length === 0 && !requestedOrderId);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<WorkOrderStatus | "all">("all");
   const [selectedId, setSelectedId] = useState<string | null>(orders[0]?.id ?? null);
@@ -106,7 +108,9 @@ export function WorkOrdersPage({
   }, [initialDraft, onDraftConsumed]);
 
   const vehicleMap = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);
-  const selectedOrder = orders.find((order) => order.id === selectedId) ?? orders[0] ?? null;
+  const selectedOrder = requestedOrderId
+    ? orders.find((order) => order.id === requestedOrderId) ?? null
+    : orders.find((order) => order.id === selectedId) ?? orders[0] ?? null;
   const historySelection = obdSelection?.vehicleId === selectedOrder?.vehicle_id ? obdSelection : null;
   const historyCode = historySelection?.code;
   const historyVehicleId = historySelection?.vehicleId;
@@ -150,6 +154,11 @@ export function WorkOrdersPage({
     });
   }, [orders, query, statusFilter, vehicleMap]);
 
+  function selectOrder(id: string) {
+    setSelectedId(id);
+    if (requestedOrderId) setSearchParams({}, { replace: true });
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     const codes = parseDtcInput(form.dtc_code);
@@ -176,7 +185,7 @@ export function WorkOrdersPage({
       setForm(emptyOrder);
       setSourceDraft(null);
       setShowForm(false);
-      setSelectedId(created.id);
+      selectOrder(created.id);
       notify(t("orders.created", { code: orderCode(created.id) }));
       await onChanged();
     } catch (error) {
@@ -268,7 +277,7 @@ export function WorkOrdersPage({
             {filteredOrders.map((order) => {
               const vehicle = vehicleMap.get(order.vehicle_id);
               return (
-                <button className={`order-row ${selectedOrder?.id === order.id ? "selected" : ""}`} key={order.id} onClick={() => setSelectedId(order.id)}>
+                <button className={`order-row ${selectedOrder?.id === order.id ? "selected" : ""}`} key={order.id} onClick={() => selectOrder(order.id)}>
                   <span className="order-row-icon"><Wrench size={18} /></span>
                   <span className="order-row-copy"><strong>{vehicle ? `${vehicle.brand} ${vehicle.model}` : t("common.unknownVehicle")}</strong><small>{orderCode(order.id)} · {order.customer_complaint}</small>{order.technician_id && <small><UserRoundCog size={12} /> {technicianMap.get(order.technician_id)?.full_name}</small>}</span>
                   <StatusBadge status={order.status} />
@@ -310,7 +319,7 @@ export function WorkOrdersPage({
                       ? <p>{t("orders.obdHistoryEmpty")}</p>
                       : <ul>{obdResult.orders.map((entry) => (
                         <li key={entry.id}>
-                          <button className="ghost-button" type="button" onClick={() => setSelectedId(entry.id)}>{orderCode(entry.id)}</button>
+                          <button className="ghost-button" type="button" onClick={() => selectOrder(entry.id)}>{orderCode(entry.id)}</button>
                           <small>{formatDate(entry.created_at, language)} · {t(`status.${entry.status}`)}</small>
                           <p>{entry.customer_complaint}</p>
                           {entry.diagnosis && <p><strong>{t("orders.diagnosis")}</strong> · {entry.diagnosis}</p>}

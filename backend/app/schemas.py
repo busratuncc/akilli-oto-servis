@@ -294,6 +294,31 @@ class CustomerProgressUpdate(BaseModel):
     version: UtcTimestamp | None
 
 
+WorkshopAction = Literal[
+    "send_estimate", "renew_estimate", "await_approval", "await_deposit", "renew_deposit",
+    "await_extra_approval", "waiting_parts", "create_invoice", "await_balance", "ready_for_pickup",
+    "in_workshop",
+]
+
+
+class WorkshopQueueItem(BaseModel):
+    work_order_id: uuid.UUID
+    vehicle_code: str
+    vehicle_description: str
+    technician_name: str | None
+    status: WorkOrderStatus
+    action: WorkshopAction
+    expected_delivery_on: date | None
+    invoice_id: uuid.UUID | None
+    has_estimate: bool
+    balance_due: Decimal | None
+
+
+class WorkshopQueueRead(BaseModel):
+    workshop_date: date
+    orders: list[WorkshopQueueItem]
+
+
 class WorkOrderReviewFields(BaseModel):
     mileage: int | None = None
     dtc_codes: list[str] = Field(default_factory=list)

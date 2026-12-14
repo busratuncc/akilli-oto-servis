@@ -53,6 +53,28 @@ export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "c
   version: string | null;
 };
 
+export type WorkshopAction = "send_estimate" | "renew_estimate" | "await_approval" | "await_deposit"
+  | "renew_deposit" | "await_extra_approval" | "waiting_parts" | "create_invoice" | "await_balance"
+  | "ready_for_pickup" | "in_workshop";
+
+export type WorkshopQueueItem = {
+  work_order_id: string;
+  vehicle_code: string;
+  vehicle_description: string;
+  technician_name: string | null;
+  status: WorkOrderStatus;
+  action: WorkshopAction;
+  expected_delivery_on: string | null;
+  invoice_id: string | null;
+  has_estimate: boolean;
+  balance_due: string | null;
+};
+
+export type WorkshopQueue = {
+  workshop_date: string;
+  orders: WorkshopQueueItem[];
+};
+
 export type WorkOrderReviewFields = {
   mileage: number | null;
   dtc_codes: string[];

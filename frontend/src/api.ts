@@ -7,6 +7,7 @@ import type {
   Vehicle,
   WorkOrder,
   CustomerProgressUpdate,
+  WorkshopQueue,
   WorkOrderPhoto,
   TeamMember,
   TeamInvite,
@@ -171,6 +172,7 @@ export const api = {
     request<WorkOrder>(`/work-orders/${id}/deliver`, { method: "POST" }),
   updateCustomerProgress: (id: string, payload: CustomerProgressUpdate) =>
     request<WorkOrder>(`/work-orders/${id}/customer-progress`, { method: "PUT", body: JSON.stringify(payload) }),
+  workshopQueue: (signal?: AbortSignal) => request<WorkshopQueue>("/workshop-queue", { signal }),
   listInvoices: () => request<Invoice[]>("/invoices"),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),
   financeSummary: () => request<FinanceSummary>("/finance/summary"),

@@ -52,15 +52,18 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
   const { language, t } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
+  const params = new URLSearchParams(location.search);
+  const requestedInvoiceId = params.get("invoice");
+  const requestedOrderId = params.get("newInvoiceFor");
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [estimatedOrderIds, setEstimatedOrderIds] = useState<Set<string>>(() => new Set());
   const [inventoryParts, setInventoryParts] = useState<InventoryPart[]>([]);
   const [summary, setSummary] = useState<FinanceSummary | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
+  const [showForm, setShowForm] = useState(Boolean(requestedOrderId));
   const [saving, setSaving] = useState(false);
-  const [workOrderId, setWorkOrderId] = useState("");
+  const [workOrderId, setWorkOrderId] = useState(requestedOrderId ?? "");
   const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
   const [discount, setDiscount] = useState("0");
   const [taxRate, setTaxRate] = useState("20");
@@ -73,7 +76,6 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
     notes: string;
   }>({ amount: "", method: "cash", reference: "", notes: "" });
   const [recording, setRecording] = useState(false);
-  const requestedInvoiceId = new URLSearchParams(location.search).get("invoice");
 
   const loadFinance = useCallback(async () => {
     try {

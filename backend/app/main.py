@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
@@ -419,14 +419,18 @@ def get_estimate_or_404(
     return estimate_record
 
 
-def work_order_estimate(work_order_id: uuid.UUID, db: Session) -> models.Estimate | None:
+def work_order_estimate_query(work_order_id):
     approved = models.Estimate.status.in_(("approved", "converted"))
-    return db.scalar(
+    return (
         select(models.Estimate)
         .where(models.Estimate.work_order_id == work_order_id)
         .order_by(approved.desc(), (models.Estimate.status == "sent").desc(), models.Estimate.version.desc())
         .limit(1)
     )
+
+
+def work_order_estimate(work_order_id: uuid.UUID, db: Session) -> models.Estimate | None:
+    return db.scalar(work_order_estimate_query(work_order_id))
 
 
 def deposit_state(record: models.Estimate) -> schemas.DepositState:
@@ -1396,6 +1400,83 @@ def export_work_order_reviews(request: Request, db: Session = Depends(get_db)) -
             "Cache-Control": "no-store",
         },
     )
+
+
+def workshop_action(
+    order: models.WorkOrder, record: models.Estimate | None, invoice: models.Invoice | None,
+    balance: Decimal | None,
+) -> schemas.WorkshopAction:
+    if record:
+        status = estimate_display_status(record)
+        if status == "draft":
+            return "send_estimate"
+        if status in {"expired", "rejected"}:
+            return "renew_estimate"
+        if status == "sent":
+            return "await_approval"
+        if status == "approved":
+            deposit = deposit_state(record)
+            if deposit == "expired":
+                return "renew_deposit"
+            if deposit == "awaiting_payment":
+                return "await_deposit"
+        if has_pending_extra(record):
+            return "await_extra_approval"
+    if order.status == "waiting_parts":
+        return "waiting_parts"
+    if order.status == "completed":
+        if invoice is None or invoice.status == "cancelled":
+            return "create_invoice"
+        if balance is not None and balance > 0:
+            return "await_balance"
+        return "ready_for_pickup"
+    return "in_workshop"
+
+
+@app.get(f"{settings.api_prefix}/workshop-queue", response_model=schemas.WorkshopQueueRead)
+def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> schemas.WorkshopQueueRead:
+    order, vehicle, technician = models.WorkOrder, models.Vehicle, models.Technician
+    record, invoice = models.Estimate, models.Invoice
+    owner_id = request.state.owner_id
+    current_estimate = (
+        work_order_estimate_query(order.id)
+        .with_only_columns(record.id)
+        .where(record.owner_id == owner_id)
+        .correlate(order)
+        .scalar_subquery()
+    )
+    query = (
+        select(order, vehicle.anonymous_code, vehicle.brand, vehicle.model, technician.full_name, record, invoice)
+        .join(vehicle, vehicle.id == order.vehicle_id)
+        .outerjoin(technician, (technician.id == order.technician_id) & (technician.owner_id == owner_id))
+        .outerjoin(record, record.id == current_estimate)
+        .outerjoin(invoice, (invoice.work_order_id == order.id) & (invoice.owner_id == owner_id))
+        .options(
+            load_only(order.id, order.status, order.expected_delivery_on),
+            selectinload(invoice.payments),
+        )
+        .where(vehicle.owner_id == owner_id, order.delivered_at.is_(None), order.status != "cancelled")
+        .order_by(order.expected_delivery_on.asc().nulls_last(), order.created_at, order.id)
+    )
+    jobs = []
+    for job, code, brand, model, technician_name, active_estimate, current_invoice in db.execute(query):
+        balance = (
+            finance.balance_due(current_invoice)
+            if current_invoice is not None and current_invoice.status != "cancelled" else None
+        )
+        jobs.append(schemas.WorkshopQueueItem(
+            work_order_id=job.id,
+            vehicle_code=code,
+            vehicle_description=f"{brand} {model}",
+            technician_name=technician_name,
+            status=job.status,
+            action=workshop_action(job, active_estimate, current_invoice, balance),
+            expected_delivery_on=job.expected_delivery_on,
+            invoice_id=current_invoice.id if current_invoice else None,
+            has_estimate=active_estimate is not None,
+            balance_due=balance,
+        ))
+    return schemas.WorkshopQueueRead(workshop_date=scheduling.workshop_today(), orders=jobs)
 
 
 @app.get(

@@ -23,6 +23,7 @@ import { useTheme } from "./theme";
 import type { AuthUser, DashboardSummary, Vehicle, WorkOrder } from "./types";
 
 const AppointmentsPage = lazy(() => import("./pages/AppointmentsPage").then((module) => ({ default: module.AppointmentsPage })));
+const WorkshopQueuePage = lazy(() => import("./pages/WorkshopQueuePage").then((module) => ({ default: module.WorkshopQueuePage })));
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage").then((module) => ({ default: module.AnalyticsPage })));
 const TechniciansPage = lazy(() => import("./pages/TechniciansPage").then((module) => ({ default: module.TechniciansPage })));
 const InspectionsPage = lazy(() => import("./pages/InspectionsPage").then((module) => ({ default: module.InspectionsPage })));
@@ -34,6 +35,7 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
   "/": "nav.dashboard",
   "/vehicles": "nav.vehicles",
   "/work-orders": "nav.orders",
+  "/workshop-queue": "queue.title",
   "/appointments": "nav.appointments",
   "/technicians": "nav.technicians",
   "/analytics": "nav.analytics",
@@ -197,6 +199,7 @@ function App() {
             <Route path="/" element={<DashboardPage summary={summary} vehicleMap={vehicleMap} />} />
             <Route path="/vehicles" element={<VehiclesPage canCreate={user.role !== "mechanic"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
             <Route path="/work-orders" element={<WorkOrdersPage role={user.role} vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={setNotice} reportError={setError} />} />
+            <Route path="/workshop-queue" element={<WorkshopQueuePage />} />
             <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
             <Route path="/technicians" element={<TechniciansPage readOnly={user.role !== "owner"} notify={setNotice} reportError={setError} />} />
             <Route path="/analytics" element={<AnalyticsPage reportError={setError} />} />
