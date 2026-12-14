@@ -175,6 +175,8 @@ export const api = {
   workshopQueue: (signal?: AbortSignal) => request<WorkshopQueue>("/workshop-queue", { signal }),
   listInvoices: () => request<Invoice[]>("/invoices"),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),
+  financialPdf: (resource: "estimates" | "invoices", id: string, language: "tr" | "en") =>
+    apiResponse(`/${resource}/${id}/pdf?language=${language}`).then((response) => response.blob()),
   financeSummary: () => request<FinanceSummary>("/finance/summary"),
   createInvoice: (workOrderId: string, payload: InvoiceCreatePayload) =>
     request<Invoice>(`/work-orders/${workOrderId}/invoice`, {

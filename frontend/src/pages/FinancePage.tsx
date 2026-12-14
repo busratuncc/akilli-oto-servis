@@ -14,6 +14,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { VatBreakdown } from "../components/VatBreakdown";
+import { FinancialPdfButton } from "../components/FinancialPdfButton";
 import { invoicePreview } from "../invoiceCalculation";
 import type {
   FinanceSummary,
@@ -317,6 +318,7 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
                 {selected.line_items.map((item) => <div key={item.id}><span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)} · {item.quantity} × {formatCurrency(item.unit_price, language)} · {t("finance.vatAtRate", { rate: Number(item.tax_rate ?? selected.tax_rate) })}</small></span><strong>{formatCurrency(item.line_total, language)}</strong></div>)}
               </div>
               <div className="invoice-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(selected.subtotal, language)}</strong></span><span>{t("finance.discount")}<strong>-{formatCurrency(selected.discount_amount, language)}</strong></span><VatBreakdown groups={selected.tax_breakdown} /><span>{t("finance.tax")}<strong>{formatCurrency(selected.tax_amount, language)}</strong></span></div>
+              <FinancialPdfButton key={selected.id} resource="invoices" id={selected.id} number={selected.invoice_number} />
 
               {canCollect && Number(selected.balance_due) > 0 && (
                 <>

@@ -2,6 +2,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import access, photo_processing, speech_evaluation, work_order_review
+from app import access, financial_pdf, photo_processing, speech_evaluation, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 
@@ -2128,6 +2129,37 @@ def get_invoice(
     return finance.to_read(get_invoice_or_404(invoice_id, request.state.owner_id, db))
 
 
+def financial_pdf_response(content: bytes, number: str) -> Response:
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{number}.pdf"', "Cache-Control": "private, no-store"},
+    )
+
+
+def document_context(db: Session, owner_id: uuid.UUID, vehicle: models.Vehicle) -> tuple[str, str]:
+    workshop = db.scalar(select(models.User.workshop_name).where(models.User.id == owner_id))
+    description = f"{vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}"
+    if vehicle.model_year:
+        description += f" ({vehicle.model_year})"
+    return workshop or "Akıllı Oto Servis", description
+
+
+@app.get(f"{settings.api_prefix}/invoices/{{invoice_id}}/pdf")
+def download_invoice_pdf(
+    invoice_id: uuid.UUID,
+    request: Request,
+    language: Literal["tr", "en"] = "tr",
+    db: Session = Depends(get_db),
+) -> Response:
+    owner_id = request.state.owner_id
+    invoice = get_invoice_or_404(invoice_id, owner_id, db, lock_for_update=True)
+    data = finance.to_read(invoice)
+    workshop, vehicle = document_context(db, owner_id, invoice.work_order.vehicle)
+    db.rollback()
+    return financial_pdf_response(financial_pdf.invoice(data, workshop, vehicle, language), data.invoice_number)
+
+
 @app.post(
     f"{settings.api_prefix}/invoices/{{invoice_id}}/payments",
     response_model=schemas.InvoiceRead,
@@ -3576,6 +3608,21 @@ def list_estimates(
         ).all()
     )
     return [estimate_read(record) for record in records]
+
+
+@app.get(f"{settings.api_prefix}/estimates/{{estimate_id}}/pdf")
+def download_estimate_pdf(
+    estimate_id: uuid.UUID,
+    request: Request,
+    language: Literal["tr", "en"] = "tr",
+    db: Session = Depends(get_db),
+) -> Response:
+    owner_id = request.state.owner_id
+    record = get_estimate_or_404(estimate_id, owner_id, db, lock_for_update=True)
+    data = estimate_read(record)
+    workshop, vehicle = document_context(db, owner_id, record.work_order.vehicle)
+    db.rollback()
+    return financial_pdf_response(financial_pdf.estimate(data, workshop, vehicle, language), data.estimate_number)
 
 
 @app.patch(
