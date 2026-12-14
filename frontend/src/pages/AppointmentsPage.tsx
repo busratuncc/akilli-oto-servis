@@ -117,13 +117,14 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
 
   useEffect(() => { void loadSchedule(); }, [loadSchedule]);
 
+  const activeVehicles = useMemo(() => vehicles.filter((vehicle) => !vehicle.archived_at), [vehicles]);
   useEffect(() => {
-    const firstVehicle = vehicles[0]?.id ?? "";
-    if (firstVehicle) {
-      setAppointmentForm((current) => ({ ...current, vehicle_id: current.vehicle_id || firstVehicle }));
-      setReminderForm((current) => ({ ...current, vehicle_id: current.vehicle_id || firstVehicle }));
-    }
-  }, [vehicles]);
+    const firstVehicle = activeVehicles[0]?.id ?? "";
+    setAppointmentForm((current) => activeVehicles.some((vehicle) => vehicle.id === current.vehicle_id)
+      ? current : { ...current, vehicle_id: firstVehicle, work_order_id: "" });
+    setReminderForm((current) => activeVehicles.some((vehicle) => vehicle.id === current.vehicle_id)
+      ? current : { ...current, vehicle_id: firstVehicle });
+  }, [activeVehicles]);
 
   const vehicleMap = useMemo(
     () => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])),
@@ -253,10 +254,10 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
     <div className="page-stack schedule-page">
       <div className="page-title-row">
         <div><span className="section-kicker">{t("schedule.kicker")}</span><h2>{t("schedule.title")}</h2><p>{t("schedule.subtitle")}</p></div>
-        <button className="primary-button" disabled={vehicles.length === 0} onClick={() => setShowAppointmentForm((value) => !value)}><Plus size={17} /> {t("schedule.newAppointment")}</button>
+        <button className="primary-button" disabled={activeVehicles.length === 0} onClick={() => setShowAppointmentForm((value) => !value)}><Plus size={17} /> {t("schedule.newAppointment")}</button>
       </div>
 
-      {vehicles.length === 0 && <div className="inline-warning"><AlertTriangle size={17} /> {t("schedule.vehicleRequired")}</div>}
+      {activeVehicles.length === 0 && <div className="inline-warning"><AlertTriangle size={17} /> {t("schedule.vehicleRequired")}</div>}
 
       <div className="metric-grid schedule-metrics">
         <div className="metric-card"><span className="metric-icon orange"><CalendarDays size={21} /></span><div><strong>{summary?.today_appointments ?? 0}</strong><span>{t("schedule.today")}</span></div></div>
@@ -269,7 +270,7 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
         <div className="panel-heading"><div><span className="section-kicker">{t("schedule.appointmentFormKicker")}</span><h3>{t("schedule.appointmentFormTitle")}</h3></div><ShieldCheck size={22} /></div>
         <div className="privacy-note"><ShieldCheck size={17} /><span>{t("schedule.privacyNote")}</span></div>
         <div className="form-grid schedule-form-grid">
-          <label>{t("schedule.vehicle")}<select required value={appointmentForm.vehicle_id} onChange={(event) => setAppointmentForm({ ...appointmentForm, vehicle_id: event.target.value, work_order_id: "" })}><option value="">{t("common.select")}</option>{vehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicleLabel(vehicle.id)}</option>)}</select></label>
+          <label>{t("schedule.vehicle")}<select required value={appointmentForm.vehicle_id} onChange={(event) => setAppointmentForm({ ...appointmentForm, vehicle_id: event.target.value, work_order_id: "" })}><option value="">{t("common.select")}</option>{activeVehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicleLabel(vehicle.id)}</option>)}</select></label>
           <label>{t("schedule.linkWorkOrder")}
             <select value={appointmentForm.work_order_id} disabled={!appointmentForm.vehicle_id} onChange={(event) => setAppointmentForm({ ...appointmentForm, work_order_id: event.target.value })}>
               <option value="">{t("schedule.noWorkOrder")}</option>
@@ -311,9 +312,9 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
       </section>
 
       <section className="panel reminder-panel">
-        <div className="panel-heading"><div><span className="section-kicker">{t("schedule.maintenanceKicker")}</span><h3>{t("schedule.maintenanceTitle")}</h3><p className="panel-copy">{t("schedule.maintenanceHelp")}</p></div><button className="secondary-button" disabled={vehicles.length === 0} onClick={() => setShowReminderForm((value) => !value)}><Plus size={16} /> {t("schedule.newReminder")}</button></div>
+        <div className="panel-heading"><div><span className="section-kicker">{t("schedule.maintenanceKicker")}</span><h3>{t("schedule.maintenanceTitle")}</h3><p className="panel-copy">{t("schedule.maintenanceHelp")}</p></div><button className="secondary-button" disabled={activeVehicles.length === 0} onClick={() => setShowReminderForm((value) => !value)}><Plus size={16} /> {t("schedule.newReminder")}</button></div>
         {showReminderForm && <form className="reminder-form" onSubmit={createReminder}>
-          <label>{t("schedule.vehicle")}<select required value={reminderForm.vehicle_id} onChange={(event) => setReminderForm({ ...reminderForm, vehicle_id: event.target.value })}><option value="">{t("common.select")}</option>{vehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicleLabel(vehicle.id)}</option>)}</select></label>
+          <label>{t("schedule.vehicle")}<select required value={reminderForm.vehicle_id} onChange={(event) => setReminderForm({ ...reminderForm, vehicle_id: event.target.value })}><option value="">{t("common.select")}</option>{activeVehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicleLabel(vehicle.id)}</option>)}</select></label>
           <label>{t("schedule.reminderTitle")}<input required minLength={2} value={reminderForm.title} onChange={(event) => setReminderForm({ ...reminderForm, title: event.target.value })} placeholder={t("schedule.reminderPlaceholder")} /></label>
           <label>{t("schedule.dueDate")}<input type="date" value={reminderForm.due_date} onChange={(event) => setReminderForm({ ...reminderForm, due_date: event.target.value })} /></label>
           <label>{t("schedule.dueMileage")}<input type="number" min="0" value={reminderForm.due_mileage} onChange={(event) => setReminderForm({ ...reminderForm, due_mileage: event.target.value })} placeholder="50000" /></label>

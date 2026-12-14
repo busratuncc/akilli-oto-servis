@@ -7,6 +7,8 @@ export type Vehicle = {
   engine: string | null;
   fuel_type: string | null;
   mileage: number | null;
+  archived_at: string | null;
+  has_history: boolean;
   created_at: string;
 };
 

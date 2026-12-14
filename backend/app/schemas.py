@@ -195,6 +195,12 @@ class VehicleRead(VehicleCreate):
 
     id: uuid.UUID
     created_at: datetime
+    archived_at: datetime | None
+    has_history: bool = False
+
+
+class VehicleArchiveUpdate(BaseModel):
+    archived: bool
 
 
 class VehicleUpdate(BaseModel):

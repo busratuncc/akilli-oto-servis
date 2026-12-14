@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
@@ -171,16 +171,35 @@ def get_reminder_or_404(
     return reminder
 
 
-def ensure_owned_vehicle(vehicle_id: uuid.UUID, user_id: uuid.UUID, db: Session) -> models.Vehicle:
-    vehicle = db.scalar(
-        select(models.Vehicle).where(
-            models.Vehicle.id == vehicle_id,
-            models.Vehicle.owner_id == user_id,
-        )
+def ensure_owned_vehicle(
+    vehicle_id: uuid.UUID, user_id: uuid.UUID, db: Session, *,
+    lock_for_update: bool = False, require_active: bool = False,
+) -> models.Vehicle:
+    query = select(models.Vehicle).where(
+        models.Vehicle.id == vehicle_id,
+        models.Vehicle.owner_id == user_id,
     )
+    if lock_for_update or require_active:
+        query = query.with_for_update()
+    vehicle = db.scalar(query)
     if vehicle is None:
         raise HTTPException(status_code=404, detail="Araç bulunamadı")
+    if require_active and vehicle.archived_at:
+        raise HTTPException(status_code=409, detail="Bu araç arşivde. Yeni kayıt açmak için önce arşivden çıkarın")
     return vehicle
+
+
+def vehicle_has_history(vehicle_id):
+    return or_(*(
+        select(record.id).where(record.vehicle_id == vehicle_id).exists()
+        for record in (models.WorkOrder, models.Appointment, models.MaintenanceReminder)
+    ))
+
+
+def vehicle_read(vehicle: models.Vehicle, db: Session) -> schemas.VehicleRead:
+    return schemas.VehicleRead.model_validate(vehicle).model_copy(
+        update={"has_history": bool(db.scalar(select(vehicle_has_history(vehicle.id))))},
+    )
 
 
 def get_technician_or_404(
@@ -1276,13 +1295,16 @@ def create_vehicle(
 
 
 @app.get(f"{settings.api_prefix}/vehicles", response_model=list[schemas.VehicleRead])
-def list_vehicles(request: Request, db: Session = Depends(get_db)) -> list[models.Vehicle]:
+def list_vehicles(request: Request, db: Session = Depends(get_db)) -> list[schemas.VehicleRead]:
     query = (
-        select(models.Vehicle)
+        select(models.Vehicle, vehicle_has_history(models.Vehicle.id))
         .where(models.Vehicle.owner_id == request.state.owner_id)
         .order_by(models.Vehicle.created_at.desc())
     )
-    return list(db.scalars(query).all())
+    return [
+        schemas.VehicleRead.model_validate(vehicle).model_copy(update={"has_history": bool(has_history)})
+        for vehicle, has_history in db.execute(query)
+    ]
 
 
 @app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}", response_model=schemas.VehicleRead)
@@ -1290,16 +1312,8 @@ def get_vehicle(
     vehicle_id: uuid.UUID,
     request: Request,
     db: Session = Depends(get_db),
-) -> models.Vehicle:
-    vehicle = db.scalar(
-        select(models.Vehicle).where(
-            models.Vehicle.id == vehicle_id,
-            models.Vehicle.owner_id == request.state.owner_id,
-        )
-    )
-    if vehicle is None:
-        raise HTTPException(status_code=404, detail="Araç bulunamadı")
-    return vehicle
+) -> schemas.VehicleRead:
+    return vehicle_read(ensure_owned_vehicle(vehicle_id, request.state.owner_id, db), db)
 
 
 @app.patch(f"{settings.api_prefix}/vehicles/{{vehicle_id}}", response_model=schemas.VehicleRead)
@@ -1308,22 +1322,15 @@ def update_vehicle(
     payload: schemas.VehicleUpdate,
     request: Request,
     db: Session = Depends(get_db),
-) -> models.Vehicle:
-    vehicle = db.scalar(
-        select(models.Vehicle).where(
-            models.Vehicle.id == vehicle_id,
-            models.Vehicle.owner_id == request.state.owner_id,
-        ).with_for_update()
-    )
-    if vehicle is None:
-        raise HTTPException(status_code=404, detail="Araç bulunamadı")
+) -> schemas.VehicleRead:
+    vehicle = ensure_owned_vehicle(vehicle_id, request.state.owner_id, db, lock_for_update=True)
 
     changes = {
         field: value for field, value in payload.model_dump(exclude_unset=True).items()
         if getattr(vehicle, field) != value
     }
     if not changes:
-        return vehicle
+        return vehicle_read(vehicle, db)
     for field, value in changes.items():
         setattr(vehicle, field, value)
     auth.add_audit_event(
@@ -1336,7 +1343,39 @@ def update_vehicle(
     )
     db.commit()
     db.refresh(vehicle)
-    return vehicle
+    return vehicle_read(vehicle, db)
+
+
+@app.patch(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/archive", response_model=schemas.VehicleRead)
+def set_vehicle_archived(
+    vehicle_id: uuid.UUID, payload: schemas.VehicleArchiveUpdate, request: Request, db: Session = Depends(get_db),
+) -> schemas.VehicleRead:
+    owner_id = request.state.owner_id
+    vehicle = ensure_owned_vehicle(vehicle_id, owner_id, db, lock_for_update=True)
+    if payload.archived != bool(vehicle.archived_at):
+        vehicle.archived_at = datetime.now(timezone.utc) if payload.archived else None
+        auth.add_audit_event(
+            db, owner_id, "vehicle.archived" if payload.archived else "vehicle.restored",
+            entity_type="vehicle", entity_id=vehicle.id,
+        )
+        db.commit()
+        db.refresh(vehicle)
+    return vehicle_read(vehicle, db)
+
+
+@app.delete(f"{settings.api_prefix}/vehicles/{{vehicle_id}}", status_code=204)
+def delete_vehicle(vehicle_id: uuid.UUID, request: Request, db: Session = Depends(get_db)) -> Response:
+    owner_id = request.state.owner_id
+    vehicle = ensure_owned_vehicle(vehicle_id, owner_id, db, lock_for_update=True)
+    if db.scalar(select(vehicle_has_history(vehicle.id))):
+        raise HTTPException(status_code=409, detail="Bu araca bağlı servis kaydı var. Aracı arşive alabilirsiniz")
+    auth.add_audit_event(
+        db, owner_id, "vehicle.deleted", entity_type="vehicle", entity_id=vehicle.id,
+        event_data={"anonymous_code": vehicle.anonymous_code},
+    )
+    db.delete(vehicle)
+    db.commit()
+    return Response(status_code=204)
 
 
 @app.post(
@@ -1350,14 +1389,7 @@ def create_work_order(
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
     enforce_work_order_role(request, payload)
-    vehicle = db.scalar(
-        select(models.Vehicle).where(
-            models.Vehicle.id == payload.vehicle_id,
-            models.Vehicle.owner_id == request.state.owner_id,
-        )
-    )
-    if vehicle is None:
-        raise HTTPException(status_code=404, detail="Araç bulunamadı")
+    ensure_owned_vehicle(payload.vehicle_id, request.state.owner_id, db, require_active=True)
     if payload.technician_id is not None:
         get_technician_or_404(
             payload.technician_id, request.state.owner_id, db, require_active=True
@@ -3058,7 +3090,7 @@ def create_appointment(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.Appointment:
-    ensure_owned_vehicle(payload.vehicle_id, request.state.owner_id, db)
+    ensure_owned_vehicle(payload.vehicle_id, request.state.owner_id, db, require_active=True)
     try:
         scheduled_start, scheduled_end = scheduling.normalize_interval(
             payload.scheduled_start, payload.scheduled_end
@@ -3146,8 +3178,8 @@ def update_appointment(
     if any(field in changes and changes[field] is None for field in required_fields):
         raise HTTPException(status_code=422, detail="Zorunlu randevu alanları boş bırakılamaz")
     vehicle_id = changes.get("vehicle_id", appointment.vehicle_id)
-    if "vehicle_id" in changes:
-        ensure_owned_vehicle(vehicle_id, request.state.owner_id, db)
+    if vehicle_id != appointment.vehicle_id:
+        ensure_owned_vehicle(vehicle_id, request.state.owner_id, db, require_active=True)
     raw_start = changes.get("scheduled_start", appointment.scheduled_start)
     raw_end = changes.get("scheduled_end", appointment.scheduled_end)
     try:
@@ -3216,7 +3248,7 @@ def create_maintenance_reminder(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.MaintenanceReminderRead:
-    vehicle = ensure_owned_vehicle(payload.vehicle_id, request.state.owner_id, db)
+    vehicle = ensure_owned_vehicle(payload.vehicle_id, request.state.owner_id, db, require_active=True)
     reminder = models.MaintenanceReminder(
         **payload.model_dump(),
         owner_id=request.state.owner_id,
@@ -3272,8 +3304,8 @@ def update_maintenance_reminder(
     if any(field in changes and changes[field] is None for field in required_fields):
         raise HTTPException(status_code=422, detail="Zorunlu bakım alanları boş bırakılamaz")
     vehicle_id = changes.get("vehicle_id", reminder.vehicle_id)
-    if "vehicle_id" in changes:
-        reminder.vehicle = ensure_owned_vehicle(vehicle_id, request.state.owner_id, db)
+    if vehicle_id != reminder.vehicle_id:
+        reminder.vehicle = ensure_owned_vehicle(vehicle_id, request.state.owner_id, db, require_active=True)
     due_date = changes.get("due_date", reminder.due_date)
     due_mileage = changes.get("due_mileage", reminder.due_mileage)
     if due_date is None and due_mileage is None:

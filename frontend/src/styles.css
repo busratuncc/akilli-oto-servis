@@ -172,7 +172,15 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .vehicle-footer { padding-top: 13px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .vehicle-footer strong { color: var(--orange); }
 .vehicle-footer span { color: var(--muted); font-size: .73rem; }
-.vehicle-edit-button { margin-left: auto; }
+.vehicle-list-filters, .vehicle-card-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.vehicle-list-filters { margin-bottom: 14px; }
+.vehicle-list-filters button[aria-pressed="true"] { color: var(--orange); border-color: var(--orange); }
+.vehicle-card-actions { margin-top: 10px; }
+.vehicle-card-actions .ghost-button { min-height: 34px; padding: 5px 9px; }
+.vehicle-card-actions .vehicle-delete-button { color: #b54a3e; }
+:root[data-theme="dark"] .vehicle-card-actions .vehicle-delete-button { color: #f2a39a; }
+.vehicle-action-confirm { margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; font-size: .8rem; }
+.vehicle-action-confirm p { margin: 0; }
 .vehicle-form-heading { scroll-margin-top: 90px; }
 
 .orders-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, .75fr); gap: 18px; align-items: start; }

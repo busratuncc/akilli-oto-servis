@@ -197,7 +197,7 @@ function App() {
 
           {!canOpenPage(user.role, location.pathname) ? <section className="panel"><p>{t("team.forbidden")}</p></section> : <Suspense fallback={<div className="loading-card">{t("common.loading")}</div>}><Routes>
             <Route path="/" element={<DashboardPage summary={summary} vehicleMap={vehicleMap} />} />
-            <Route path="/vehicles" element={<VehiclesPage canManage={user.role !== "mechanic"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
+            <Route path="/vehicles" element={<VehiclesPage canManage={user.role !== "mechanic"} canDelete={user.role === "owner"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
             <Route path="/work-orders" element={<WorkOrdersPage role={user.role} vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={setNotice} reportError={setError} />} />
             <Route path="/workshop-queue" element={<WorkshopQueuePage />} />
             <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />

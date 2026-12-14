@@ -136,6 +136,9 @@ export const api = {
     request<Vehicle>("/vehicles", { method: "POST", body: JSON.stringify(payload) }),
   updateVehicle: (id: string, payload: Record<string, unknown>) =>
     request<Vehicle>(`/vehicles/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  setVehicleArchived: (id: string, archived: boolean) =>
+    request<Vehicle>(`/vehicles/${id}/archive`, { method: "PATCH", body: JSON.stringify({ archived }) }),
+  deleteVehicle: (id: string) => request<void>(`/vehicles/${id}`, { method: "DELETE" }),
   listWorkOrders: () => request<WorkOrder[]>("/work-orders"),
   workOrderPhotos: (id: string) => request<WorkOrderPhoto[]>(`/work-orders/${id}/photos`),
   workOrderPhotoUrl: (id: string, photoId: string) => `${API_URL}/work-orders/${id}/photos/${photoId}`,

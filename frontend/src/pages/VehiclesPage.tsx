@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { CarFront, Fuel, Gauge, Pencil, Plus, Search } from "lucide-react";
+import { Archive, ArchiveRestore, CarFront, Fuel, Gauge, Pencil, Plus, Search, Trash2 } from "lucide-react";
 
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { VehicleCatalogInput } from "../components/VehicleCatalogInput";
 import { VehicleSpecFields, formatVehicleFuel, type VehicleSpecValues } from "../components/VehicleSpecFields";
 import catalog from "../data/vehicleCatalog.json";
@@ -42,6 +42,7 @@ function vehicleDraft(vehicle: Vehicle) {
 
 type Props = {
   canManage: boolean;
+  canDelete: boolean;
   vehicles: Vehicle[];
   orders: WorkOrder[];
   onChanged: () => Promise<void>;
@@ -49,7 +50,7 @@ type Props = {
   reportError: (message: string) => void;
 };
 
-export function VehiclesPage({ canManage, vehicles, orders, onChanged, notify, reportError }: Props) {
+export function VehiclesPage({ canManage, canDelete, vehicles, orders, onChanged, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const [form, setForm] = useState(emptyVehicle);
   const [selection, setSelection] = useState(emptySelection);
@@ -57,6 +58,9 @@ export function VehiclesPage({ canManage, vehicles, orders, onChanged, notify, r
   const [query, setQuery] = useState("");
   const [showForm, setShowForm] = useState(vehicles.length === 0);
   const [saving, setSaving] = useState(false);
+  const [archivedOnly, setArchivedOnly] = useState(false);
+  const [pending, setPending] = useState<{ id: string; action: "delete" | "archive" } | null>(null);
+  const [changing, setChanging] = useState(false);
   const [editing, setEditing] = useState<Vehicle | null>(null);
   const formHeading = useRef<HTMLHeadingElement>(null);
   const selectedBrand = vehicleSearchKey(form.brand) === vehicleSearchKey(selection.brand) ? selection.brand : "";
@@ -116,13 +120,33 @@ export function VehiclesPage({ canManage, vehicles, orders, onChanged, notify, r
 
   const filteredVehicles = useMemo(() => {
     const normalized = vehicleSearchKey(query);
-    if (!normalized) return vehicles;
-    return vehicles.filter((vehicle) =>
-      [vehicle.anonymous_code, vehicle.brand, vehicle.model, vehicle.engine]
+    return vehicles.filter((vehicle) => Boolean(vehicle.archived_at) === archivedOnly && (
+      !normalized || [vehicle.anonymous_code, vehicle.brand, vehicle.model, vehicle.engine]
         .filter(Boolean)
-        .some((value) => value != null && vehicleSearchKey(value).includes(normalized)),
-    );
-  }, [query, vehicles]);
+        .some((value) => value != null && vehicleSearchKey(value).includes(normalized))
+    ));
+  }, [archivedOnly, query, vehicles]);
+  const archivedCount = vehicles.filter((vehicle) => vehicle.archived_at).length;
+
+  async function applyVehicleAction(vehicle: Vehicle, action: "delete" | "archive" | "restore") {
+    setChanging(true);
+    try {
+      if (action === "delete") await api.deleteVehicle(vehicle.id);
+      else await api.setVehicleArchived(vehicle.id, action === "archive");
+      if (editing?.id === vehicle.id && action !== "restore") closeForm();
+      setPending(null);
+      await onChanged();
+      notify(t(`vehicles.${action}Done`));
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
+        setPending(null);
+        await onChanged();
+      }
+      reportError(error instanceof Error ? error.message : t("vehicles.actionError"));
+    } finally {
+      setChanging(false);
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -157,6 +181,7 @@ export function VehiclesPage({ canManage, vehicles, orders, onChanged, notify, r
         if (Object.keys(changes).length) await api.updateVehicle(editing.id, changes);
       } else {
         await api.createVehicle({ anonymous_code: form.anonymous_code, ...details });
+        setArchivedOnly(false);
       }
       closeForm();
       notify(t(editing ? "vehicles.updated" : "vehicles.saved"));
@@ -172,7 +197,7 @@ export function VehiclesPage({ canManage, vehicles, orders, onChanged, notify, r
     <div className="page-stack">
       <section className="page-title-row">
         <div><span className="section-kicker">{t("vehicles.kicker")}</span><h2>{t("vehicles.title")}</h2><p>{t("vehicles.subtitle")}</p></div>
-        {canManage && <button className="primary-button" disabled={saving} onClick={() => {
+        {canManage && <button className="primary-button" disabled={saving || changing} onClick={() => {
           if (showForm && !editing) closeForm();
           else {
             closeForm();
@@ -185,7 +210,7 @@ export function VehiclesPage({ canManage, vehicles, orders, onChanged, notify, r
         <section className="panel form-panel">
           <div className="panel-heading"><div><span className="section-kicker">{editing?.anonymous_code ?? t("vehicles.new")}</span><h3 ref={formHeading} className="vehicle-form-heading" tabIndex={-1}>{t(editing ? "vehicles.editTitle" : "vehicles.info")}</h3></div></div>
           <form onSubmit={submit} aria-busy={saving}>
-            <fieldset className="clean-fieldset form-grid" disabled={saving}>
+            <fieldset className="clean-fieldset form-grid" disabled={saving || changing}>
             <div className="vehicle-catalog-actions span-2">
               <button type="button" className="ghost-button" onClick={toggleManual}>{t(manual ? "vehicles.catalogBack" : "vehicles.enterManually")}</button>
               <a href="https://vehiclesdb.com" target="_blank" rel="noreferrer">{t("vehicles.catalogSource")}</a>
@@ -229,13 +254,18 @@ export function VehiclesPage({ canManage, vehicles, orders, onChanged, notify, r
 
       <section className="panel">
         <div className="list-toolbar">
-          <div><span className="section-kicker">{t("vehicles.records", { count: vehicles.length })}</span><h3>{t("vehicles.inventory")}</h3></div>
+          <div><h3>{t(archivedOnly ? "vehicles.archivedList" : "vehicles.inventory")}</h3></div>
           <label className="search-input"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("vehicles.search")} /></label>
+        </div>
+        <div className="vehicle-list-filters" role="group" aria-label={t("vehicles.statusFilter")}>
+          <button type="button" className="ghost-button" aria-pressed={!archivedOnly} disabled={changing} onClick={() => { setArchivedOnly(false); setPending(null); }}>{t("vehicles.activeList")} · {vehicles.length - archivedCount}</button>
+          <button type="button" className="ghost-button" aria-pressed={archivedOnly} disabled={changing} onClick={() => { setArchivedOnly(true); setPending(null); }}>{t("vehicles.archivedList")} · {archivedCount}</button>
         </div>
 
         <div className="vehicle-grid">
           {filteredVehicles.map((vehicle) => {
             const serviceCount = orders.filter((order) => order.vehicle_id === vehicle.id).length;
+            const confirming = pending?.id === vehicle.id ? pending.action : null;
             return (
               <article className="vehicle-card" key={vehicle.id}>
                 <div className="vehicle-card-head"><span className="vehicle-icon"><CarFront size={24} /></span><span className="code-chip">{vehicle.anonymous_code}</span></div>
@@ -244,12 +274,26 @@ export function VehiclesPage({ canManage, vehicles, orders, onChanged, notify, r
                 <div className="vehicle-meta"><span><Gauge size={15} /> {formatNumber(vehicle.mileage, language)} km</span><span><Fuel size={15} /> {vehicle.fuel_type ? formatVehicleFuel(vehicle.fuel_type, t) : "—"}</span></div>
                 <div className="vehicle-footer">
                   <strong>{serviceCount}</strong><span>{t("vehicles.serviceRecord")}</span>
-                  {canManage && <button type="button" className="ghost-button vehicle-edit-button" disabled={saving} onClick={() => editVehicle(vehicle)}><Pencil size={15} /> {t("vehicles.edit")}</button>}
                 </div>
+                {canManage && <div className="vehicle-card-actions">
+                  <button type="button" className="ghost-button" disabled={saving || changing} onClick={() => { setPending(null); editVehicle(vehicle); }}><Pencil size={15} /> {t("vehicles.edit")}</button>
+                  {vehicle.archived_at ? <button type="button" className="ghost-button" disabled={saving || changing} onClick={() => void applyVehicleAction(vehicle, "restore")}><ArchiveRestore size={15} /> {t("vehicles.restore")}</button>
+                    : vehicle.has_history && <button type="button" className="ghost-button" disabled={saving || changing} onClick={() => setPending({ id: vehicle.id, action: "archive" })}><Archive size={15} /> {t("vehicles.archive")}</button>}
+                  {canDelete && !vehicle.has_history && <button type="button" className="ghost-button vehicle-delete-button" disabled={saving || changing} onClick={() => setPending({ id: vehicle.id, action: "delete" })}><Trash2 size={15} /> {t("vehicles.delete")}</button>}
+                </div>}
+                {confirming && <div className="vehicle-action-confirm" aria-live="polite">
+                  <p>{t(`vehicles.${confirming}Prompt`, { code: vehicle.anonymous_code })}</p>
+                  <div className="vehicle-card-actions">
+                    <button type="button" className="ghost-button" disabled={changing} onClick={() => setPending(null)}>{t("common.cancel")}</button>
+                    <button type="button" className={confirming === "delete" ? "ghost-button vehicle-delete-button" : "secondary-button"} disabled={changing || saving} onClick={() => void applyVehicleAction(vehicle, confirming)}>
+                      {t(changing ? "common.saving" : `vehicles.${confirming}Confirm`)}
+                    </button>
+                  </div>
+                </div>}
               </article>
             );
           })}
-          {filteredVehicles.length === 0 && <div className="empty-state wide-empty"><CarFront size={30} /><p>{t("vehicles.noMatch")}</p></div>}
+          {filteredVehicles.length === 0 && <div className="empty-state wide-empty"><CarFront size={30} /><p>{t(archivedOnly && !query && !archivedCount ? "vehicles.archiveEmpty" : "vehicles.noMatch")}</p></div>}
         </div>
       </section>
     </div>

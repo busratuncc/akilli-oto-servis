@@ -27,6 +27,7 @@ class Vehicle(Base):
     engine: Mapped[str | None] = mapped_column(String(120), nullable=True)
     fuel_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
     mileage: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     work_orders: Mapped[list["WorkOrder"]] = relationship(

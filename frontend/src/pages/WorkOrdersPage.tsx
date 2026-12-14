@@ -108,6 +108,7 @@ export function WorkOrdersPage({
   }, [initialDraft, onDraftConsumed]);
 
   const vehicleMap = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);
+  const activeVehicles = vehicles.filter((vehicle) => !vehicle.archived_at);
   const selectedOrder = requestedOrderId
     ? orders.find((order) => order.id === requestedOrderId) ?? null
     : orders.find((order) => order.id === selectedId) ?? orders[0] ?? null;
@@ -234,11 +235,11 @@ export function WorkOrdersPage({
       {showForm && (
         <section className="panel form-panel">
           <div className="panel-heading"><div><span className="section-kicker">{t("orders.intake")}</span><h3>{t("orders.create")}</h3></div></div>
-          {vehicles.length === 0 ? (
+          {activeVehicles.length === 0 ? (
             <div className="inline-warning">{t("orders.needVehicle")}</div>
           ) : (
             <form className="form-grid order-form" onSubmit={submit}>
-              <label>{t("orders.vehicle")}<select required value={form.vehicle_id} onChange={(event) => setForm({ ...form, vehicle_id: event.target.value })}><option value="">{t("orders.selectVehicle")}</option>{vehicles.map((vehicle) => <option value={vehicle.id} key={vehicle.id}>{vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}</option>)}</select></label>
+              <label>{t("orders.vehicle")}<select required value={activeVehicles.some((vehicle) => vehicle.id === form.vehicle_id) ? form.vehicle_id : ""} onChange={(event) => setForm({ ...form, vehicle_id: event.target.value })}><option value="">{t("orders.selectVehicle")}</option>{activeVehicles.map((vehicle) => <option value={vehicle.id} key={vehicle.id}>{vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}</option>)}</select></label>
               <label>{t("orders.initialStatus")}<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as WorkOrderStatus })}>{permittedStatuses.filter((status) => status !== "cancelled").map((status) => <option value={status} key={status}>{t(`status.${status}`)}</option>)}</select></label>
               {intake && <label>{t("orders.technician")}<select value={form.technician_id} onChange={(event) => setForm({ ...form, technician_id: event.target.value })}><option value="">{t("orders.noTechnician")}</option>{technicians.filter((item) => item.active).map((item) => <option value={item.id} key={item.id}>{item.full_name}{item.specialty ? ` · ${item.specialty}` : ""}</option>)}</select></label>}
               <label>{t("orders.estimatedHours")}<input type="number" min="0" max="10000" step="0.25" value={form.estimated_labor_hours} onChange={(event) => setForm({ ...form, estimated_labor_hours: event.target.value })} placeholder="2.5" /></label>
