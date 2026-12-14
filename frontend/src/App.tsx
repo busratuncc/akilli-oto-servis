@@ -23,6 +23,7 @@ import type { AuthUser, DashboardSummary, Vehicle, WorkOrder } from "./types";
 
 const AppointmentsPage = lazy(() => import("./pages/AppointmentsPage").then((module) => ({ default: module.AppointmentsPage })));
 const VehiclesPage = lazy(() => import("./pages/VehiclesPage").then((module) => ({ default: module.VehiclesPage })));
+const VehicleHistoryPage = lazy(() => import("./pages/VehicleHistoryPage").then((module) => ({ default: module.VehicleHistoryPage })));
 const WorkshopQueuePage = lazy(() => import("./pages/WorkshopQueuePage").then((module) => ({ default: module.WorkshopQueuePage })));
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage").then((module) => ({ default: module.AnalyticsPage })));
 const TechniciansPage = lazy(() => import("./pages/TechniciansPage").then((module) => ({ default: module.TechniciansPage })));
@@ -179,7 +180,7 @@ function App() {
         <header className="topbar">
           <div>
             <span className="breadcrumb">{t("app.name")} /</span>
-            <strong>{t(PAGE_TITLE_KEYS[location.pathname] ?? "common.app")}</strong>
+            <strong>{t(location.pathname.startsWith("/vehicles/") ? "vehicleHistory.title" : PAGE_TITLE_KEYS[location.pathname] ?? "common.app")}</strong>
             <span className="workshop-role">{t(`team.${user.role}`)}</span>
           </div>
           <div className="topbar-actions">
@@ -198,6 +199,7 @@ function App() {
           {!canOpenPage(user.role, location.pathname) ? <section className="panel"><p>{t("team.forbidden")}</p></section> : <Suspense fallback={<div className="loading-card">{t("common.loading")}</div>}><Routes>
             <Route path="/" element={<DashboardPage summary={summary} vehicleMap={vehicleMap} />} />
             <Route path="/vehicles" element={<VehiclesPage canManage={user.role !== "mechanic"} canDelete={user.role === "owner"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
+            <Route path="/vehicles/:vehicleId" element={<VehicleHistoryPage key={location.pathname} />} />
             <Route path="/work-orders" element={<WorkOrdersPage role={user.role} vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={setNotice} reportError={setError} />} />
             <Route path="/workshop-queue" element={<WorkshopQueuePage />} />
             <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />

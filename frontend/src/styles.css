@@ -161,6 +161,11 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .search-input input { padding-left: 36px; }
 .vehicle-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .vehicle-card { padding: 18px; border: 1px solid var(--border); border-radius: 15px; background: linear-gradient(145deg, #fff, #fafbfc); }
+.vehicle-card-linked { position: relative; min-width: 0; }
+.vehicle-card-linked:hover, .vehicle-card-linked:focus-within { border-color: var(--orange); }
+.vehicle-card-history::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.vehicle-card-history:focus-visible::after { outline: 2px solid var(--orange); outline-offset: 2px; }
+.vehicle-card-linked .vehicle-card-actions, .vehicle-card-linked .vehicle-action-confirm { position: relative; }
 .vehicle-card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 17px; }
 .vehicle-icon { width: 45px; height: 45px; border-radius: 13px; display: grid; place-items: center; background: #edf3ff; color: var(--blue); }
 .code-chip, .provider-chip, .research-chip { display: inline-flex; align-items: center; gap: 7px; width: max-content; padding: 6px 9px; border-radius: 999px; font-size: .67rem; font-weight: 800; }
@@ -181,6 +186,31 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 :root[data-theme="dark"] .vehicle-card-actions .vehicle-delete-button { color: #f2a39a; }
 .vehicle-action-confirm { margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; font-size: .8rem; }
 .vehicle-action-confirm p { margin: 0; }
+.vehicle-history-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.vehicle-history-heading > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.vehicle-history-heading h2 { margin: 6px 0; }
+.vehicle-history-heading p, .vehicle-history-empty { margin: 0; color: var(--muted); font-size: .85rem; }
+.vehicle-history-heading p:empty { display: none; }
+.vehicle-history-section-title { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
+.vehicle-history-section-title svg { color: var(--orange); }
+.vehicle-history-section-title h3 { margin: 0; }
+.vehicle-timeline, .vehicle-history-list { display: grid; grid-template-columns: minmax(0, 1fr); list-style: none; padding: 0; margin: 0; }
+.vehicle-timeline > li, .vehicle-history-list > li { min-width: 0; padding: 12px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.vehicle-timeline > li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px 18px; }
+.vehicle-timeline > li p, .vehicle-history-list > li > p { margin: 5px 0 0; white-space: pre-wrap; }
+.vehicle-timeline-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 13px; }
+.vehicle-timeline-meta, .vehicle-history-muted { color: var(--muted); font-size: .78rem; }
+.vehicle-history-row { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 6px 12px; }
+.vehicle-history-link { display: inline-flex; align-items: center; gap: 4px; color: inherit; font-weight: 750; text-decoration: underline; text-underline-offset: 3px; }
+.vehicle-history-link svg { flex-shrink: 0; }
+.vehicle-history-codes, .vehicle-history-notes { margin-top: 8px; }
+.vehicle-history-codes { display: flex; flex-wrap: wrap; gap: 5px; }
+.vehicle-history-notes summary { cursor: pointer; font-weight: 650; }
+.vehicle-history-notes dl { margin: 8px 0 0; }
+.vehicle-history-notes dt, .vehicle-history-amounts dt { color: var(--muted); font-size: .76rem; }
+.vehicle-history-notes dd { margin: 2px 0 9px; white-space: pre-wrap; }
+.vehicle-history-amounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr)); gap: 6px 16px; margin: 10px 0 0; }
+.vehicle-history-amounts dd { margin: 3px 0 0; font-weight: 700; }
 .vehicle-form-heading { scroll-margin-top: 90px; }
 
 .orders-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, .75fr); gap: 18px; align-items: start; }

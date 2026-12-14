@@ -5,6 +5,7 @@ import type {
   AnalyticsOverview,
   ExtractionPreview,
   Vehicle,
+  VehicleHistory,
   WorkOrder,
   CustomerProgressUpdate,
   WorkshopQueue,
@@ -132,6 +133,7 @@ export const api = {
   analyticsOverview: (days: 7 | 30 | 90) =>
     request<AnalyticsOverview>(`/analytics/overview?days=${days}`),
   listVehicles: () => request<Vehicle[]>("/vehicles"),
+  vehicleHistory: (id: string, signal?: AbortSignal) => request<VehicleHistory>(`/vehicles/${id}/history`, { signal }),
   createVehicle: (payload: Record<string, unknown>) =>
     request<Vehicle>("/vehicles", { method: "POST", body: JSON.stringify(payload) }),
   updateVehicle: (id: string, payload: Record<string, unknown>) =>

@@ -12,6 +12,22 @@ export type Vehicle = {
   created_at: string;
 };
 
+export type VehicleHistory = {
+  vehicle: Vehicle;
+  events: {
+    id: string;
+    kind: "appointment" | "inspection" | "reminder" | "repair_completed" | "delivered";
+    occurred_at: string;
+    work_order_id: string | null;
+    title: string | null;
+    status: string | null;
+  }[];
+  work_orders: Pick<WorkOrder, "id" | "status" | "customer_complaint" | "diagnosis" | "actions" | "result"
+    | "mileage" | "created_at" | "completed_at" | "delivered_at" | "dtc_codes">[];
+  invoices: Pick<Invoice, "id" | "work_order_id" | "invoice_number" | "status" | "currency" | "issued_at"
+    | "total_amount" | "paid_amount" | "balance_due">[] | null;
+};
+
 export type DtcCode = {
   id?: string;
   code: string;

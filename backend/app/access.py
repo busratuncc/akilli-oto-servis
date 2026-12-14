@@ -7,7 +7,7 @@ actor_id = ContextVar("workshop_actor_id", default=None)
 
 SHARED = {
     "current_user", "logout", "update_user_preferences", "update_profile", "account_activity",
-    "accept_team_invitation", "dashboard_summary", "list_vehicles", "get_vehicle", "vehicle_obd_history",
+    "accept_team_invitation", "dashboard_summary", "list_vehicles", "get_vehicle", "vehicle_obd_history", "get_vehicle_history",
     "list_work_orders", "get_work_order", "create_work_order", "update_work_order", "list_technicians",
     "get_work_order_review", "inspection_template", "list_inspection_reports", "get_work_order_inspection",
     "list_work_order_photos", "get_work_order_photo",

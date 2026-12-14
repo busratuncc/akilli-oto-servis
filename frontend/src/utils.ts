@@ -24,10 +24,10 @@ export function formatNumber(value: number | null | undefined, language: "tr" | 
   return value == null ? "—" : new Intl.NumberFormat(language === "tr" ? "tr-TR" : "en-GB").format(value);
 }
 
-export function formatCurrency(value: number | string, language: "tr" | "en" = "tr") {
+export function formatCurrency(value: number | string, language: "tr" | "en" = "tr", currency = "TRY") {
   return new Intl.NumberFormat(language === "tr" ? "tr-TR" : "en-GB", {
     style: "currency",
-    currency: "TRY",
+    currency,
     minimumFractionDigits: 2,
   }).format(Number(value));
 }

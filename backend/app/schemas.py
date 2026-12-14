@@ -1075,6 +1075,50 @@ class InvoiceRead(BaseModel):
     payments: list[PaymentRead]
 
 
+class VehicleHistoryOrder(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    status: WorkOrderStatus
+    customer_complaint: str
+    diagnosis: str | None
+    actions: str | None
+    result: str | None
+    mileage: int | None
+    created_at: UtcTimestamp
+    completed_at: UtcTimestamp | None
+    delivered_at: UtcTimestamp | None
+    dtc_codes: list[DtcCodeRead]
+
+
+class VehicleServiceEvent(BaseModel):
+    id: uuid.UUID
+    kind: Literal["appointment", "inspection", "reminder", "repair_completed", "delivered"]
+    occurred_at: UtcTimestamp
+    work_order_id: uuid.UUID | None = None
+    title: str | None = None
+    status: str | None = None
+
+
+class VehicleHistoryInvoice(BaseModel):
+    id: uuid.UUID
+    work_order_id: uuid.UUID
+    invoice_number: str
+    status: InvoiceStatus
+    currency: str
+    issued_at: UtcTimestamp
+    total_amount: Decimal
+    paid_amount: Decimal
+    balance_due: Decimal
+
+
+class VehicleHistoryRead(BaseModel):
+    vehicle: VehicleRead
+    events: list[VehicleServiceEvent]
+    work_orders: list[VehicleHistoryOrder]
+    invoices: list[VehicleHistoryInvoice] | None
+
+
 class FinanceSummary(BaseModel):
     invoiced_total: Decimal
     collected_total: Decimal

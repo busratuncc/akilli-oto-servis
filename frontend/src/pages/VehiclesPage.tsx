@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArchiveRestore, CarFront, Fuel, Gauge, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../api";
 import { VehicleCatalogInput } from "../components/VehicleCatalogInput";
@@ -52,13 +53,14 @@ type Props = {
 
 export function VehiclesPage({ canManage, canDelete, vehicles, orders, onChanged, notify, reportError }: Props) {
   const { language, t } = useI18n();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [form, setForm] = useState(emptyVehicle);
   const [selection, setSelection] = useState(emptySelection);
   const [manual, setManual] = useState(false);
   const [query, setQuery] = useState("");
   const [showForm, setShowForm] = useState(vehicles.length === 0);
   const [saving, setSaving] = useState(false);
-  const [archivedOnly, setArchivedOnly] = useState(false);
+  const archivedOnly = searchParams.get("view") === "archive";
   const [pending, setPending] = useState<{ id: string; action: "delete" | "archive" } | null>(null);
   const [changing, setChanging] = useState(false);
   const [editing, setEditing] = useState<Vehicle | null>(null);
@@ -95,6 +97,11 @@ export function VehiclesPage({ canManage, canDelete, vehicles, orders, onChanged
     setManual(false);
     setEditing(null);
     setShowForm(false);
+  }
+
+  function changeVehicleList(archived: boolean) {
+    setSearchParams(archived ? { view: "archive" } : {}, { replace: true });
+    setPending(null);
   }
 
   function toggleManual() {
@@ -181,7 +188,7 @@ export function VehiclesPage({ canManage, canDelete, vehicles, orders, onChanged
         if (Object.keys(changes).length) await api.updateVehicle(editing.id, changes);
       } else {
         await api.createVehicle({ anonymous_code: form.anonymous_code, ...details });
-        setArchivedOnly(false);
+        changeVehicleList(false);
       }
       closeForm();
       notify(t(editing ? "vehicles.updated" : "vehicles.saved"));
@@ -258,8 +265,8 @@ export function VehiclesPage({ canManage, canDelete, vehicles, orders, onChanged
           <label className="search-input"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("vehicles.search")} /></label>
         </div>
         <div className="vehicle-list-filters" role="group" aria-label={t("vehicles.statusFilter")}>
-          <button type="button" className="ghost-button" aria-pressed={!archivedOnly} disabled={changing} onClick={() => { setArchivedOnly(false); setPending(null); }}>{t("vehicles.activeList")} · {vehicles.length - archivedCount}</button>
-          <button type="button" className="ghost-button" aria-pressed={archivedOnly} disabled={changing} onClick={() => { setArchivedOnly(true); setPending(null); }}>{t("vehicles.archivedList")} · {archivedCount}</button>
+          <button type="button" className="ghost-button" aria-pressed={!archivedOnly} disabled={changing} onClick={() => changeVehicleList(false)}>{t("vehicles.activeList")} · {vehicles.length - archivedCount}</button>
+          <button type="button" className="ghost-button" aria-pressed={archivedOnly} disabled={changing} onClick={() => changeVehicleList(true)}>{t("vehicles.archivedList")} · {archivedCount}</button>
         </div>
 
         <div className="vehicle-grid">
@@ -267,9 +274,9 @@ export function VehiclesPage({ canManage, canDelete, vehicles, orders, onChanged
             const serviceCount = orders.filter((order) => order.vehicle_id === vehicle.id).length;
             const confirming = pending?.id === vehicle.id ? pending.action : null;
             return (
-              <article className="vehicle-card" key={vehicle.id}>
+              <article className="vehicle-card vehicle-card-linked" key={vehicle.id}>
                 <div className="vehicle-card-head"><span className="vehicle-icon"><CarFront size={24} /></span><span className="code-chip">{vehicle.anonymous_code}</span></div>
-                <h3>{vehicle.brand} {vehicle.model}</h3>
+                <h3><Link className="vehicle-card-history" to={`/vehicles/${vehicle.id}${vehicle.archived_at ? "?from=archive" : ""}`}>{vehicle.brand} {vehicle.model}</Link></h3>
                 <p>{vehicle.model_year ?? t("vehicles.noYear")} · {vehicle.engine || t("vehicles.noEngine")}</p>
                 <div className="vehicle-meta"><span><Gauge size={15} /> {formatNumber(vehicle.mileage, language)} km</span><span><Fuel size={15} /> {vehicle.fuel_type ? formatVehicleFuel(vehicle.fuel_type, t) : "—"}</span></div>
                 <div className="vehicle-footer">

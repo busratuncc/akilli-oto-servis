@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import access, financial_pdf, photo_processing, speech_evaluation, work_order_review
+from app import access, financial_pdf, photo_processing, speech_evaluation, vehicle_history, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 
@@ -1314,6 +1314,15 @@ def get_vehicle(
     db: Session = Depends(get_db),
 ) -> schemas.VehicleRead:
     return vehicle_read(ensure_owned_vehicle(vehicle_id, request.state.owner_id, db), db)
+
+
+@app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/history", response_model=schemas.VehicleHistoryRead)
+def get_vehicle_history(
+    vehicle_id: uuid.UUID, request: Request, db: Session = Depends(get_db),
+) -> schemas.VehicleHistoryRead:
+    owner_id = request.state.owner_id
+    vehicle = vehicle_read(ensure_owned_vehicle(vehicle_id, owner_id, db), db)
+    return vehicle_history.read(db, vehicle, owner_id, include_administration=request.state.role != "mechanic")
 
 
 @app.patch(f"{settings.api_prefix}/vehicles/{{vehicle_id}}", response_model=schemas.VehicleRead)
