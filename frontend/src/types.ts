@@ -172,8 +172,23 @@ export type AnalyticsOverview = {
   top_services: AnalyticsCategory[];
 };
 
+export type StaffRole = "mechanic" | "advisor";
+export type WorkshopRole = "owner" | StaffRole;
+export type TeamMember = { id: string; full_name: string; email: string; role: StaffRole };
+export type TeamInvite = { id: string; email: string; role: StaffRole; expires_at: string };
+export type WorkOrderPhoto = {
+  id: string;
+  stage: "before" | "after";
+  caption: string | null;
+  inspection_item_id: string | null;
+  inspection_item_label: string | null;
+  created_at: string;
+  shared_with_customer?: boolean;
+};
+
 export type AuthUser = {
   id: string;
+  role: WorkshopRole;
   email: string;
   full_name: string;
   workshop_name: string | null;
@@ -196,6 +211,7 @@ export type ProfileUpdatePayload = {
 
 export type AuditEvent = {
   id: string;
+  actor_name: string | null;
   event_type: string;
   entity_type: string | null;
   entity_id: string | null;

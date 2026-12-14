@@ -13,6 +13,8 @@ Türkçe servis anlatımlarını iş emirlerine dönüştüren, atölye sürecin
 - Türkçe anlatımdan kilometre, belirti, yapılan işlem ve OBD-II kodu çıkarma
 - İlk asistan taslağıyla usta onaylı alanları karşılaştırma, tarihli onay geçmişi ve CSV dışa aktarma
 - İş emrindeki OBD-II kodundan aynı araca ait geçmiş vakaları açma
+- Önce/sonra fotoğrafları, kontrol maddesine bağlama ve müşteriye seçili fotoğrafları gösterme
+- E-posta adresine bağlı ekip davetleri ile işletme sahibi, usta ve servis danışmanı erişimleri
 - Anahtar kelime ve OBD-II koduyla geçmiş vaka arama
 - Yapay zekâ çıktısı ve usta onayı için araştırma izi
 - Tarayıcıdan ses kaydı ve yerel `faster-whisper` ile Türkçe transkripsiyon
@@ -74,6 +76,10 @@ Türkçe servis anlatımlarını iş emirlerine dönüştüren, atölye sürecin
 - Masaüstü ve mobil ekranlara uyumlu React arayüzü
 
 ## Başlangıç kapsamı
+
+**Ekip ve yetkiler** ekranında işletme sahibi, çalışanın giriş yapacağı e-posta adresine tek kullanımlık davet oluşturur. Çalışan hesabını açıp davet bağlantısını kabul eder. Usta iş emrinin teknik alanlarını, kontrol formunu ve fotoğraf yüklemeyi yönetir. Danışman araç, randevu, atama, teklif ve faturalandırmayı yönetir ve seçilen fotoğrafları müşteriye açabilir. İşletme sahibi ekip rolleri, tahsilat ve iade işlemlerini yönetir. Mevcut hesaplar ekip daveti kabul edilene kadar kendi verilerinin sahibidir. Geliştirme kipi ortak giriş kodunu kullanır. Gerçek atölye verisiyle kullanımda `LOCAL_AUTH_ENABLED=false`, gerçek e-posta teslimi ve HTTPS yapılandırın.
+
+**İş Emirleri → Önce ve sonra fotoğrafları** bölümünde JPEG, PNG veya WebP yükleyebilirsiniz (fotoğraf başına 8 MB, iş emri başına 12 fotoğraf). Fotoğraf özel başlar ve yüklemede dosya metaverileri kaldırılır. Fotoğraflar varsayılan olarak PostgreSQL'de saklanır. Danışman veya işletme sahibi bir fotoğrafı paylaştığında geçerli müşteri teklif bağlantısı üzerinden görüntülenir.
 
 İş Emirleri ekranındaki **Usta incelemesi** bölümünde asistanın ilk taslağı ile güncel kaydı karşılaştırabilir, düzeltmeleri onaylayabilir ve önceki onayları açabilirsiniz. Elle oluşturulan iş emirlerinde ilk düzeltmeden önceki alanlar başlangıç olarak saklanır. **Usta düzeltmelerini CSV indir** düğmesi, hesabınıza ait onayları alan bazında dışa aktarır. İş emrindeki OBD-II koduna tıklayarak aynı aracın o kodla eşleşen iş emirlerini, teşhis ve onarım sonuçlarıyla görebilirsiniz.
 

@@ -6,6 +6,10 @@ import type {
   ExtractionPreview,
   Vehicle,
   WorkOrder,
+  WorkOrderPhoto,
+  TeamMember,
+  TeamInvite,
+  StaffRole,
   WorkOrderReview,
   SpeechEvaluation,
   SpeechEvaluationInput,
@@ -57,7 +61,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function apiResponse(path: string, init?: RequestInit): Promise<Response> {
   const isFormData = init?.body instanceof FormData;
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
@@ -73,6 +77,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(payload.detail ?? "İstek başarısız", response.status);
   }
 
+  return response;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await apiResponse(path, init);
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
@@ -94,6 +103,16 @@ export const api = {
       body: JSON.stringify({ email, code, language }),
     }),
   me: () => request<AuthResponse>("/auth/me"),
+  teamMembers: () => request<TeamMember[]>("/team/members"),
+  teamInvitations: () => request<TeamInvite[]>("/team/invitations"),
+  inviteTeamMember: (email: string, role: StaffRole) =>
+    request<TeamInvite & { url: string }>("/team/invitations", { method: "POST", body: JSON.stringify({ email, role }) }),
+  acceptTeamInvite: (token: string) =>
+    request<AuthResponse>("/team/accept", { method: "POST", body: JSON.stringify({ token }) }),
+  changeTeamRole: (id: string, role: StaffRole) =>
+    request<void>(`/team/members/${id}`, { method: "PATCH", body: JSON.stringify({ role }) }),
+  removeTeamMember: (id: string) => request<void>(`/team/members/${id}`, { method: "DELETE" }),
+  revokeTeamInvite: (id: string) => request<void>(`/team/invitations/${id}`, { method: "DELETE" }),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   updatePreferences: (preferredLanguage: "tr" | "en") =>
     request<AuthResponse>("/auth/preferences", {
@@ -116,6 +135,23 @@ export const api = {
   updateVehicle: (id: string, payload: Record<string, unknown>) =>
     request<Vehicle>(`/vehicles/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   listWorkOrders: () => request<WorkOrder[]>("/work-orders"),
+  workOrderPhotos: (id: string) => request<WorkOrderPhoto[]>(`/work-orders/${id}/photos`),
+  workOrderPhotoUrl: (id: string, photoId: string) => `${API_URL}/work-orders/${id}/photos/${photoId}`,
+  uploadWorkOrderPhoto: (id: string, body: FormData) =>
+    request<WorkOrderPhoto>(`/work-orders/${id}/photos`, { method: "POST", body }),
+  setPhotoVisibility: (id: string, photoId: string, shared: boolean) =>
+    request<void>(`/work-orders/${id}/photos/${photoId}`, {
+      method: "PATCH", body: JSON.stringify({ shared_with_customer: shared }),
+    }),
+  deleteWorkOrderPhoto: (id: string, photoId: string) =>
+    request<void>(`/work-orders/${id}/photos/${photoId}`, { method: "DELETE" }),
+  publicWorkOrderPhotos: (id: string, token: string) => request<WorkOrderPhoto[]>(`/public/estimates/${id}/photos`, {
+    method: "POST", body: JSON.stringify({ token }),
+  }),
+  publicWorkOrderPhoto: async (id: string, photoId: string, token: string) =>
+    (await apiResponse(`/public/estimates/${id}/photos/${photoId}`, {
+      method: "POST", body: JSON.stringify({ token }),
+    })).blob(),
   listSpeechEvaluations: () => request<SpeechEvaluation[]>("/speech-evaluations"),
   saveSpeechEvaluation: (payload: SpeechEvaluationInput) =>
     request<SpeechEvaluation>("/speech-evaluations", { method: "POST", body: JSON.stringify(payload) }),

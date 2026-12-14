@@ -33,6 +33,7 @@ type DraftLine = {
 };
 
 type Props = {
+  canCollect: boolean;
   vehicles: Vehicle[];
   orders: WorkOrder[];
   notify: (message: string) => void;
@@ -47,7 +48,7 @@ const emptyLine = (): DraftLine => ({
   unit_price: "",
 });
 
-export function FinancePage({ vehicles, orders, notify, reportError }: Props) {
+export function FinancePage({ canCollect, vehicles, orders, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
@@ -322,7 +323,7 @@ export function FinancePage({ vehicles, orders, notify, reportError }: Props) {
               </div>
               <div className="invoice-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(selected.subtotal, language)}</strong></span><span>{t("finance.discount")}<strong>-{formatCurrency(selected.discount_amount, language)}</strong></span><span>{t("finance.tax")} ({selected.tax_rate}%)<strong>{formatCurrency(selected.tax_amount, language)}</strong></span></div>
 
-              {Number(selected.balance_due) > 0 && (
+              {canCollect && Number(selected.balance_due) > 0 && (
                 <>
                 <div className="test-card-cta"><span className="settings-card-icon"><CreditCard size={20} /></span><span><strong>{t("card.testBankPay")}</strong><small>{t("card.testBankPayHelp")}</small></span><button className="secondary-button" onClick={() => navigate(`/finance/card-payment/${selected.id}`)}>{t("card.openForm")}</button></div>
                 <form className="payment-form" onSubmit={submitPayment}>

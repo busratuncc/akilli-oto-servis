@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import models, schemas
+from app import access, models, schemas
 from app.config import settings
 
 
@@ -62,12 +62,28 @@ def add_audit_event(
     db.add(
         models.AuditEvent(
             user_id=user_id,
+            actor_id=access.actor_id.get(),
             event_type=event_type,
             entity_type=entity_type,
             entity_id=entity_id,
             event_data=event_data or {},
         )
     )
+
+
+def active_team_membership(db: Session, user_id: uuid.UUID) -> models.TeamMembership | None:
+    return db.scalar(select(models.TeamMembership).where(
+        models.TeamMembership.member_id == user_id, models.TeamMembership.active.is_(True),
+    ))
+
+
+def account_response(db: Session, user: models.User) -> schemas.AuthResponse:
+    member = active_team_membership(db, user.id)
+    profile = schemas.AuthUser.model_validate(user)
+    if member:
+        profile.role = member.role
+        profile.workshop_name = db.scalar(select(models.User.workshop_name).where(models.User.id == member.owner_id))
+    return schemas.AuthResponse(user=profile)
 
 
 def is_registered(user: models.User | None) -> bool:

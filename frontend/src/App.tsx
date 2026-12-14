@@ -3,6 +3,7 @@ import { CheckCircle2, Languages, LogOut, Moon, RefreshCw, Server, Sun, X } from
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { api, ApiError } from "./api";
+import { canOpenPage } from "./access";
 import { Sidebar } from "./components/Sidebar";
 import { useI18n } from "./i18n";
 import { AssistantPage } from "./pages/AssistantPage";
@@ -14,6 +15,7 @@ import { InventoryPage } from "./pages/InventoryPage";
 import { TestBank3DPage } from "./pages/TestBank3DPage";
 import { EvaluationPage } from "./pages/EvaluationPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { TeamJoinPage, TeamPage } from "./pages/TeamPage";
 import type { IntakeDraft } from "./pages/WorkOrdersPage";
 import { WorkOrdersPage } from "./pages/WorkOrdersPage";
 import { VehiclesPage } from "./pages/VehiclesPage";
@@ -43,6 +45,8 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
   "/evaluation": "nav.evaluation",
   "/speech-evaluation": "speech.title",
   "/settings": "nav.settings",
+  "/team": "team.title",
+  "/team/join": "team.join",
 };
 
 function App() {
@@ -106,7 +110,7 @@ function App() {
 
   useEffect(() => {
     if (user) void refresh();
-  }, [refresh, user?.id]);
+  }, [refresh, user?.id, user?.role]);
 
   useEffect(() => {
     if (!notice) return;
@@ -168,12 +172,13 @@ function App() {
 
   return (
     <div className="app-shell">
-      <Sidebar />
+      <Sidebar role={user.role} />
       <div className="workspace">
         <header className="topbar">
           <div>
             <span className="breadcrumb">{t("app.name")} /</span>
             <strong>{t(PAGE_TITLE_KEYS[location.pathname] ?? "common.app")}</strong>
+            <span className="workshop-role">{t(`team.${user.role}`)}</span>
           </div>
           <div className="topbar-actions">
             <span className={`server-pill ${healthy ? "online" : "offline"}`}><Server size={15} /> {healthy ? t("common.online") : t("common.offline")}</span>
@@ -188,24 +193,29 @@ function App() {
           {error && <div className="toast error-toast"><X size={18} /><span>{error}</span><button onClick={() => setError("")}><X size={16} /></button></div>}
           {notice && <div className="toast success-toast"><CheckCircle2 size={18} /><span>{notice}</span><button onClick={() => setNotice("")}><X size={16} /></button></div>}
 
-          <Suspense fallback={<div className="loading-card">{t("common.loading")}</div>}><Routes>
+          {!canOpenPage(user.role, location.pathname) ? <section className="panel"><p>{t("team.forbidden")}</p></section> : <Suspense fallback={<div className="loading-card">{t("common.loading")}</div>}><Routes>
             <Route path="/" element={<DashboardPage summary={summary} vehicleMap={vehicleMap} />} />
-            <Route path="/vehicles" element={<VehiclesPage vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
-            <Route path="/work-orders" element={<WorkOrdersPage vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={setNotice} reportError={setError} />} />
+            <Route path="/vehicles" element={<VehiclesPage canCreate={user.role !== "mechanic"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
+            <Route path="/work-orders" element={<WorkOrdersPage role={user.role} vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={setNotice} reportError={setError} />} />
             <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
-            <Route path="/technicians" element={<TechniciansPage notify={setNotice} reportError={setError} />} />
+            <Route path="/technicians" element={<TechniciansPage readOnly={user.role !== "owner"} notify={setNotice} reportError={setError} />} />
             <Route path="/analytics" element={<AnalyticsPage reportError={setError} />} />
-            <Route path="/inspections" element={<InspectionsPage vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
-            <Route path="/estimates" element={<EstimatesPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
-            <Route path="/inventory" element={<InventoryPage notify={setNotice} reportError={setError} />} />
-            <Route path="/finance" element={<FinancePage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
+            <Route path="/inspections" element={<InspectionsPage readOnly={user.role === "advisor"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
+            <Route path="/estimates" element={<EstimatesPage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
+            <Route path="/inventory" element={<InventoryPage readOnly={user.role === "advisor"} notify={setNotice} reportError={setError} />} />
+            <Route path="/finance" element={<FinancePage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
             <Route path="/finance/card-payment/:invoiceId" element={<CardPaymentPage reportError={setError} />} />
             <Route path="/assistant" element={<AssistantPage onUseDraft={useAssistantDraft} notify={setNotice} reportError={setError} />} />
             <Route path="/evaluation" element={<EvaluationPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
             <Route path="/speech-evaluation" element={<SpeechEvaluationPage orders={orders} />} />
             <Route path="/settings" element={<SettingsPage user={user} onUserUpdated={setUser} notify={setNotice} reportError={setError} />} />
+            <Route path="/team" element={<TeamPage />} />
+            <Route path="/team/join" element={<TeamJoinPage user={user} onJoined={(member) => {
+              setVehicles([]); setOrders([]); setSummary(null); setIntakeDraft(null);
+              setUser(member); navigate("/", { replace: true });
+            }} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes></Suspense>
+          </Routes></Suspense>}
         </main>
       </div>
     </div>

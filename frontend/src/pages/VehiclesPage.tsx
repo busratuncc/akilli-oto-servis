@@ -17,6 +17,7 @@ const emptyVehicle = {
 };
 
 type Props = {
+  canCreate: boolean;
   vehicles: Vehicle[];
   orders: WorkOrder[];
   onChanged: () => Promise<void>;
@@ -24,7 +25,7 @@ type Props = {
   reportError: (message: string) => void;
 };
 
-export function VehiclesPage({ vehicles, orders, onChanged, notify, reportError }: Props) {
+export function VehiclesPage({ canCreate, vehicles, orders, onChanged, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const [form, setForm] = useState(emptyVehicle);
   const [query, setQuery] = useState("");
@@ -65,10 +66,10 @@ export function VehiclesPage({ vehicles, orders, onChanged, notify, reportError 
     <div className="page-stack">
       <section className="page-title-row">
         <div><span className="section-kicker">{t("vehicles.kicker")}</span><h2>{t("vehicles.title")}</h2><p>{t("vehicles.subtitle")}</p></div>
-        <button className="primary-button" onClick={() => setShowForm((value) => !value)}><Plus size={18} /> {t("vehicles.add")}</button>
+        {canCreate && <button className="primary-button" onClick={() => setShowForm((value) => !value)}><Plus size={18} /> {t("vehicles.add")}</button>}
       </section>
 
-      {showForm && (
+      {canCreate && showForm && (
         <section className="panel form-panel">
           <div className="panel-heading"><div><span className="section-kicker">{t("vehicles.new")}</span><h3>{t("vehicles.info")}</h3></div></div>
           <form className="form-grid" onSubmit={submit}>

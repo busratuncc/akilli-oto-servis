@@ -35,9 +35,10 @@ const emptyExtra: EstimateExtraInput = {
   item_type: "labor", inventory_part_id: null, description: "", reason: "", quantity: "1", unit_price: "",
 };
 
-export function EstimateExtraControls({ estimate, parts, busy, onChange }: {
+export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChange }: {
   estimate: Estimate;
   parts: InventoryPart[];
+  canRefund: boolean;
   busy: boolean;
   onChange: (value: Estimate) => void;
 }) {
@@ -96,8 +97,8 @@ export function EstimateExtraControls({ estimate, parts, busy, onChange }: {
       </div>
       <div className="form-actions"><button type="button" className="ghost-button" disabled={disabled} onClick={() => setShowExtra(false)}>{t("common.cancel")}</button><button className="primary-button" disabled={disabled}>{t("extra.request")}</button></div>
     </form>}
-    {estimate.can_refund_deposit && !showRefund && <button className="ghost-button full-button" disabled={disabled} onClick={() => { setShowExtra(false); setShowRefund(true); }}>{t("extra.cancelRefund")}</button>}
-    {estimate.can_refund_deposit && showRefund && <form className="estimate-convert" onSubmit={(event) => {
+    {canRefund && estimate.can_refund_deposit && !showRefund && <button className="ghost-button full-button" disabled={disabled} onClick={() => { setShowExtra(false); setShowRefund(true); }}>{t("extra.cancelRefund")}</button>}
+    {canRefund && estimate.can_refund_deposit && showRefund && <form className="estimate-convert" onSubmit={(event) => {
       event.preventDefault();
       void run(() => api.refundDeposit(estimate.id, reason, returnParts));
     }}>

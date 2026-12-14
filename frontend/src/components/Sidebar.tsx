@@ -15,7 +15,9 @@ import {
   UsersRound,
 } from "lucide-react";
 import { NavLink } from "react-router-dom";
+import { canOpenPage } from "../access";
 import { useI18n } from "../i18n";
+import type { WorkshopRole } from "../types";
 
 const links = [
   { to: "/", label: "nav.dashboard", icon: Gauge, end: true },
@@ -32,9 +34,10 @@ const links = [
   { to: "/evaluation", label: "nav.evaluation", icon: FlaskConical },
   { to: "/speech-evaluation", label: "speech.title", icon: FlaskConical },
   { to: "/settings", label: "nav.settings", icon: Settings },
+  { to: "/team", label: "team.title", icon: UsersRound },
 ];
 
-export function Sidebar() {
+export function Sidebar({ role }: { role: WorkshopRole }) {
   const { t } = useI18n();
   return (
     <aside className="sidebar">
@@ -47,7 +50,7 @@ export function Sidebar() {
       </div>
 
       <nav className="navigation" aria-label={t("nav.menu")}>
-        {links.map(({ to, label, icon: Icon, end }) => (
+        {links.filter(({ to }) => canOpenPage(role, to)).map(({ to, label, icon: Icon, end }) => (
           <NavLink key={to} to={to} end={end} className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>
             <Icon size={19} />
             <span>{t(label)}</span>

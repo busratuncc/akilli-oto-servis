@@ -17,7 +17,8 @@ function initialValues(order: WorkOrder) {
   };
 }
 
-export function WorkOrderReviewPanel({ order, onSaved }: {
+export function WorkOrderReviewPanel({ order, onSaved, readOnly = false }: {
+  readOnly?: boolean;
   order: WorkOrder;
   onSaved: () => Promise<void>;
 }) {
@@ -91,7 +92,7 @@ export function WorkOrderReviewPanel({ order, onSaved }: {
           </label>}
           <WorkOrderComparison draft={review.draft} current={revision?.verified_fields ?? fields} approved={Boolean(revision || (!editing && order.approved_by_mechanic))} />
         </> : <p className="muted-text">{t("orders.reviewNoDraft")}</p>}
-        {!editing && <button type="button" className="ghost-button" onClick={() => {
+        {!readOnly && !editing && <button type="button" className="ghost-button" onClick={() => {
           setForm(initialValues(order));
           setRevisionId("");
           setEditing(true);

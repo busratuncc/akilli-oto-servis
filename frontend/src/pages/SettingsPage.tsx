@@ -65,6 +65,14 @@ const EVENT_LABEL_KEYS: Record<string, string> = {
   "estimate.extra_withdrawn": "extra.withdrawnEvent",
   "estimate.deposit_refunded": "extra.refunded",
   "work_order.delivered": "orders.delivered",
+  "team.invited": "team.invited",
+  "team.joined": "team.joined",
+  "team.invite_revoked": "team.inviteRevoked",
+  "team.role_changed": "team.roleChanged",
+  "team.removed": "team.removed",
+  "photo.uploaded": "photos.upload",
+  "photo.visibility_updated": "photos.title",
+  "photo.deleted": "photos.delete",
 };
 
 export function SettingsPage({ user, onUserUpdated, notify, reportError }: Props) {
@@ -103,7 +111,7 @@ export function SettingsPage({ user, onUserUpdated, notify, reportError }: Props
     try {
       const result = await api.updateProfile({
         full_name: form.full_name,
-        workshop_name: form.workshop_name || null,
+        workshop_name: user.role === "owner" ? form.workshop_name || null : null,
         phone_country_code: form.phone_country_code,
         phone_number: form.phone_number,
         marketing_consent: form.marketing_consent,
@@ -130,7 +138,7 @@ export function SettingsPage({ user, onUserUpdated, notify, reportError }: Props
           <div className="panel-heading"><div><span className="section-kicker">{t("settings.profile")}</span><h3>{t("settings.profileInfo")}</h3></div><UserRound size={21} /></div>
           <form className="settings-form" onSubmit={submit}>
             <label>{t("auth.fullName")}<input required minLength={2} maxLength={120} value={form.full_name} onChange={(event) => setForm({ ...form, full_name: event.target.value })} /></label>
-            <label>{t("auth.workshopName")}<span className="input-with-icon"><Building2 size={16} /><input maxLength={160} value={form.workshop_name} onChange={(event) => setForm({ ...form, workshop_name: event.target.value })} /></span></label>
+            <label>{t("auth.workshopName")}<span className="input-with-icon"><Building2 size={16} /><input disabled={user.role !== "owner"} maxLength={160} value={form.workshop_name} onChange={(event) => setForm({ ...form, workshop_name: event.target.value })} /></span></label>
             <label>{t("login.email")}<input value={user.email} disabled /><small className="field-help">{t("settings.emailReadonly")}</small></label>
             <label>{t("auth.phone")}<span className="phone-input-row"><select value={form.phone_country_code} onChange={(event) => setForm({ ...form, phone_country_code: event.target.value })}>{COUNTRY_CODES.map((country) => <option value={country.code} key={country.code}>{country.label}</option>)}</select><span className="input-with-icon"><Phone size={16} /><input required inputMode="numeric" minLength={6} maxLength={15} pattern="[0-9]+" value={form.phone_number} onChange={(event) => updatePhone(event.target.value)} /></span></span><small className={phoneError ? "field-error" : "field-help"}>{phoneError || t("auth.phoneHelp")}</small></label>
             <label className="consent-check settings-consent"><input type="checkbox" checked={form.marketing_consent} onChange={(event) => setForm({ ...form, marketing_consent: event.target.checked })} /><span>{t("auth.marketingAccept")}</span></label>
@@ -158,7 +166,7 @@ export function SettingsPage({ user, onUserUpdated, notify, reportError }: Props
           {activity.map((event) => (
             <div className="activity-row" key={event.id}>
               <span className="activity-dot" />
-              <div><strong>{t(EVENT_LABEL_KEYS[event.event_type] ?? "settings.eventOther")}</strong><small>{formatDate(event.created_at, language)}</small></div>
+              <div><strong>{t(EVENT_LABEL_KEYS[event.event_type] ?? "settings.eventOther")}</strong><small>{formatDate(event.created_at, language)}{event.actor_name ? ` · ${event.actor_name}` : ""}</small></div>
             </div>
           ))}
           {activity.length === 0 && <div className="empty-state"><History size={28} /><p>{t("settings.noActivity")}</p></div>}

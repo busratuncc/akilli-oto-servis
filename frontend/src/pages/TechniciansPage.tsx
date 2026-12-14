@@ -18,6 +18,7 @@ import type { Technician, TechnicianSummary } from "../types";
 import { formatNumber } from "../utils";
 
 type Props = {
+  readOnly: boolean;
   notify: (message: string) => void;
   reportError: (message: string) => void;
 };
@@ -30,7 +31,7 @@ const emptyForm = {
   color: "#3468D4",
 };
 
-export function TechniciansPage({ notify, reportError }: Props) {
+export function TechniciansPage({ readOnly, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [summary, setSummary] = useState<TechnicianSummary | null>(null);
@@ -107,7 +108,7 @@ export function TechniciansPage({ notify, reportError }: Props) {
     <div className="page-stack technicians-page">
       <div className="page-title-row">
         <div><span className="section-kicker">{t("technicians.kicker")}</span><h2>{t("technicians.title")}</h2><p>{t("technicians.subtitle")}</p></div>
-        <button className="primary-button" onClick={() => setShowForm((value) => !value)}><Plus size={18} /> {t("technicians.add")}</button>
+        {!readOnly && <button className="primary-button" onClick={() => setShowForm((value) => !value)}><Plus size={18} /> {t("technicians.add")}</button>}
       </div>
 
       <section className="metric-grid technician-metrics">
@@ -145,11 +146,11 @@ export function TechniciansPage({ notify, reportError }: Props) {
               <small>{t("technicians.hoursOfCapacity", { hours: formatNumber(Number(item.scheduled_hours_next_7_days), language), capacity: formatNumber(Number(item.weekly_capacity_hours), language) })}</small>
             </div>
             <div className="technician-stats"><span><BriefcaseBusiness size={16} /><strong>{item.active_work_orders}</strong>{t("technicians.activeOrders")}</span><span><Gauge size={16} /><strong>{formatNumber(Number(item.weekly_capacity_hours), language)}</strong>{t("technicians.hoursPerWeek")}</span></div>
-            <div className="technician-actions">
+            {!readOnly && <div className="technician-actions">
               <label>{t("technicians.capacityShort")}<input type="number" min="1" max="168" step="0.5" value={capacityDrafts[item.id] ?? ""} onChange={(event) => setCapacityDrafts({ ...capacityDrafts, [item.id]: event.target.value })} /></label>
               <button className="icon-button" title={t("technicians.saveCapacity")} disabled={updatingId === item.id || !capacityDrafts[item.id]} onClick={() => void updateTechnician(item.id, { weekly_capacity_hours: capacityDrafts[item.id] }, t("technicians.capacitySaved"))}><Save size={16} /></button>
               <button className={item.active ? "ghost-button" : "secondary-button"} disabled={updatingId === item.id} onClick={() => void updateTechnician(item.id, { active: !item.active }, t(item.active ? "technicians.deactivated" : "technicians.activated"))}>{t(item.active ? "technicians.deactivate" : "technicians.activate")}</button>
-            </div>
+            </div>}
           </article>;
         })}
         {technicians.length === 0 && <div className="panel empty-state technician-empty"><UsersRound size={34} /><p>{t("technicians.empty")}</p><small>{t("technicians.emptyHelp")}</small></div>}

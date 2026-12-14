@@ -12,11 +12,12 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import speech_evaluation, work_order_review
+from app import access, photo_processing, speech_evaluation, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
+app.router.route_class = access.WorkshopRoute
 PUBLIC_API_PATHS = {
     f"{settings.api_prefix}/health",
     f"{settings.api_prefix}/auth/register",
@@ -41,8 +42,15 @@ async def require_authenticated_session(request: Request, call_next):
         user = auth.get_user_by_session(db, token)
         if not auth.is_registered(user):
             return JSONResponse(status_code=401, content={"detail": "Oturum açmanız gerekiyor"})
+        member = auth.active_team_membership(db, user.id)
+        request.state.owner_id = member.owner_id if member else user.id
+        request.state.role = member.role if member else "owner"
         request.state.user = user
-    return await call_next(request)
+    actor = access.actor_id.set(user.id)
+    try:
+        return await call_next(request)
+    finally:
+        access.actor_id.reset(actor)
 
 
 # CORS is registered after the authentication middleware so even 401 responses
@@ -856,7 +864,7 @@ def register(
         user = auth.register_user(db, payload)
     except auth.RegistrationConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return schemas.AuthResponse(user=schemas.AuthUser.model_validate(user))
+    return auth.account_response(db, user)
 
 
 @app.post(
@@ -918,12 +926,12 @@ def verify_login_otp(
         samesite="lax",
         path="/",
     )
-    return schemas.AuthResponse(user=schemas.AuthUser.model_validate(user))
+    return auth.account_response(db, user)
 
 
 @app.get(f"{settings.api_prefix}/auth/me", response_model=schemas.AuthResponse)
-def current_user(request: Request) -> schemas.AuthResponse:
-    return schemas.AuthResponse(user=schemas.AuthUser.model_validate(request.state.user))
+def current_user(request: Request, db: Session = Depends(get_db)) -> schemas.AuthResponse:
+    return auth.account_response(db, request.state.user)
 
 
 @app.post(f"{settings.api_prefix}/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -958,7 +966,7 @@ def update_user_preferences(
     )
     db.commit()
     db.refresh(user)
-    return schemas.AuthResponse(user=schemas.AuthUser.model_validate(user))
+    return auth.account_response(db, user)
 
 
 @app.patch(f"{settings.api_prefix}/auth/profile", response_model=schemas.AuthResponse)
@@ -970,11 +978,13 @@ def update_profile(
     user = db.get(models.User, request.state.user.id)
     if user is None:
         raise HTTPException(status_code=401, detail="Oturum geçersiz")
+    if request.state.role != "owner":
+        payload = payload.model_copy(update={"workshop_name": user.workshop_name})
     try:
         updated = auth.update_profile(db, user, payload)
     except auth.RegistrationConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return schemas.AuthResponse(user=schemas.AuthUser.model_validate(updated))
+    return auth.account_response(db, updated)
 
 
 @app.get(
@@ -984,14 +994,159 @@ def update_profile(
 def account_activity(
     request: Request,
     db: Session = Depends(get_db),
-) -> list[models.AuditEvent]:
+) -> list[schemas.AuditEventRead]:
     query = (
-        select(models.AuditEvent)
-        .where(models.AuditEvent.user_id == request.state.user.id)
+        select(models.AuditEvent, models.User.full_name)
+        .outerjoin(models.User, models.User.id == models.AuditEvent.actor_id)
         .order_by(models.AuditEvent.created_at.desc())
         .limit(50)
     )
-    return list(db.scalars(query).all())
+    if request.state.role == "owner":
+        query = query.where(models.AuditEvent.user_id == request.state.owner_id)
+    else:
+        query = query.where(models.AuditEvent.actor_id == request.state.user.id)
+    events = []
+    for event, actor_name in db.execute(query):
+        data = schemas.AuditEventRead.model_validate(event)
+        data.actor_name = actor_name
+        events.append(data)
+    return events
+
+
+@app.get(f"{settings.api_prefix}/team/members", response_model=list[schemas.TeamMemberRead])
+def list_team_members(request: Request, db: Session = Depends(get_db)):
+    return [
+        schemas.TeamMemberRead(id=user.id, full_name=user.full_name, email=user.email, role=member.role)
+        for member, user in db.execute(
+            select(models.TeamMembership, models.User)
+            .join(models.User, models.User.id == models.TeamMembership.member_id)
+            .where(models.TeamMembership.owner_id == request.state.owner_id, models.TeamMembership.active.is_(True))
+            .order_by(models.User.full_name)
+        )
+    ]
+
+
+@app.get(f"{settings.api_prefix}/team/invitations", response_model=list[schemas.TeamInviteRead])
+def list_team_invitations(request: Request, db: Session = Depends(get_db)):
+    return [
+        schemas.TeamInviteRead(id=row.id, email=row.email, role=row.role, expires_at=row.expires_at)
+        for row in db.scalars(
+            select(models.TeamInvitation).where(
+                models.TeamInvitation.owner_id == request.state.owner_id,
+                models.TeamInvitation.closed_at.is_(None),
+                models.TeamInvitation.expires_at > datetime.now(timezone.utc),
+            ).order_by(models.TeamInvitation.expires_at.desc())
+        )
+    ]
+
+
+@app.post(f"{settings.api_prefix}/team/invitations", response_model=schemas.TeamInviteCreated, status_code=201)
+def create_team_invitation(payload: schemas.TeamInviteCreate, request: Request, db: Session = Depends(get_db)):
+    owner_id = request.state.owner_id
+    email = auth.normalize_email(str(payload.email))
+    if email == request.state.user.email:
+        raise HTTPException(status_code=422, detail="Kendi hesabınıza davet oluşturamazsınız")
+    db.scalar(select(models.User.id).where(models.User.id == owner_id).with_for_update())
+    existing_id = db.scalar(select(models.User.id).where(models.User.email == email))
+    if existing_id and auth.active_team_membership(db, existing_id):
+        raise HTTPException(status_code=409, detail="Bu hesap zaten bir atölye ekibinde")
+    now = datetime.now(timezone.utc)
+    db.execute(update(models.TeamInvitation).where(
+        models.TeamInvitation.owner_id == owner_id, models.TeamInvitation.email == email,
+        models.TeamInvitation.closed_at.is_(None),
+    ).values(closed_at=now))
+    token, digest = test_bank.create_token()
+    invitation = models.TeamInvitation(
+        owner_id=owner_id, email=email, role=payload.role, token_hash=digest, expires_at=now + timedelta(days=3),
+    )
+    db.add(invitation)
+    db.flush()
+    auth.add_audit_event(db, owner_id, "team.invited", entity_type="team_invitation", entity_id=invitation.id)
+    db.commit()
+    return schemas.TeamInviteCreated(
+        id=invitation.id, email=email, role=invitation.role, expires_at=invitation.expires_at,
+        url=f"{settings.frontend_public_url.rstrip('/')}/team/join#token={token}",
+    )
+
+
+@app.post(f"{settings.api_prefix}/team/accept", response_model=schemas.AuthResponse)
+def accept_team_invitation(payload: schemas.TeamInviteAccept, request: Request, db: Session = Depends(get_db)):
+    actor = request.state.user
+    digest = test_bank.token_hash(payload.token)
+    target = db.scalar(select(models.TeamInvitation.owner_id).where(models.TeamInvitation.token_hash == digest))
+    if target is None or target == actor.id:
+        raise HTTPException(status_code=404, detail="Davet bağlantısı geçersiz")
+    # Both accounts are locked in a stable order to serialize simultaneous invitations.
+    db.scalars(select(models.User.id).where(models.User.id.in_((actor.id, target))).order_by(models.User.id).with_for_update()).all()
+    invitation = db.scalar(select(models.TeamInvitation).where(
+        models.TeamInvitation.token_hash == digest, models.TeamInvitation.owner_id == target,
+    ).with_for_update())
+    if invitation is None or invitation.closed_at or test_bank.is_expired(invitation.expires_at):
+        raise HTTPException(status_code=404, detail="Davet bağlantısı geçersiz veya süresi doldu")
+    if invitation.email != actor.email:
+        raise HTTPException(status_code=403, detail="Bu davet için davet edilen e-posta hesabıyla giriş yapın")
+    if auth.active_team_membership(db, actor.id) or auth.active_team_membership(db, target):
+        raise HTTPException(status_code=409, detail="Bir hesap aynı anda yalnızca bir atölye ekibinde olabilir")
+    has_staff = db.scalar(select(models.TeamMembership.member_id).where(
+        models.TeamMembership.owner_id == actor.id, models.TeamMembership.active.is_(True),
+    ).limit(1))
+    if has_staff:
+        raise HTTPException(status_code=409, detail="Ekibi olan işletme sahibi başka bir ekibe katılamaz")
+    member = db.get(models.TeamMembership, actor.id)
+    if member:
+        member.owner_id, member.role, member.active = target, invitation.role, True
+    else:
+        db.add(models.TeamMembership(member_id=actor.id, owner_id=target, role=invitation.role, active=True))
+    invitation.closed_at = datetime.now(timezone.utc)
+    auth.add_audit_event(db, target, "team.joined", entity_type="user", entity_id=actor.id)
+    db.commit()
+    return auth.account_response(db, actor)
+
+
+@app.delete(f"{settings.api_prefix}/team/invitations/{{invite_id}}", status_code=204)
+def revoke_team_invitation(invite_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    invitation = db.scalar(select(models.TeamInvitation).where(
+        models.TeamInvitation.id == invite_id, models.TeamInvitation.owner_id == request.state.owner_id,
+    ).with_for_update())
+    if invitation is None:
+        raise HTTPException(status_code=404, detail="Davet bulunamadı")
+    if invitation.closed_at is None:
+        invitation.closed_at = datetime.now(timezone.utc)
+        auth.add_audit_event(db, request.state.owner_id, "team.invite_revoked", entity_type="team_invitation", entity_id=invite_id)
+        db.commit()
+    return Response(status_code=204)
+
+
+def get_active_team_member(member_id: uuid.UUID, owner_id: uuid.UUID, db: Session) -> models.TeamMembership:
+    member = db.scalar(select(models.TeamMembership).where(
+        models.TeamMembership.member_id == member_id, models.TeamMembership.owner_id == owner_id,
+        models.TeamMembership.active.is_(True),
+    ).with_for_update())
+    if not member:
+        raise HTTPException(status_code=404, detail="Ekip üyesi bulunamadı")
+    return member
+
+
+@app.patch(f"{settings.api_prefix}/team/members/{{member_id}}", status_code=204)
+def change_team_role(member_id: uuid.UUID, payload: schemas.TeamRoleChange, request: Request, db: Session = Depends(get_db)):
+    owner_id = request.state.owner_id
+    member = get_active_team_member(member_id, owner_id, db)
+    if member.role != payload.role:
+        member.role = payload.role
+        auth.add_audit_event(db, owner_id, "team.role_changed", entity_type="user", entity_id=member_id,
+                             event_data={"role": payload.role})
+        db.commit()
+    return Response(status_code=204)
+
+
+@app.delete(f"{settings.api_prefix}/team/members/{{member_id}}", status_code=204)
+def remove_team_member(member_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    owner_id = request.state.owner_id
+    member = get_active_team_member(member_id, owner_id, db)
+    member.active = False
+    auth.add_audit_event(db, owner_id, "team.removed", entity_type="user", entity_id=member_id)
+    db.commit()
+    return Response(status_code=204)
 
 
 @app.post(
@@ -1004,13 +1159,13 @@ def create_vehicle(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.Vehicle:
-    vehicle = models.Vehicle(owner_id=request.state.user.id, **payload.model_dump())
+    vehicle = models.Vehicle(owner_id=request.state.owner_id, **payload.model_dump())
     db.add(vehicle)
     try:
         db.flush()
         auth.add_audit_event(
             db,
-            request.state.user.id,
+            request.state.owner_id,
             "vehicle.created",
             entity_type="vehicle",
             entity_id=vehicle.id,
@@ -1028,7 +1183,7 @@ def create_vehicle(
 def list_vehicles(request: Request, db: Session = Depends(get_db)) -> list[models.Vehicle]:
     query = (
         select(models.Vehicle)
-        .where(models.Vehicle.owner_id == request.state.user.id)
+        .where(models.Vehicle.owner_id == request.state.owner_id)
         .order_by(models.Vehicle.created_at.desc())
     )
     return list(db.scalars(query).all())
@@ -1043,7 +1198,7 @@ def get_vehicle(
     vehicle = db.scalar(
         select(models.Vehicle).where(
             models.Vehicle.id == vehicle_id,
-            models.Vehicle.owner_id == request.state.user.id,
+            models.Vehicle.owner_id == request.state.owner_id,
         )
     )
     if vehicle is None:
@@ -1061,7 +1216,7 @@ def update_vehicle(
     vehicle = db.scalar(
         select(models.Vehicle).where(
             models.Vehicle.id == vehicle_id,
-            models.Vehicle.owner_id == request.state.user.id,
+            models.Vehicle.owner_id == request.state.owner_id,
         )
     )
     if vehicle is None:
@@ -1071,7 +1226,7 @@ def update_vehicle(
         setattr(vehicle, field, value)
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "vehicle.updated",
         entity_type="vehicle",
         entity_id=vehicle.id,
@@ -1092,17 +1247,18 @@ def create_work_order(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
+    enforce_work_order_role(request, payload)
     vehicle = db.scalar(
         select(models.Vehicle).where(
             models.Vehicle.id == payload.vehicle_id,
-            models.Vehicle.owner_id == request.state.user.id,
+            models.Vehicle.owner_id == request.state.owner_id,
         )
     )
     if vehicle is None:
         raise HTTPException(status_code=404, detail="Araç bulunamadı")
     if payload.technician_id is not None:
         get_technician_or_404(
-            payload.technician_id, request.state.user.id, db, require_active=True
+            payload.technician_id, request.state.owner_id, db, require_active=True
         )
 
     data = payload.model_dump(exclude={"dtc_codes"})
@@ -1121,7 +1277,7 @@ def create_work_order(
         work_order.completed_at = work_order.created_at
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "work_order.created",
         entity_type="work_order",
         entity_id=work_order.id,
@@ -1154,7 +1310,7 @@ def list_work_orders(request: Request, db: Session = Depends(get_db)) -> list[mo
         select(models.WorkOrder)
         .join(models.WorkOrder.vehicle)
         .options(selectinload(models.WorkOrder.dtc_codes))
-        .where(models.Vehicle.owner_id == request.state.user.id)
+        .where(models.Vehicle.owner_id == request.state.owner_id)
         .order_by(models.WorkOrder.created_at.desc())
     )
     return list(db.scalars(query).unique().all())
@@ -1163,7 +1319,7 @@ def list_work_orders(request: Request, db: Session = Depends(get_db)) -> list[mo
 @app.get(f"{settings.api_prefix}/work-orders/reviews/export.csv")
 def export_work_order_reviews(request: Request, db: Session = Depends(get_db)) -> Response:
     return Response(
-        content=work_order_review.export_reviews(db, request.state.user.id),
+        content=work_order_review.export_reviews(db, request.state.owner_id),
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": 'attachment; filename="usta-duzeltmeleri.csv"',
@@ -1179,7 +1335,7 @@ def export_work_order_reviews(request: Request, db: Session = Depends(get_db)) -
 def vehicle_obd_history(
     vehicle_id: uuid.UUID, code: str, request: Request, db: Session = Depends(get_db)
 ) -> list[models.WorkOrder]:
-    ensure_owned_vehicle(vehicle_id, request.state.user.id, db)
+    ensure_owned_vehicle(vehicle_id, request.state.owner_id, db)
     try:
         normalized_code = schemas.DtcCodeCreate(code=code.strip()).code
     except ValueError as exc:
@@ -1201,14 +1357,14 @@ def get_work_order(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
-    return get_work_order_or_404(work_order_id, request.state.user.id, db)
+    return get_work_order_or_404(work_order_id, request.state.owner_id, db)
 
 
 @app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/review", response_model=schemas.WorkOrderReviewRead)
 def get_work_order_review(
     work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db)
 ) -> schemas.WorkOrderReviewRead:
-    get_work_order_or_404(work_order_id, request.state.user.id, db)
+    get_work_order_or_404(work_order_id, request.state.owner_id, db)
     extraction = work_order_review.first_extraction(db, work_order_id)
     if extraction is None:
         return schemas.WorkOrderReviewRead(draft=None, revisions=[])
@@ -1226,8 +1382,9 @@ def update_work_order(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
+    enforce_work_order_role(request, payload)
     work_order = get_work_order_or_404(
-        work_order_id, request.state.user.id, db, lock_for_update=True
+        work_order_id, request.state.owner_id, db, lock_for_update=True
     )
     if payload.review_version is not None and payload.review_version != work_order.updated_at:
         raise HTTPException(status_code=409, detail="İş emri değişti. Güncel kaydı açıp tekrar deneyin")
@@ -1240,6 +1397,9 @@ def update_work_order(
     if update_data.get("approved_by_mechanic", "not-set") is None:
         raise HTTPException(status_code=422, detail="Usta onayı boş bırakılamaz")
     new_status = update_data.get("status", work_order.status)
+    if (request.state.role == "advisor" and work_order.status in {"repairing", "waiting_parts", "completed"}
+            and new_status not in {work_order.status, "cancelled"}):
+        raise HTTPException(status_code=403, detail="Devam eden onarımın durumunu yalnızca usta değiştirebilir")
     if work_order.delivered_at and new_status != work_order.status:
         raise HTTPException(status_code=409, detail="Teslim edilen iş emrinin durumu değiştirilemez")
     if work_order.status == "cancelled" and new_status != "cancelled":
@@ -1259,7 +1419,7 @@ def update_work_order(
             raise HTTPException(status_code=409, detail="Kapora tahsil edilmiş iş emri iptal edilemez")
     if "technician_id" in update_data and update_data["technician_id"] is not None:
         get_technician_or_404(
-            update_data["technician_id"], request.state.user.id, db, require_active=True
+            update_data["technician_id"], request.state.owner_id, db, require_active=True
         )
 
     previous_status = work_order.status
@@ -1299,14 +1459,170 @@ def update_work_order(
     services.refresh_work_order_embedding(work_order)
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "work_order.updated",
         entity_type="work_order",
         entity_id=work_order.id,
         event_data={"fields": sorted(payload.model_fields_set)},
     )
     db.commit()
-    return get_work_order_or_404(work_order_id, request.state.user.id, db)
+    return get_work_order_or_404(work_order_id, request.state.owner_id, db)
+
+
+def enforce_work_order_role(request: Request, payload: schemas.WorkOrderCreate | schemas.WorkOrderUpdate) -> None:
+    role = request.state.role
+    if role == "owner":
+        return
+    fields = payload.model_fields_set
+    if role == "mechanic":
+        if "technician_id" in fields or payload.status == "cancelled":
+            raise HTTPException(status_code=403, detail="Usta ataması ve iptal için danışman veya işletme sahibi gerekir")
+    elif isinstance(payload, schemas.WorkOrderUpdate) and fields & {"mileage", "symptoms", "dtc_codes", "voice_transcript"}:
+        raise HTTPException(status_code=403, detail="Teknik alanları açılıştan sonra usta veya işletme sahibi düzenleyebilir")
+    elif fields & {"diagnosis", "actions", "result", "approved_by_mechanic", "actual_labor_hours", "review_version"}:
+        raise HTTPException(status_code=403, detail="Teknik sonuç ve usta onayı için usta veya işletme sahibi gerekir")
+    elif payload.status in {"repairing", "waiting_parts", "completed"}:
+        raise HTTPException(status_code=403, detail="Onarım durumunu yalnızca usta veya işletme sahibi güncelleyebilir")
+
+
+def read_photo(photo: models.WorkOrderPhoto, label: str | None = None) -> schemas.InternalWorkOrderPhotoRead:
+    return schemas.InternalWorkOrderPhotoRead(
+        id=photo.id, stage=photo.stage, caption=photo.caption, created_at=photo.created_at,
+        inspection_item_id=photo.inspection_item_id, inspection_item_label=label,
+        shared_with_customer=photo.shared_with_customer,
+    )
+
+
+def photo_list(db: Session, work_order_id: uuid.UUID, *, shared_only: bool = False):
+    query = (
+        select(models.WorkOrderPhoto, models.InspectionItem.label)
+        .outerjoin(models.InspectionItem, models.InspectionItem.id == models.WorkOrderPhoto.inspection_item_id)
+        .where(models.WorkOrderPhoto.work_order_id == work_order_id)
+        .order_by(models.WorkOrderPhoto.created_at, models.WorkOrderPhoto.id)
+    )
+    if shared_only:
+        query = query.where(models.WorkOrderPhoto.shared_with_customer.is_(True))
+    return [read_photo(photo, label) for photo, label in db.execute(query)]
+
+
+def find_photo(db: Session, work_order_id: uuid.UUID, photo_id: uuid.UUID, *, shared_only: bool = False):
+    query = select(models.WorkOrderPhoto).where(
+        models.WorkOrderPhoto.work_order_id == work_order_id, models.WorkOrderPhoto.id == photo_id,
+    )
+    if shared_only:
+        query = query.where(models.WorkOrderPhoto.shared_with_customer.is_(True))
+    photo = db.scalar(query)
+    if photo is None:
+        raise HTTPException(status_code=404, detail="Fotoğraf bulunamadı")
+    return photo
+
+
+def image_response(photo: models.WorkOrderPhoto) -> Response:
+    return Response(photo.image, media_type="image/jpeg", headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })
+
+
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/photos", response_model=list[schemas.InternalWorkOrderPhotoRead])
+def list_work_order_photos(work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    get_work_order_or_404(work_order_id, request.state.owner_id, db)
+    return photo_list(db, work_order_id)
+
+
+@app.post(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/photos",
+    response_model=schemas.InternalWorkOrderPhotoRead, status_code=201,
+)
+def upload_work_order_photo(
+    work_order_id: uuid.UUID, request: Request, image: UploadFile = File(...),
+    stage: str = Form(...), caption: str | None = Form(None, max_length=240),
+    inspection_item_id: uuid.UUID | None = Form(None), db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    if stage not in {"before", "after"}:
+        raise HTTPException(status_code=422, detail="Fotoğraf için önce veya sonra seçin")
+    count = db.scalar(select(func.count()).select_from(models.WorkOrderPhoto).where(
+        models.WorkOrderPhoto.work_order_id == work_order_id
+    ))
+    if count >= photo_processing.MAX_PHOTOS:
+        raise HTTPException(status_code=409, detail="Bir iş emrine en fazla 12 fotoğraf eklenebilir")
+    label = None
+    if inspection_item_id:
+        label = db.scalar(select(models.InspectionItem.label).join(models.InspectionItem.report).where(
+            models.InspectionItem.id == inspection_item_id, models.InspectionReport.work_order_id == work_order_id,
+            models.InspectionReport.owner_id == owner_id,
+        ))
+        if label is None:
+            raise HTTPException(status_code=422, detail="Bu kontrol maddesi iş emrine ait değil")
+    try:
+        content = photo_processing.normalize_photo(image.file.read(photo_processing.MAX_BYTES + 1))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        image.file.close()
+    photo = models.WorkOrderPhoto(
+        work_order_id=work_order_id, stage=stage, caption=(caption or "").strip() or None, image=content,
+        uploader_id=request.state.user.id, inspection_item_id=inspection_item_id, shared_with_customer=False,
+    )
+    db.add(photo)
+    db.flush()
+    auth.add_audit_event(db, owner_id, "photo.uploaded", entity_type="work_order_photo", entity_id=photo.id)
+    db.commit()
+    return read_photo(photo, label)
+
+
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/photos/{{photo_id}}")
+def get_work_order_photo(work_order_id: uuid.UUID, photo_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    get_work_order_or_404(work_order_id, request.state.owner_id, db)
+    return image_response(find_photo(db, work_order_id, photo_id))
+
+
+@app.patch(f"{settings.api_prefix}/work-orders/{{work_order_id}}/photos/{{photo_id}}", status_code=204)
+def set_work_order_photo_visibility(
+    work_order_id: uuid.UUID, photo_id: uuid.UUID, payload: schemas.PhotoVisibilityUpdate,
+    request: Request, db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    photo = find_photo(db, work_order_id, photo_id)
+    if photo.shared_with_customer != payload.shared_with_customer:
+        photo.shared_with_customer = payload.shared_with_customer
+        auth.add_audit_event(db, owner_id, "photo.visibility_updated", entity_type="work_order_photo",
+                             entity_id=photo.id, event_data={"shared": photo.shared_with_customer})
+        db.commit()
+    return Response(status_code=204)
+
+
+@app.delete(f"{settings.api_prefix}/work-orders/{{work_order_id}}/photos/{{photo_id}}", status_code=204)
+def delete_work_order_photo(work_order_id: uuid.UUID, photo_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    owner_id = request.state.owner_id
+    get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    db.delete(find_photo(db, work_order_id, photo_id))
+    auth.add_audit_event(db, owner_id, "photo.deleted", entity_type="work_order_photo", entity_id=photo_id)
+    db.commit()
+    return Response(status_code=204)
+
+
+@app.post(
+    f"{settings.api_prefix}/public/estimates/{{estimate_id}}/photos",
+    response_model=list[schemas.WorkOrderPhotoRead],
+)
+def list_public_work_order_photos(estimate_id: uuid.UUID, payload: schemas.EstimatePublicAccess, db: Session = Depends(get_db)):
+    record = public_estimate_or_404(estimate_id, payload.token, db)
+    if estimate_display_status(record) not in {"sent", "approved", "converted"}:
+        return []
+    return photo_list(db, record.work_order_id, shared_only=True)
+
+
+@app.post(f"{settings.api_prefix}/public/estimates/{{estimate_id}}/photos/{{photo_id}}")
+def get_public_work_order_photo(
+    estimate_id: uuid.UUID, photo_id: uuid.UUID, payload: schemas.EstimatePublicAccess, db: Session = Depends(get_db),
+):
+    record = public_estimate_or_404(estimate_id, payload.token, db)
+    if estimate_display_status(record) not in {"sent", "approved", "converted"}:
+        raise HTTPException(status_code=404, detail="Fotoğraf bulunamadı")
+    return image_response(find_photo(db, record.work_order_id, photo_id, shared_only=True))
 
 
 @app.post(f"{settings.api_prefix}/work-orders/{{work_order_id}}/deliver", response_model=schemas.WorkOrderRead)
@@ -1315,7 +1631,7 @@ def deliver_work_order(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
-    user_id = request.state.user.id
+    user_id = request.state.owner_id
     order = get_work_order_or_404(work_order_id, user_id, db, lock_for_update=True)
     if order.delivered_at:
         return order
@@ -1346,7 +1662,7 @@ def create_inventory_part(
 ) -> models.InventoryPart:
     data = payload.model_dump(exclude={"initial_quantity"})
     part = models.InventoryPart(
-        owner_id=request.state.user.id,
+        owner_id=request.state.owner_id,
         stock_quantity=inventory.quantity(payload.initial_quantity),
         **data,
     )
@@ -1366,7 +1682,7 @@ def create_inventory_part(
             )
         auth.add_audit_event(
             db,
-            request.state.user.id,
+            request.state.owner_id,
             "inventory.part_created",
             entity_type="inventory_part",
             entity_id=part.id,
@@ -1390,7 +1706,7 @@ def list_inventory_parts(
 ) -> list[models.InventoryPart]:
     query = (
                 select(models.InventoryPart)
-        .where(models.InventoryPart.owner_id == request.state.user.id)
+        .where(models.InventoryPart.owner_id == request.state.owner_id)
         .order_by(models.InventoryPart.active.desc(), models.InventoryPart.name)
     )
     return list(db.scalars(query).all())
@@ -1406,7 +1722,7 @@ def update_inventory_part(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.InventoryPart:
-    part = get_inventory_part_or_404(part_id, request.state.user.id, db)
+    part = get_inventory_part_or_404(part_id, request.state.owner_id, db)
     update_data = payload.model_dump(exclude_unset=True)
     required_fields = {
         "sku", "name", "unit", "low_stock_threshold", "purchase_price", "sale_price", "active"
@@ -1418,7 +1734,7 @@ def update_inventory_part(
     try:
         auth.add_audit_event(
             db,
-            request.state.user.id,
+            request.state.owner_id,
             "inventory.part_updated",
             entity_type="inventory_part",
             entity_id=part.id,
@@ -1445,7 +1761,7 @@ def record_stock_movement(
 ) -> models.InventoryPart:
     part = get_inventory_part_or_404(
         part_id,
-        request.state.user.id,
+        request.state.owner_id,
         db,
         lock_for_update=True,
     )
@@ -1473,7 +1789,7 @@ def record_stock_movement(
     db.add(movement)
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "inventory.stock_moved",
         entity_type="inventory_part",
         entity_id=part.id,
@@ -1500,7 +1816,7 @@ def list_stock_movements(
     query = (
         select(models.StockMovement)
         .join(models.StockMovement.part)
-        .where(models.InventoryPart.owner_id == request.state.user.id)
+        .where(models.InventoryPart.owner_id == request.state.owner_id)
         .order_by(models.StockMovement.created_at.desc())
         .limit(100)
     )
@@ -1520,7 +1836,7 @@ def inventory_summary(
     parts = list(
         db.scalars(
             select(models.InventoryPart).where(
-                models.InventoryPart.owner_id == request.state.user.id,
+                models.InventoryPart.owner_id == request.state.owner_id,
                 models.InventoryPart.active.is_(True),
             )
         ).all()
@@ -1546,21 +1862,21 @@ def create_invoice(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.InvoiceRead:
-    work_order = get_work_order_or_404(work_order_id, request.state.user.id, db, lock_for_update=True)
+    work_order = get_work_order_or_404(work_order_id, request.state.owner_id, db, lock_for_update=True)
     source_estimate = work_order_estimate(work_order_id, db)
     if source_estimate is not None:
         raise HTTPException(status_code=409, detail="Bu iş emri için faturayı Teklifler ekranından oluşturun")
     invoice, stock_part_count = build_invoice_record(
         work_order=work_order,
         payload=payload,
-        user_id=request.state.user.id,
+        user_id=request.state.owner_id,
         db=db,
     )
     try:
         db.flush()
         auth.add_audit_event(
             db,
-            request.state.user.id,
+            request.state.owner_id,
             "invoice.created",
             entity_type="invoice",
             entity_id=invoice.id,
@@ -1574,7 +1890,7 @@ def create_invoice(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Bu iş emri için zaten fatura oluşturulmuş") from exc
-    return finance.to_read(get_invoice_or_404(invoice.id, request.state.user.id, db))
+    return finance.to_read(get_invoice_or_404(invoice.id, request.state.owner_id, db))
 
 
 @app.get(f"{settings.api_prefix}/invoices", response_model=list[schemas.InvoiceRead])
@@ -1585,7 +1901,7 @@ def list_invoices(request: Request, db: Session = Depends(get_db)) -> list[schem
             selectinload(models.Invoice.line_items),
             selectinload(models.Invoice.payments),
         )
-        .where(models.Invoice.owner_id == request.state.user.id)
+        .where(models.Invoice.owner_id == request.state.owner_id)
         .order_by(models.Invoice.created_at.desc())
     )
     return [finance.to_read(invoice) for invoice in db.scalars(query).unique().all()]
@@ -1597,7 +1913,7 @@ def get_invoice(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.InvoiceRead:
-    return finance.to_read(get_invoice_or_404(invoice_id, request.state.user.id, db))
+    return finance.to_read(get_invoice_or_404(invoice_id, request.state.owner_id, db))
 
 
 @app.post(
@@ -1613,7 +1929,7 @@ def record_payment(
 ) -> schemas.InvoiceRead:
     invoice = get_invoice_or_404(
         invoice_id,
-        request.state.user.id,
+        request.state.owner_id,
         db,
         lock_for_update=True,
     )
@@ -1642,7 +1958,7 @@ def record_payment(
     db.flush()
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "payment.recorded",
         entity_type="payment",
         entity_id=payment.id,
@@ -1653,7 +1969,7 @@ def record_payment(
         },
     )
     db.commit()
-    return finance.to_read(get_invoice_or_404(invoice.id, request.state.user.id, db))
+    return finance.to_read(get_invoice_or_404(invoice.id, request.state.owner_id, db))
 
 
 @app.post(
@@ -1669,7 +1985,7 @@ def start_test_card_payment(
 ) -> schemas.CardPaymentStartResponse:
     invoice = get_invoice_or_404(
         invoice_id,
-        request.state.user.id,
+        request.state.owner_id,
         db,
         lock_for_update=True,
     )
@@ -1686,7 +2002,7 @@ def start_test_card_payment(
 
     raw_token, hashed_token = test_bank.create_token()
     challenge = models.CardPaymentChallenge(
-        owner_id=request.state.user.id,
+        owner_id=request.state.owner_id,
         invoice_id=invoice.id,
         token_hash=hashed_token,
         amount=amount,
@@ -1698,7 +2014,7 @@ def start_test_card_payment(
     db.flush()
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "card_payment.challenge_started",
         entity_type="card_payment_challenge",
         entity_id=challenge.id,
@@ -1732,7 +2048,7 @@ def test_card_challenge_details(
     challenge = get_card_challenge_or_404(
         challenge_id,
         payload.token,
-        request.state.user.id,
+        request.state.owner_id,
         db,
     )
     if challenge.status == "pending" and test_bank.is_expired(challenge.expires_at):
@@ -1764,7 +2080,7 @@ def verify_test_card_challenge(
     challenge = get_card_challenge_or_404(
         challenge_id,
         payload.token,
-        request.state.user.id,
+        request.state.owner_id,
         db,
         lock_for_update=True,
     )
@@ -1802,7 +2118,7 @@ def verify_test_card_challenge(
             challenge.status = "failed"
             auth.add_audit_event(
                 db,
-                request.state.user.id,
+                request.state.owner_id,
                 "card_payment.challenge_failed",
                 entity_type="card_payment_challenge",
                 entity_id=challenge.id,
@@ -1821,7 +2137,7 @@ def verify_test_card_challenge(
 
     invoice = get_invoice_or_404(
         challenge.invoice_id,
-        request.state.user.id,
+        request.state.owner_id,
         db,
         lock_for_update=True,
     )
@@ -1852,7 +2168,7 @@ def verify_test_card_challenge(
     db.flush()
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "card_payment.succeeded",
         entity_type="payment",
         entity_id=payment.id,
@@ -1878,7 +2194,7 @@ def finance_summary(request: Request, db: Session = Depends(get_db)) -> schemas.
         db.scalars(
             select(models.Invoice)
             .options(selectinload(models.Invoice.payments))
-            .where(models.Invoice.owner_id == request.state.user.id)
+            .where(models.Invoice.owner_id == request.state.owner_id)
         ).unique().all()
     )
     active_invoices = [invoice for invoice in invoices if invoice.status != "cancelled"]
@@ -1893,7 +2209,7 @@ def finance_summary(request: Request, db: Session = Depends(get_db)) -> schemas.
         .join(models.Estimate, models.Estimate.id == models.Payment.estimate_id)
         .outerjoin(models.DepositRefund, models.DepositRefund.payment_id == models.Payment.id)
         .where(
-            models.Estimate.owner_id == request.state.user.id, models.Payment.invoice_id.is_(None),
+            models.Estimate.owner_id == request.state.owner_id, models.Payment.invoice_id.is_(None),
             models.DepositRefund.id.is_(None),
         )
     )
@@ -1918,7 +2234,7 @@ def finance_summary(request: Request, db: Session = Depends(get_db)) -> schemas.
 
 @app.get(f"{settings.api_prefix}/dashboard/summary", response_model=schemas.DashboardSummary)
 def dashboard_summary(request: Request, db: Session = Depends(get_db)) -> schemas.DashboardSummary:
-    user_id = request.state.user.id
+    user_id = request.state.owner_id
     total_vehicles = (
         db.scalar(
             select(func.count())
@@ -1976,7 +2292,7 @@ def analytics_overview(
     days: int = Query(default=30, ge=7, le=90),
     db: Session = Depends(get_db),
 ) -> schemas.AnalyticsOverview:
-    return analytics.build_overview(db, request.state.user.id, days)
+    return analytics.build_overview(db, request.state.owner_id, days)
 
 
 @app.post(f"{settings.api_prefix}/ai/extract-preview", response_model=schemas.ExtractionPreview)
@@ -2050,7 +2366,7 @@ async def transcribe_audio(
 def list_speech_evaluations(request: Request, db: Session = Depends(get_db)):
     return db.scalars(
         select(models.SpeechEvaluation)
-        .where(models.SpeechEvaluation.owner_id == request.state.user.id)
+        .where(models.SpeechEvaluation.owner_id == request.state.owner_id)
         .order_by(models.SpeechEvaluation.created_at.desc(), models.SpeechEvaluation.id.desc())
     ).all()
 
@@ -2073,7 +2389,7 @@ def save_speech_evaluation(
     values = payload.model_dump()
     values["sample_label"] = payload.sample_label.strip()
     if payload.work_order_id:
-        order = get_work_order_or_404(payload.work_order_id, request.state.user.id, db)
+        order = get_work_order_or_404(payload.work_order_id, request.state.owner_id, db)
         draft = work_order_review.first_extraction(db, order.id)
         revision = db.scalar(work_order_review.revision_query(draft.id).limit(1)) if draft else None
         if not order.approved_by_mechanic or revision is None:
@@ -2084,7 +2400,7 @@ def save_speech_evaluation(
         corrected_fields = [field for field, value in before.items() if value != revision.verified_fields.get(field)]
         values["provider"] = "saved-transcript"
     entry = models.SpeechEvaluation(
-        **values, owner_id=request.state.user.id, metrics=metrics, corrected_fields=corrected_fields
+        **values, owner_id=request.state.owner_id, metrics=metrics, corrected_fields=corrected_fields
     )
     db.add(entry)
     db.commit()
@@ -2104,7 +2420,7 @@ def create_evaluation_query(
 ) -> models.EvaluationQuery:
     expected_order = get_work_order_or_404(
         payload.expected_work_order_id,
-        request.state.user.id,
+        request.state.owner_id,
         db,
     )
     if not expected_order.approved_by_mechanic:
@@ -2113,14 +2429,14 @@ def create_evaluation_query(
             detail="Değerlendirme hedefi usta tarafından onaylanmış bir vaka olmalıdır",
         )
     evaluation_query = models.EvaluationQuery(
-        owner_id=request.state.user.id,
+        owner_id=request.state.owner_id,
         **payload.model_dump(),
     )
     db.add(evaluation_query)
     db.flush()
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "evaluation.query_created",
         entity_type="evaluation_query",
         entity_id=evaluation_query.id,
@@ -2142,7 +2458,7 @@ def list_evaluation_queries(
     return list(
         db.scalars(
             select(models.EvaluationQuery)
-            .where(models.EvaluationQuery.owner_id == request.state.user.id)
+            .where(models.EvaluationQuery.owner_id == request.state.owner_id)
             .order_by(models.EvaluationQuery.created_at.desc())
         ).all()
     )
@@ -2160,7 +2476,7 @@ def delete_evaluation_query(
     evaluation_query = db.scalar(
         select(models.EvaluationQuery).where(
             models.EvaluationQuery.id == query_id,
-            models.EvaluationQuery.owner_id == request.state.user.id,
+            models.EvaluationQuery.owner_id == request.state.owner_id,
         )
     )
     if evaluation_query is None:
@@ -2168,7 +2484,7 @@ def delete_evaluation_query(
     db.delete(evaluation_query)
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "evaluation.query_deleted",
         entity_type="evaluation_query",
         entity_id=evaluation_query.id,
@@ -2190,7 +2506,7 @@ def run_evaluation(
     queries = list(
         db.scalars(
             select(models.EvaluationQuery)
-            .where(models.EvaluationQuery.owner_id == request.state.user.id)
+            .where(models.EvaluationQuery.owner_id == request.state.owner_id)
             .order_by(models.EvaluationQuery.created_at)
             .limit(200)
         ).all()
@@ -2205,10 +2521,10 @@ def run_evaluation(
         queries,
         payload.modes,
         payload.top_k,
-        request.state.user.id,
+        request.state.owner_id,
     )
     run = models.EvaluationRun(
-        owner_id=request.state.user.id,
+        owner_id=request.state.owner_id,
         modes=payload.modes,
         top_k=payload.top_k,
         query_count=len(queries),
@@ -2220,7 +2536,7 @@ def run_evaluation(
     db.flush()
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "evaluation.run_completed",
         entity_type="evaluation_run",
         entity_id=run.id,
@@ -2246,7 +2562,7 @@ def list_evaluation_runs(
 ) -> list[schemas.EvaluationRunRead]:
     runs = db.scalars(
         select(models.EvaluationRun)
-        .where(models.EvaluationRun.owner_id == request.state.user.id)
+        .where(models.EvaluationRun.owner_id == request.state.owner_id)
         .order_by(models.EvaluationRun.created_at.desc())
         .limit(30)
     ).all()
@@ -2264,12 +2580,12 @@ def evaluation_summary(
     query_count = db.scalar(
         select(func.count())
         .select_from(models.EvaluationQuery)
-        .where(models.EvaluationQuery.owner_id == request.state.user.id)
+        .where(models.EvaluationQuery.owner_id == request.state.owner_id)
     ) or 0
     runs = list(
         db.scalars(
             select(models.EvaluationRun)
-            .where(models.EvaluationRun.owner_id == request.state.user.id)
+            .where(models.EvaluationRun.owner_id == request.state.owner_id)
             .order_by(models.EvaluationRun.created_at.desc())
         ).all()
     )
@@ -2309,7 +2625,7 @@ def evidence_based_assistance(
         search_mode=payload.search_mode,
         approved_only=True,
     )
-    matches = services.search_cases(db, search_payload, request.state.user.id)
+    matches = services.search_cases(db, search_payload, request.state.owner_id)
     synthesis = evaluation.build_evidence_summary(matches)
     evidence_items = [
         schemas.CaseSearchResult(
@@ -2330,7 +2646,7 @@ def search_cases(
     request: Request,
     db: Session = Depends(get_db),
 ) -> list[schemas.CaseSearchResult]:
-    results = services.search_cases(db, payload, request.state.user.id)
+    results = services.search_cases(db, payload, request.state.owner_id)
     return [
         schemas.CaseSearchResult(
             work_order=schemas.WorkOrderRead.model_validate(match.work_order),
@@ -2348,7 +2664,7 @@ def list_technicians(
     request: Request,
     db: Session = Depends(get_db),
 ) -> list[schemas.TechnicianRead]:
-    return technician_reads(request.state.user.id, db)
+    return technician_reads(request.state.owner_id, db)
 
 
 @app.get(f"{settings.api_prefix}/technicians/summary", response_model=schemas.TechnicianSummary)
@@ -2356,14 +2672,14 @@ def technician_summary(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.TechnicianSummary:
-    records = technician_reads(request.state.user.id, db)
+    records = technician_reads(request.state.owner_id, db)
     now = datetime.now(timezone.utc)
     horizon = now + timedelta(days=7)
     unassigned_appointments = db.scalar(
         select(func.count())
         .select_from(models.Appointment)
         .where(
-            models.Appointment.owner_id == request.state.user.id,
+            models.Appointment.owner_id == request.state.owner_id,
             models.Appointment.technician_id.is_(None),
             models.Appointment.status.not_in(("completed", "cancelled", "no_show")),
             models.Appointment.scheduled_start < horizon,
@@ -2375,7 +2691,7 @@ def technician_summary(
         .select_from(models.WorkOrder)
         .join(models.WorkOrder.vehicle)
         .where(
-            models.Vehicle.owner_id == request.state.user.id,
+            models.Vehicle.owner_id == request.state.owner_id,
             models.WorkOrder.technician_id.is_(None),
             models.WorkOrder.status.not_in(("completed", "cancelled")),
         )
@@ -2409,7 +2725,7 @@ def create_technician(
 ) -> schemas.TechnicianRead:
     full_name = " ".join(payload.full_name.strip().split())
     record = models.Technician(
-        owner_id=request.state.user.id,
+        owner_id=request.state.owner_id,
         full_name=full_name,
         normalized_name=technician_service.normalize_name(full_name),
         specialty=payload.specialty.strip() or None if payload.specialty else None,
@@ -2422,7 +2738,7 @@ def create_technician(
         db.flush()
         auth.add_audit_event(
             db,
-            request.state.user.id,
+            request.state.owner_id,
             "technician.created",
             entity_type="technician",
             entity_id=record.id,
@@ -2432,7 +2748,7 @@ def create_technician(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Bu isimde bir usta zaten kayıtlı") from exc
-    return next(item for item in technician_reads(request.state.user.id, db) if item.id == record.id)
+    return next(item for item in technician_reads(request.state.owner_id, db) if item.id == record.id)
 
 
 @app.patch(
@@ -2445,7 +2761,7 @@ def update_technician(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.TechnicianRead:
-    record = get_technician_or_404(technician_id, request.state.user.id, db)
+    record = get_technician_or_404(technician_id, request.state.owner_id, db)
     changes = payload.model_dump(exclude_unset=True)
     if "full_name" in changes:
         if changes["full_name"] is None:
@@ -2469,7 +2785,7 @@ def update_technician(
     try:
         auth.add_audit_event(
             db,
-            request.state.user.id,
+            request.state.owner_id,
             "technician.updated",
             entity_type="technician",
             entity_id=record.id,
@@ -2479,7 +2795,7 @@ def update_technician(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Bu isimde bir usta zaten kayıtlı") from exc
-    return next(item for item in technician_reads(request.state.user.id, db) if item.id == record.id)
+    return next(item for item in technician_reads(request.state.owner_id, db) if item.id == record.id)
 
 
 @app.post(
@@ -2492,7 +2808,7 @@ def create_appointment(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.Appointment:
-    ensure_owned_vehicle(payload.vehicle_id, request.state.user.id, db)
+    ensure_owned_vehicle(payload.vehicle_id, request.state.owner_id, db)
     try:
         scheduled_start, scheduled_end = scheduling.normalize_interval(
             payload.scheduled_start, payload.scheduled_end
@@ -2500,21 +2816,21 @@ def create_appointment(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     technician_id, technician_name = resolve_technician_assignment(
-        user_id=request.state.user.id,
+        user_id=request.state.owner_id,
         technician_id=payload.technician_id,
         legacy_name=payload.assigned_technician,
         db=db,
     )
     if payload.work_order_id:
         check_repair_appointment(
-            payload.work_order_id, payload.vehicle_id, request.state.user.id, db,
+            payload.work_order_id, payload.vehicle_id, request.state.owner_id, db,
             requires_clearance=(
                 technician_name is not None
                 or payload.status in {"confirmed", "in_service", "completed"}
             ),
         )
     ensure_technician_available(
-        user_id=request.state.user.id,
+        user_id=request.state.owner_id,
         technician_id=technician_id,
         technician_name=technician_name,
         scheduled_start=scheduled_start,
@@ -2526,7 +2842,7 @@ def create_appointment(
         **payload.model_dump(
             exclude={"scheduled_start", "scheduled_end", "technician_id", "assigned_technician"}
         ),
-        owner_id=request.state.user.id,
+        owner_id=request.state.owner_id,
         scheduled_start=scheduled_start,
         scheduled_end=scheduled_end,
         technician_id=technician_id,
@@ -2536,7 +2852,7 @@ def create_appointment(
     db.flush()
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "appointment.created",
         entity_type="appointment",
         entity_id=appointment.id,
@@ -2556,7 +2872,7 @@ def list_appointments(request: Request, db: Session = Depends(get_db)) -> list[m
     return list(
         db.scalars(
             select(models.Appointment)
-            .where(models.Appointment.owner_id == request.state.user.id)
+            .where(models.Appointment.owner_id == request.state.owner_id)
             .order_by(models.Appointment.scheduled_start.asc())
         ).all()
     )
@@ -2572,7 +2888,7 @@ def update_appointment(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.Appointment:
-    appointment = get_appointment_or_404(appointment_id, request.state.user.id, db)
+    appointment = get_appointment_or_404(appointment_id, request.state.owner_id, db)
     changes = payload.model_dump(exclude_unset=True)
     required_fields = {
         "vehicle_id", "scheduled_start", "scheduled_end", "service_type", "customer_complaint", "status"
@@ -2581,7 +2897,7 @@ def update_appointment(
         raise HTTPException(status_code=422, detail="Zorunlu randevu alanları boş bırakılamaz")
     vehicle_id = changes.get("vehicle_id", appointment.vehicle_id)
     if "vehicle_id" in changes:
-        ensure_owned_vehicle(vehicle_id, request.state.user.id, db)
+        ensure_owned_vehicle(vehicle_id, request.state.owner_id, db)
     raw_start = changes.get("scheduled_start", appointment.scheduled_start)
     raw_end = changes.get("scheduled_end", appointment.scheduled_end)
     try:
@@ -2596,7 +2912,7 @@ def update_appointment(
         technician_id = None
     assignment_changed = bool({"technician_id", "assigned_technician"} & changes.keys())
     technician_id, technician_name = resolve_technician_assignment(
-        user_id=request.state.user.id,
+        user_id=request.state.owner_id,
         technician_id=technician_id,
         legacy_name=technician_name,
         db=db,
@@ -2605,14 +2921,14 @@ def update_appointment(
     appointment_status = changes.get("status", appointment.status)
     if appointment.work_order_id:
         check_repair_appointment(
-            appointment.work_order_id, vehicle_id, request.state.user.id, db,
+            appointment.work_order_id, vehicle_id, request.state.owner_id, db,
             requires_clearance=(
                 appointment_status in {"confirmed", "in_service", "completed"}
                 or (assignment_changed and technician_name is not None)
             ),
         )
     ensure_technician_available(
-        user_id=request.state.user.id,
+        user_id=request.state.owner_id,
         technician_id=technician_id,
         technician_name=technician_name,
         scheduled_start=scheduled_start,
@@ -2629,7 +2945,7 @@ def update_appointment(
         setattr(appointment, field, value)
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "appointment.updated",
         entity_type="appointment",
         entity_id=appointment.id,
@@ -2650,17 +2966,17 @@ def create_maintenance_reminder(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.MaintenanceReminderRead:
-    vehicle = ensure_owned_vehicle(payload.vehicle_id, request.state.user.id, db)
+    vehicle = ensure_owned_vehicle(payload.vehicle_id, request.state.owner_id, db)
     reminder = models.MaintenanceReminder(
         **payload.model_dump(),
-        owner_id=request.state.user.id,
+        owner_id=request.state.owner_id,
         vehicle=vehicle,
     )
     db.add(reminder)
     db.flush()
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "maintenance_reminder.created",
         entity_type="maintenance_reminder",
         entity_id=reminder.id,
@@ -2683,7 +2999,7 @@ def list_maintenance_reminders(
         db.scalars(
             select(models.MaintenanceReminder)
             .options(selectinload(models.MaintenanceReminder.vehicle))
-            .where(models.MaintenanceReminder.owner_id == request.state.user.id)
+            .where(models.MaintenanceReminder.owner_id == request.state.owner_id)
             .order_by(models.MaintenanceReminder.created_at.desc())
         ).all()
     )
@@ -2700,14 +3016,14 @@ def update_maintenance_reminder(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.MaintenanceReminderRead:
-    reminder = get_reminder_or_404(reminder_id, request.state.user.id, db)
+    reminder = get_reminder_or_404(reminder_id, request.state.owner_id, db)
     changes = payload.model_dump(exclude_unset=True)
     required_fields = {"vehicle_id", "title", "status"}
     if any(field in changes and changes[field] is None for field in required_fields):
         raise HTTPException(status_code=422, detail="Zorunlu bakım alanları boş bırakılamaz")
     vehicle_id = changes.get("vehicle_id", reminder.vehicle_id)
     if "vehicle_id" in changes:
-        reminder.vehicle = ensure_owned_vehicle(vehicle_id, request.state.user.id, db)
+        reminder.vehicle = ensure_owned_vehicle(vehicle_id, request.state.owner_id, db)
     due_date = changes.get("due_date", reminder.due_date)
     due_mileage = changes.get("due_mileage", reminder.due_mileage)
     if due_date is None and due_mileage is None:
@@ -2724,7 +3040,7 @@ def update_maintenance_reminder(
         )
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "maintenance_reminder.updated",
         entity_type="maintenance_reminder",
         entity_id=reminder.id,
@@ -2737,7 +3053,7 @@ def update_maintenance_reminder(
 
 @app.get(f"{settings.api_prefix}/schedule/summary", response_model=schemas.ScheduleSummary)
 def schedule_summary(request: Request, db: Session = Depends(get_db)) -> schemas.ScheduleSummary:
-    user_id = request.state.user.id
+    user_id = request.state.owner_id
     today = scheduling.workshop_today()
     day_start, day_end = scheduling.local_day_bounds(today)
     now = datetime.now(timezone.utc)
@@ -2811,17 +3127,17 @@ def create_inspection_report(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.InspectionReportRead:
-    work_order = get_work_order_or_404(work_order_id, request.state.user.id, db)
+    work_order = get_work_order_or_404(work_order_id, request.state.owner_id, db)
     existing_id = db.scalar(
         select(models.InspectionReport.id).where(
             models.InspectionReport.work_order_id == work_order.id,
-            models.InspectionReport.owner_id == request.state.user.id,
+            models.InspectionReport.owner_id == request.state.owner_id,
         )
     )
     if existing_id is not None:
         raise HTTPException(status_code=409, detail="Bu iş emri için kontrol formu zaten var")
     report = models.InspectionReport(
-        owner_id=request.state.user.id,
+        owner_id=request.state.owner_id,
         work_order_id=work_order.id,
         odometer=work_order.vehicle.mileage,
         items=[
@@ -2840,7 +3156,7 @@ def create_inspection_report(
     db.flush()
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "inspection.created",
         entity_type="inspection",
         entity_id=report.id,
@@ -2863,7 +3179,7 @@ def list_inspection_reports(
         db.scalars(
             select(models.InspectionReport)
             .options(selectinload(models.InspectionReport.items))
-            .where(models.InspectionReport.owner_id == request.state.user.id)
+            .where(models.InspectionReport.owner_id == request.state.owner_id)
             .order_by(models.InspectionReport.updated_at.desc())
         ).all()
     )
@@ -2884,7 +3200,7 @@ def get_work_order_inspection(
         .options(selectinload(models.InspectionReport.items))
         .where(
             models.InspectionReport.work_order_id == work_order_id,
-            models.InspectionReport.owner_id == request.state.user.id,
+            models.InspectionReport.owner_id == request.state.owner_id,
         )
     )
     if report is None:
@@ -2902,7 +3218,7 @@ def update_inspection_report(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.InspectionReportRead:
-    report = get_inspection_or_404(inspection_id, request.state.user.id, db)
+    report = get_inspection_or_404(inspection_id, request.state.owner_id, db)
     was_completed = report.status == "completed"
     changes = payload.model_dump(exclude_unset=True, exclude={"items"})
     if "status" in changes and changes["status"] is None:
@@ -2954,7 +3270,7 @@ def update_inspection_report(
     summary = inspection.summarize(report.items)
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "inspection.updated",
         entity_type="inspection",
         entity_id=report.id,
@@ -2981,7 +3297,7 @@ def create_estimate(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.EstimateRead:
-    work_order = get_work_order_or_404(work_order_id, request.state.user.id, db, lock_for_update=True)
+    work_order = get_work_order_or_404(work_order_id, request.state.owner_id, db, lock_for_update=True)
     if work_order.status == "cancelled":
         raise HTTPException(status_code=409, detail="İptal edilmiş iş emrine teklif eklenemez")
     if db.scalar(select(models.Invoice.id).where(models.Invoice.work_order_id == work_order.id)):
@@ -2997,7 +3313,7 @@ def create_estimate(
     estimate_id = uuid.uuid4()
     estimate_record = models.Estimate(
         id=estimate_id,
-        owner_id=request.state.user.id,
+        owner_id=request.state.owner_id,
         work_order_id=work_order.id,
         estimate_number=(
             f"TKL-{datetime.now(timezone.utc).year}-{estimate_id.hex[:8].upper()}-V{version}"
@@ -3010,13 +3326,13 @@ def create_estimate(
         total_amount=Decimal("0"),
         valid_until=payload.valid_until,
     )
-    apply_estimate_payload(estimate_record, payload, request.state.user.id, db)
+    apply_estimate_payload(estimate_record, payload, request.state.owner_id, db)
     db.add(estimate_record)
     try:
         db.flush()
         auth.add_audit_event(
             db,
-            request.state.user.id,
+            request.state.owner_id,
             "estimate.created",
             entity_type="estimate",
             entity_id=estimate_record.id,
@@ -3031,7 +3347,7 @@ def create_estimate(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Teklif sürümü oluşturulamadı; yeniden deneyin") from exc
-    return estimate_read(get_estimate_or_404(estimate_record.id, request.state.user.id, db))
+    return estimate_read(get_estimate_or_404(estimate_record.id, request.state.owner_id, db))
 
 
 @app.get(f"{settings.api_prefix}/estimates", response_model=list[schemas.EstimateRead])
@@ -3043,7 +3359,7 @@ def list_estimates(
         db.scalars(
             select(models.Estimate)
             .options(selectinload(models.Estimate.line_items))
-            .where(models.Estimate.owner_id == request.state.user.id)
+            .where(models.Estimate.owner_id == request.state.owner_id)
             .order_by(models.Estimate.created_at.desc())
         ).all()
     )
@@ -3060,7 +3376,7 @@ def update_estimate(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.EstimateRead:
-    estimate_record = get_estimate_or_404(estimate_id, request.state.user.id, db, lock_for_update=True)
+    estimate_record = get_estimate_or_404(estimate_id, request.state.owner_id, db, lock_for_update=True)
     if estimate_record.status != "draft":
         raise HTTPException(status_code=409, detail="Yalnızca taslak teklifler düzenlenebilir")
     changes = payload.model_dump(exclude_unset=True)
@@ -3088,17 +3404,17 @@ def update_estimate(
         deposit_mode=changes.get("deposit_mode", estimate_record.deposit_mode),
         deposit_value=changes.get("deposit_value", estimate_record.deposit_value or Decimal("20")),
     )
-    apply_estimate_payload(estimate_record, merged, request.state.user.id, db)
+    apply_estimate_payload(estimate_record, merged, request.state.owner_id, db)
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "estimate.updated",
         entity_type="estimate",
         entity_id=estimate_record.id,
         event_data={"fields": sorted(payload.model_fields_set), "total": str(estimate_record.total_amount)},
     )
     db.commit()
-    return estimate_read(get_estimate_or_404(estimate_record.id, request.state.user.id, db))
+    return estimate_read(get_estimate_or_404(estimate_record.id, request.state.owner_id, db))
 
 
 @app.post(
@@ -3111,7 +3427,7 @@ def send_estimate_for_approval(
     db: Session = Depends(get_db),
 ) -> schemas.EstimateSendResponse:
     estimate_record = get_estimate_or_404(
-        estimate_id, request.state.user.id, db, lock_for_update=True
+        estimate_id, request.state.owner_id, db, lock_for_update=True
     )
     if estimate_record.work_order.status == "cancelled":
         raise HTTPException(status_code=409, detail="İptal edilmiş iş emrinin teklifi gönderilemez")
@@ -3147,7 +3463,7 @@ def send_estimate_for_approval(
     estimate_record.approval_expires_at = expires_at
     auth.add_audit_event(
         db,
-        request.state.user.id,
+        request.state.owner_id,
         "estimate.sent",
         entity_type="estimate",
         entity_id=estimate_record.id,
@@ -3157,7 +3473,7 @@ def send_estimate_for_approval(
         },
     )
     db.commit()
-    refreshed = get_estimate_or_404(estimate_record.id, request.state.user.id, db)
+    refreshed = get_estimate_or_404(estimate_record.id, request.state.owner_id, db)
     approval_url = (
         f"{settings.frontend_public_url.rstrip('/')}/estimate-approval/"
         f"{estimate_record.id}#token={raw_token}"
@@ -3288,7 +3604,7 @@ def record_cash_deposit(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.EstimateRead:
-    user_id = request.state.user.id
+    user_id = request.state.owner_id
     record = get_estimate_or_404(estimate_id, user_id, db, lock_for_update=True)
     if deposit_state(record) != "awaiting_payment" or record.work_order.status == "cancelled":
         raise HTTPException(status_code=409, detail="Bu teklif nakit kapora kaydına açık değil")
@@ -3477,7 +3793,7 @@ def request_estimate_extra(
     estimate_id: uuid.UUID, payload: schemas.EstimateExtraCreate,
     request: Request, db: Session = Depends(get_db),
 ):
-    user_id = request.state.user.id
+    user_id = request.state.owner_id
     record = get_estimate_or_404(estimate_id, user_id, db, lock_for_update=True)
     if not can_request_extra(record):
         raise HTTPException(status_code=409, detail="Ek masraf için ödenmiş kapora ve açık bir iş emri gerekir")
@@ -3533,7 +3849,7 @@ def find_extra(record: models.Estimate, extra_id: uuid.UUID) -> models.EstimateE
 def withdraw_estimate_extra(
     estimate_id: uuid.UUID, extra_id: uuid.UUID, request: Request, db: Session = Depends(get_db)
 ):
-    user_id = request.state.user.id
+    user_id = request.state.owner_id
     record = get_estimate_or_404(estimate_id, user_id, db, lock_for_update=True)
     extra = find_extra(record, extra_id)
     if extra.status not in {"pending", "withdrawn"}:
@@ -3623,7 +3939,7 @@ def cancel_and_refund_deposit(
     estimate_id: uuid.UUID, payload: schemas.DepositRefundCreate, request: Request,
     db: Session = Depends(get_db),
 ):
-    user_id = request.state.user.id
+    user_id = request.state.owner_id
     record = get_estimate_or_404(estimate_id, user_id, db, lock_for_update=True)
     if record.deposit and record.deposit.refund:
         return estimate_read(record)
@@ -3684,7 +4000,7 @@ def convert_estimate_to_invoice(
     db: Session = Depends(get_db),
 ) -> schemas.InvoiceRead:
     estimate_record = get_estimate_or_404(
-        estimate_id, request.state.user.id, db, lock_for_update=True
+        estimate_id, request.state.owner_id, db, lock_for_update=True
     )
     if estimate_record.status != "approved":
         raise HTTPException(status_code=409, detail="Yalnızca onaylanmış teklif faturaya dönüştürülebilir")
@@ -3718,7 +4034,7 @@ def convert_estimate_to_invoice(
     invoice, stock_part_count = build_invoice_record(
         work_order=estimate_record.work_order,
         payload=invoice_payload,
-        user_id=request.state.user.id,
+        user_id=request.state.owner_id,
         db=db,
     )
     estimate_record.status = "converted"
@@ -3730,7 +4046,7 @@ def convert_estimate_to_invoice(
         db.flush()
         auth.add_audit_event(
             db,
-            request.state.user.id,
+            request.state.owner_id,
             "estimate.converted",
             entity_type="estimate",
             entity_id=estimate_record.id,
@@ -3741,7 +4057,7 @@ def convert_estimate_to_invoice(
         )
         auth.add_audit_event(
             db,
-            request.state.user.id,
+            request.state.owner_id,
             "invoice.created",
             entity_type="invoice",
             entity_id=invoice.id,
@@ -3756,5 +4072,5 @@ def convert_estimate_to_invoice(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Bu iş emri için zaten fatura oluşturulmuş") from exc
-    return finance.to_read(get_invoice_or_404(invoice.id, request.state.user.id, db))
+    return finance.to_read(get_invoice_or_404(invoice.id, request.state.owner_id, db))
 

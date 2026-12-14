@@ -70,10 +70,15 @@ class OTPVerify(BaseModel):
     language: Language = "tr"
 
 
+StaffRole = Literal["mechanic", "advisor"]
+WorkshopRole = Literal["owner", "mechanic", "advisor"]
+
+
 class AuthUser(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    role: WorkshopRole = "owner"
     email: EmailStr
     full_name: str
     workshop_name: str | None
@@ -89,6 +94,37 @@ class AuthUser(BaseModel):
 class AuthResponse(BaseModel):
     user: AuthUser
     mailpit_url: str | None = None
+
+
+class TeamInviteCreate(BaseModel):
+    email: EmailStr
+    role: StaffRole
+
+
+class TeamInviteRead(BaseModel):
+    id: uuid.UUID
+    email: EmailStr
+    role: StaffRole
+    expires_at: datetime
+
+
+class TeamInviteCreated(TeamInviteRead):
+    url: str
+
+
+class TeamInviteAccept(BaseModel):
+    token: str = Field(min_length=40, max_length=200)
+
+
+class TeamMemberRead(BaseModel):
+    id: uuid.UUID
+    full_name: str
+    email: EmailStr
+    role: StaffRole
+
+
+class TeamRoleChange(BaseModel):
+    role: StaffRole
 
 
 class AuthMessage(BaseModel):
@@ -129,6 +165,7 @@ class AuditEventRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    actor_name: str | None = None
     event_type: str
     entity_type: str | None
     entity_id: uuid.UUID | None
@@ -259,6 +296,23 @@ class WorkOrderReviewRevision(BaseModel):
 class WorkOrderReviewRead(BaseModel):
     draft: WorkOrderReviewFields | None
     revisions: list[WorkOrderReviewRevision]
+
+
+class WorkOrderPhotoRead(BaseModel):
+    id: uuid.UUID
+    stage: Literal["before", "after"]
+    caption: str | None
+    inspection_item_id: uuid.UUID | None
+    inspection_item_label: str | None
+    created_at: datetime
+
+
+class InternalWorkOrderPhotoRead(WorkOrderPhotoRead):
+    shared_with_customer: bool
+
+
+class PhotoVisibilityUpdate(BaseModel):
+    shared_with_customer: bool
 
 
 TechnicianWorkloadState = Literal["available", "busy", "overloaded"]

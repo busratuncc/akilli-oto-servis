@@ -1,0 +1,43 @@
+from contextvars import ContextVar
+
+from fastapi import HTTPException, Request
+from fastapi.routing import APIRoute
+
+actor_id = ContextVar("workshop_actor_id", default=None)
+
+SHARED = {
+    "current_user", "logout", "update_user_preferences", "update_profile", "account_activity",
+    "accept_team_invitation", "dashboard_summary", "list_vehicles", "get_vehicle", "vehicle_obd_history",
+    "list_work_orders", "get_work_order", "create_work_order", "update_work_order", "list_technicians",
+    "get_work_order_review", "inspection_template", "list_inspection_reports", "get_work_order_inspection",
+    "list_work_order_photos", "get_work_order_photo",
+}
+MECHANIC = {
+    "upload_work_order_photo", "create_inspection_report", "update_inspection_report",
+    "preview_extraction", "transcribe_audio", "ai_runtime_status", "search_cases", "evidence_based_assistance",
+    "list_speech_evaluations", "save_speech_evaluation", "create_evaluation_query", "list_evaluation_queries",
+    "delete_evaluation_query", "run_evaluation", "list_evaluation_runs", "evaluation_summary",
+}
+ADVISOR = {
+    "create_vehicle", "update_vehicle", "deliver_work_order", "technician_summary",
+    "create_appointment", "list_appointments", "update_appointment", "create_maintenance_reminder",
+    "list_maintenance_reminders", "update_maintenance_reminder", "schedule_summary",
+    "create_estimate", "list_estimates", "update_estimate", "send_estimate_for_approval",
+    "request_estimate_extra", "withdraw_estimate_extra", "convert_estimate_to_invoice",
+    "list_inventory_parts", "inventory_summary", "list_stock_movements",
+    "list_invoices", "get_invoice", "finance_summary", "set_work_order_photo_visibility", "create_invoice",
+}
+
+
+class WorkshopRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        role_routes = {"mechanic": SHARED | MECHANIC, "advisor": SHARED | ADVISOR}
+
+        async def enforce(request: Request):
+            role = getattr(request.state, "role", None)
+            if role is not None and role != "owner" and self.name not in role_routes.get(role, set()):
+                raise HTTPException(status_code=403, detail="Bu işlem için yetkiniz yok")
+            return await handler(request)
+
+        return enforce

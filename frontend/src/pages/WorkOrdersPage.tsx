@@ -18,9 +18,10 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { StatusBadge } from "../components/StatusBadge";
 import { parseDtcInput, WorkOrderComparison } from "../components/WorkOrderComparison";
+import { WorkOrderPhotos } from "../components/WorkOrderPhotos";
 import { WorkOrderReviewPanel } from "../components/WorkOrderReviewPanel";
 import { useI18n } from "../i18n";
-import type { Technician, Vehicle, WorkOrder, WorkOrderReviewFields, WorkOrderStatus } from "../types";
+import type { Technician, Vehicle, WorkOrder, WorkOrderReviewFields, WorkOrderStatus, WorkshopRole } from "../types";
 import { formatDate, formatNumber, orderCode, WORK_ORDER_STATUSES } from "../utils";
 
 export type IntakeDraft = {
@@ -50,6 +51,7 @@ const emptyOrder = {
 };
 
 type Props = {
+  role: WorkshopRole;
   vehicles: Vehicle[];
   orders: WorkOrder[];
   initialDraft: IntakeDraft | null;
@@ -60,6 +62,7 @@ type Props = {
 };
 
 export function WorkOrdersPage({
+  role,
   vehicles,
   orders,
   initialDraft,
@@ -69,6 +72,11 @@ export function WorkOrdersPage({
   reportError,
 }: Props) {
   const { language, t } = useI18n();
+  const technical = role !== "advisor";
+  const intake = role !== "mechanic";
+  const permittedStatuses = WORK_ORDER_STATUSES.filter((value) =>
+    (technical || !["repairing", "waiting_parts", "completed"].includes(value)) && (intake || value !== "cancelled")
+  );
   const [form, setForm] = useState(emptyOrder);
   const [sourceDraft, setSourceDraft] = useState<WorkOrderReviewFields | null>(null);
   const [obdSelection, setObdSelection] = useState<{ vehicleId: string; code: string } | null>(null);
@@ -157,14 +165,12 @@ export function WorkOrdersPage({
         customer_complaint: form.customer_complaint,
         mileage: form.mileage === "" ? null : Number(form.mileage),
         symptoms: form.symptoms || null,
-        diagnosis: form.diagnosis || null,
-        actions: form.actions || null,
-        result: form.result || null,
+        ...(technical && { diagnosis: form.diagnosis || null, actions: form.actions || null,
+          result: form.result || null, approved_by_mechanic: form.approved_by_mechanic }),
         status: form.status,
-        approved_by_mechanic: form.approved_by_mechanic,
         voice_transcript: form.voice_transcript || null,
         dtc_codes: codes.map((code) => ({ code })),
-        technician_id: form.technician_id || null,
+        ...(intake && { technician_id: form.technician_id || null }),
         estimated_labor_hours: form.estimated_labor_hours || null,
       });
       setForm(emptyOrder);
@@ -211,7 +217,7 @@ export function WorkOrdersPage({
       <section className="page-title-row">
         <div><span className="section-kicker">{t("orders.kicker")}</span><h2>{t("orders.title")}</h2><p>{t("orders.subtitle")}</p></div>
         <div className="order-heading-actions">
-          <a className="ghost-button" href={api.workOrderReviewsCsvUrl}><Download size={17} /> {t("orders.reviewExport")}</a>
+          {role === "owner" && <a className="ghost-button" href={api.workOrderReviewsCsvUrl}><Download size={17} /> {t("orders.reviewExport")}</a>}
           <button className="primary-button" onClick={() => setShowForm((value) => !value)}><Plus size={18} /> {t("orders.new")}</button>
         </div>
       </section>
@@ -224,16 +230,16 @@ export function WorkOrdersPage({
           ) : (
             <form className="form-grid order-form" onSubmit={submit}>
               <label>{t("orders.vehicle")}<select required value={form.vehicle_id} onChange={(event) => setForm({ ...form, vehicle_id: event.target.value })}><option value="">{t("orders.selectVehicle")}</option>{vehicles.map((vehicle) => <option value={vehicle.id} key={vehicle.id}>{vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}</option>)}</select></label>
-              <label>{t("orders.initialStatus")}<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as WorkOrderStatus })}>{WORK_ORDER_STATUSES.filter((status) => status !== "cancelled").map((status) => <option value={status} key={status}>{t(`status.${status}`)}</option>)}</select></label>
-              <label>{t("orders.technician")}<select value={form.technician_id} onChange={(event) => setForm({ ...form, technician_id: event.target.value })}><option value="">{t("orders.noTechnician")}</option>{technicians.filter((item) => item.active).map((item) => <option value={item.id} key={item.id}>{item.full_name}{item.specialty ? ` · ${item.specialty}` : ""}</option>)}</select></label>
+              <label>{t("orders.initialStatus")}<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as WorkOrderStatus })}>{permittedStatuses.filter((status) => status !== "cancelled").map((status) => <option value={status} key={status}>{t(`status.${status}`)}</option>)}</select></label>
+              {intake && <label>{t("orders.technician")}<select value={form.technician_id} onChange={(event) => setForm({ ...form, technician_id: event.target.value })}><option value="">{t("orders.noTechnician")}</option>{technicians.filter((item) => item.active).map((item) => <option value={item.id} key={item.id}>{item.full_name}{item.specialty ? ` · ${item.specialty}` : ""}</option>)}</select></label>}
               <label>{t("orders.estimatedHours")}<input type="number" min="0" max="10000" step="0.25" value={form.estimated_labor_hours} onChange={(event) => setForm({ ...form, estimated_labor_hours: event.target.value })} placeholder="2.5" /></label>
               <label>{t("orders.mileage")}<input type="number" min="0" max="5000000" value={form.mileage} onChange={(event) => setForm({ ...form, mileage: event.target.value })} /></label>
               <label className="span-2">{t("orders.complaint")}<textarea required minLength={3} rows={3} value={form.customer_complaint} onChange={(event) => setForm({ ...form, customer_complaint: event.target.value })} placeholder={t("orders.complaintPlaceholder")} /></label>
               <label>{t("orders.symptoms")}<textarea rows={3} value={form.symptoms} onChange={(event) => setForm({ ...form, symptoms: event.target.value })} placeholder={t("orders.symptomsPlaceholder")} /></label>
               <label>{t("orders.dtc")}<input value={form.dtc_code} onChange={(event) => setForm({ ...form, dtc_code: event.target.value.toUpperCase() })} placeholder="P0299, P0401" /></label>
-              <label>{t("orders.diagnosis")}<textarea rows={3} value={form.diagnosis} onChange={(event) => setForm({ ...form, diagnosis: event.target.value })} placeholder={t("orders.diagnosisPlaceholder")} /></label>
-              <label>{t("orders.actions")}<textarea rows={3} value={form.actions} onChange={(event) => setForm({ ...form, actions: event.target.value })} /></label>
-              <label className="span-2">{t("orders.result")}<textarea rows={2} value={form.result} onChange={(event) => setForm({ ...form, result: event.target.value })} /></label>
+              {technical && <label>{t("orders.diagnosis")}<textarea rows={3} value={form.diagnosis} onChange={(event) => setForm({ ...form, diagnosis: event.target.value })} placeholder={t("orders.diagnosisPlaceholder")} /></label>}
+              {technical && <label>{t("orders.actions")}<textarea rows={3} value={form.actions} onChange={(event) => setForm({ ...form, actions: event.target.value })} /></label>}
+              {technical && <label className="span-2">{t("orders.result")}<textarea rows={2} value={form.result} onChange={(event) => setForm({ ...form, result: event.target.value })} /></label>}
               {sourceDraft && <div className="span-2"><WorkOrderComparison draft={sourceDraft} current={{
                 mileage: form.mileage === "" ? null : Number(form.mileage),
                 dtc_codes: parseDtcInput(form.dtc_code),
@@ -242,7 +248,7 @@ export function WorkOrdersPage({
                 actions: form.actions.trim() || null,
                 result: form.result.trim() || null,
               }} /></div>}
-              <label className="check-label span-2"><input type="checkbox" checked={form.approved_by_mechanic} onChange={(event) => setForm({ ...form, approved_by_mechanic: event.target.checked })} /><span><strong>{t("orders.approved")}</strong><small>{t("orders.approvedHelp")}</small></span></label>
+              {technical && <label className="check-label span-2"><input type="checkbox" checked={form.approved_by_mechanic} onChange={(event) => setForm({ ...form, approved_by_mechanic: event.target.checked })} /><span><strong>{t("orders.approved")}</strong><small>{t("orders.approvedHelp")}</small></span></label>}
               <div className="form-actions span-2"><button type="button" className="ghost-button" onClick={() => { setForm(emptyOrder); setSourceDraft(null); setShowForm(false); }}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("orders.submit")}</button></div>
             </form>
           )}
@@ -314,26 +320,27 @@ export function WorkOrdersPage({
                       ))}</ul>)}
                   </section>}
                 </div>
-                <WorkOrderReviewPanel key={`${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} onSaved={async () => {
+                <WorkOrderPhotos key={`${selectedOrder.id}:${role}`} orderId={selectedOrder.id} role={role} />
+                <WorkOrderReviewPanel readOnly={!technical} key={`${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} onSaved={async () => {
                   notify(t("orders.reviewSaved"));
                   await onChanged();
                 }} />
-                <label className="detail-control">{t("orders.technician")}<select disabled={updatingId === selectedOrder.id} value={selectedOrder.technician_id ?? ""} onChange={(event) => void updateOrder(selectedOrder.id, { technician_id: event.target.value || null }, t("orders.assignmentUpdated"))}><option value="">{t("orders.noTechnician")}</option>{technicians.filter((item) => item.active || item.id === selectedOrder.technician_id).map((item) => <option value={item.id} key={item.id}>{item.full_name}{item.specialty ? ` · ${item.specialty}` : ""}</option>)}</select></label>
+                <label className="detail-control">{t("orders.technician")}<select disabled={!intake || updatingId === selectedOrder.id} value={selectedOrder.technician_id ?? ""} onChange={(event) => void updateOrder(selectedOrder.id, { technician_id: event.target.value || null }, t("orders.assignmentUpdated"))}><option value="">{t("orders.noTechnician")}</option>{technicians.filter((item) => item.active || item.id === selectedOrder.technician_id).map((item) => <option value={item.id} key={item.id}>{item.full_name}{item.specialty ? ` · ${item.specialty}` : ""}</option>)}</select></label>
                 <div className="labor-controls">
                   <label>{t("orders.estimatedHours")}<input type="number" min="0" max="10000" step="0.25" value={laborDraft.estimated} onChange={(event) => setLaborDraft({ ...laborDraft, estimated: event.target.value })} /></label>
-                  <label>{t("orders.actualHours")}<input type="number" min="0" max="10000" step="0.25" value={laborDraft.actual} onChange={(event) => setLaborDraft({ ...laborDraft, actual: event.target.value })} /></label>
-                  <button className="ghost-button" disabled={updatingId === selectedOrder.id} onClick={() => void updateOrder(selectedOrder.id, { estimated_labor_hours: laborDraft.estimated || null, actual_labor_hours: laborDraft.actual || null }, t("orders.laborSaved"))}>{t("orders.saveLabor")}</button>
+                  <label>{t("orders.actualHours")}<input disabled={!technical} type="number" min="0" max="10000" step="0.25" value={laborDraft.actual} onChange={(event) => setLaborDraft({ ...laborDraft, actual: event.target.value })} /></label>
+                  <button className="ghost-button" disabled={updatingId === selectedOrder.id} onClick={() => void updateOrder(selectedOrder.id, { estimated_labor_hours: laborDraft.estimated || null, ...(technical && { actual_labor_hours: laborDraft.actual || null }) }, t("orders.laborSaved"))}>{t("orders.saveLabor")}</button>
                 </div>
-                <label className="detail-control">{t("orders.status")}<select disabled={updatingId === selectedOrder.id || Boolean(selectedOrder.delivered_at)} value={selectedOrder.status} onChange={(event) => void updateOrder(selectedOrder.id, { status: event.target.value }, t("orders.statusUpdated"))}>{WORK_ORDER_STATUSES.map((status) => <option value={status} key={status}>{t(`status.${status}`)}</option>)}</select></label>
+                <label className="detail-control">{t("orders.status")}<select disabled={updatingId === selectedOrder.id || Boolean(selectedOrder.delivered_at) || !permittedStatuses.includes(selectedOrder.status)} value={selectedOrder.status} onChange={(event) => void updateOrder(selectedOrder.id, { status: event.target.value }, t("orders.statusUpdated"))}>{WORK_ORDER_STATUSES.filter((status) => status === selectedOrder.status || permittedStatuses.includes(status)).map((status) => <option value={status} key={status}>{t(`status.${status}`)}</option>)}</select></label>
                 {selectedOrder.status === "completed" && (selectedOrder.delivered_at
                   ? <div className="quality-note"><CheckCircle2 size={17} /> {t("orders.delivered")} · {formatDate(selectedOrder.delivered_at, language)}</div>
-                  : <div className="estimate-convert">
+                  : intake && <div className="estimate-convert">
                       <small>{t("orders.deliveryHelp")}</small>
                       <button className="primary-button full-button" disabled={updatingId === selectedOrder.id} onClick={() => void deliver(selectedOrder.id)}>{t("orders.deliver")}</button>
                     </div>)}
                 <Link className="ghost-button full-button" to={`/inspections?workOrder=${selectedOrder.id}`}><ClipboardCheck size={17} /> {t("orders.openInspection")}</Link>
-                <Link className="ghost-button full-button" to="/estimates"><FileCheck2 size={17} /> {t("orders.openEstimate")}</Link>
-                {!selectedOrder.approved_by_mechanic && <button className="secondary-button full-button" disabled={updatingId === selectedOrder.id} onClick={() => void updateOrder(selectedOrder.id, { approved_by_mechanic: true }, t("orders.approvalSet"))}><CheckCircle2 size={17} /> {t("orders.approve")}</button>}
+                {intake && <Link className="ghost-button full-button" to="/estimates"><FileCheck2 size={17} /> {t("orders.openEstimate")}</Link>}
+                {technical && !selectedOrder.approved_by_mechanic && <button className="secondary-button full-button" disabled={updatingId === selectedOrder.id} onClick={() => void updateOrder(selectedOrder.id, { approved_by_mechanic: true }, t("orders.approvalSet"))}><CheckCircle2 size={17} /> {t("orders.approve")}</button>}
               </>
             );
           })() : <div className="empty-state"><ClipboardList size={30} /><p>{t("orders.selectDetail")}</p></div>}

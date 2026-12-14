@@ -25,6 +25,7 @@ import type {
 import { orderCode } from "../utils";
 
 type Props = {
+  readOnly: boolean;
   vehicles: Vehicle[];
   orders: WorkOrder[];
   onChanged: () => Promise<void>;
@@ -58,7 +59,7 @@ function calculateDraft(report: InspectionReport) {
   };
 }
 
-export function InspectionsPage({ vehicles, orders, onChanged, notify, reportError }: Props) {
+export function InspectionsPage({ readOnly, vehicles, orders, onChanged, notify, reportError }: Props) {
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const [reports, setReports] = useState<InspectionReport[]>([]);
@@ -200,7 +201,7 @@ export function InspectionsPage({ vehicles, orders, onChanged, notify, reportErr
         </aside>
 
         <main className="inspection-workspace">
-          {!selectedOrder ? <div className="panel empty-state inspection-empty"><ClipboardCheck size={38} /><p>{t("inspection.selectHelp")}</p></div> : !draft ? <div className="panel inspection-start-card"><span className="inspection-start-icon"><ClipboardCheck size={30} /></span><span className="section-kicker">{orderCode(selectedOrder.id)}</span><h3>{t("inspection.startTitle")}</h3><p>{t("inspection.startHelp")}</p><div className="quality-note"><ShieldCheck size={18} /> {t("inspection.qualityNote")}</div><button className="primary-button" disabled={saving} onClick={() => void startInspection()}><ClipboardCheck size={17} /> {t("inspection.start")}</button></div> : <>
+          {!selectedOrder ? <div className="panel empty-state inspection-empty"><ClipboardCheck size={38} /><p>{t("inspection.selectHelp")}</p></div> : !draft ? <div className="panel inspection-start-card"><span className="inspection-start-icon"><ClipboardCheck size={30} /></span><span className="section-kicker">{orderCode(selectedOrder.id)}</span><h3>{t("inspection.startTitle")}</h3><p>{t("inspection.startHelp")}</p><div className="quality-note"><ShieldCheck size={18} /> {t("inspection.qualityNote")}</div><button className="primary-button" disabled={readOnly || saving} onClick={() => void startInspection()}><ClipboardCheck size={17} /> {t("inspection.start")}</button></div> : <>
             <section className="panel inspection-summary-panel">
               <div className="inspection-report-head"><div><span className="section-kicker">{orderCode(selectedOrder.id)}</span><h3>{t("inspection.reportTitle")}</h3></div><span className={`inspection-report-status report-status-${draft.status}`}>{t(`inspection.status.${draft.status}`)}</span></div>
               <div className="inspection-metrics">
@@ -209,28 +210,28 @@ export function InspectionsPage({ vehicles, orders, onChanged, notify, reportErr
                 <div><span className="metric-icon orange"><Activity size={20} /></span><strong>{metrics?.attentionCount}</strong><small>{t("inspection.attention")}</small></div>
                 <div><span className="metric-icon purple"><AlertTriangle size={20} /></span><strong>{metrics?.criticalCount}</strong><small>{t("inspection.critical")}</small></div>
               </div>
-              <div className="inspection-meta-form">
+              <fieldset disabled={readOnly} className="inspection-meta-form clean-fieldset">
                 <label>{t("inspection.technician")}<input value={draft.technician_name ?? ""} onChange={(event) => setDraft({ ...draft, technician_name: event.target.value })} placeholder={t("inspection.technicianPlaceholder")} /></label>
                 <label>{t("inspection.odometer")}<input type="number" min="0" max="5000000" value={draft.odometer ?? ""} onChange={(event) => setDraft({ ...draft, odometer: event.target.value ? Number(event.target.value) : null })} /></label>
                 <label>{t("inspection.generalNotes")}<input value={draft.notes ?? ""} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} placeholder={t("inspection.notesPlaceholder")} /></label>
-              </div>
+              </fieldset>
             </section>
 
             {groupedItems.map(({ category, items }) => <section className="panel inspection-category" key={category}>
               <div className="inspection-category-head"><span className={`category-icon category-${category}`}>{category === "safety" ? <ShieldCheck size={19} /> : category === "tires" ? <Gauge size={19} /> : category === "electrical" ? <Activity size={19} /> : <CarFront size={19} />}</span><div><span className="section-kicker">{t(`inspection.category.${category}`)}</span><h3>{t(`inspection.categoryHelp.${category}`)}</h3></div></div>
               <div className="inspection-item-list">{items.map((item) => <article className={`inspection-item item-${item.condition}`} key={item.id}>
                 <div className="inspection-item-title"><strong>{t(`inspection.item.${item.item_key}`)}</strong><span>{item.position.toString().padStart(2, "0")}</span></div>
-                <div className="condition-toggle">{conditionOptions.map((condition) => <button type="button" className={item.condition === condition ? `active condition-${condition}` : ""} key={condition} onClick={() => updateItem(item.item_key, { condition, resolved: condition === "critical" ? item.resolved : false })}>{condition === "good" && <CheckCircle2 size={14} />}{condition === "attention" && <Activity size={14} />}{condition === "critical" && <AlertTriangle size={14} />}{t(`inspection.condition.${condition}`)}</button>)}</div>
-                <input className="inspection-measurement" value={item.measurement ?? ""} onChange={(event) => updateItem(item.item_key, { measurement: event.target.value })} placeholder={t("inspection.measurement")} />
-                <input className="inspection-item-note" value={item.notes ?? ""} onChange={(event) => updateItem(item.item_key, { notes: event.target.value })} placeholder={t("inspection.itemNote")} />
-                {item.condition === "critical" && <label className="critical-resolved"><input type="checkbox" checked={item.resolved} onChange={(event) => updateItem(item.item_key, { resolved: event.target.checked })} /><span>{t("inspection.criticalResolved")}</span></label>}
+                <div className="condition-toggle">{conditionOptions.map((condition) => <button type="button" disabled={readOnly} className={item.condition === condition ? `active condition-${condition}` : ""} key={condition} onClick={() => updateItem(item.item_key, { condition, resolved: condition === "critical" ? item.resolved : false })}>{condition === "good" && <CheckCircle2 size={14} />}{condition === "attention" && <Activity size={14} />}{condition === "critical" && <AlertTriangle size={14} />}{t(`inspection.condition.${condition}`)}</button>)}</div>
+                <input readOnly={readOnly} className="inspection-measurement" value={item.measurement ?? ""} onChange={(event) => updateItem(item.item_key, { measurement: event.target.value })} placeholder={t("inspection.measurement")} />
+                <input readOnly={readOnly} className="inspection-item-note" value={item.notes ?? ""} onChange={(event) => updateItem(item.item_key, { notes: event.target.value })} placeholder={t("inspection.itemNote")} />
+                {item.condition === "critical" && <label className="critical-resolved"><input type="checkbox" disabled={readOnly} checked={item.resolved} onChange={(event) => updateItem(item.item_key, { resolved: event.target.checked })} /><span>{t("inspection.criticalResolved")}</span></label>}
               </article>)}</div>
             </section>)}
 
             <section className="panel inspection-completion">
-              <label className="check-label"><input type="checkbox" checked={draft.mechanic_approved} onChange={(event) => setDraft({ ...draft, mechanic_approved: event.target.checked })} /><span><strong>{t("inspection.mechanicApproval")}</strong><small>{t("inspection.mechanicApprovalHelp")}</small></span></label>
+              <label className="check-label"><input type="checkbox" disabled={readOnly} checked={draft.mechanic_approved} onChange={(event) => setDraft({ ...draft, mechanic_approved: event.target.checked })} /><span><strong>{t("inspection.mechanicApproval")}</strong><small>{t("inspection.mechanicApprovalHelp")}</small></span></label>
               {metrics && metrics.unresolvedCriticalCount > 0 && <div className="inline-warning"><AlertTriangle size={17} /> {t("inspection.unresolvedWarning", { count: metrics.unresolvedCriticalCount })}</div>}
-              <div className="inspection-actions"><button className="ghost-button" disabled={saving} onClick={() => selectedReport && setDraft(cloneReport(selectedReport))}>{t("inspection.undo")}</button><button className="secondary-button" disabled={saving} onClick={() => void saveInspection()}><Save size={16} /> {saving ? t("common.saving") : t("inspection.saveDraft")}</button><button className="primary-button" disabled={saving || draft.status === "completed"} onClick={() => void saveInspection("completed")}><ShieldCheck size={16} /> {t("inspection.complete")}</button></div>
+              {!readOnly && <div className="inspection-actions"><button className="ghost-button" disabled={saving} onClick={() => selectedReport && setDraft(cloneReport(selectedReport))}>{t("inspection.undo")}</button><button className="secondary-button" disabled={saving} onClick={() => void saveInspection()}><Save size={16} /> {saving ? t("common.saving") : t("inspection.saveDraft")}</button><button className="primary-button" disabled={saving || draft.status === "completed"} onClick={() => void saveInspection("completed")}><ShieldCheck size={16} /> {t("inspection.complete")}</button></div>}
             </section>
           </>}
         </main>

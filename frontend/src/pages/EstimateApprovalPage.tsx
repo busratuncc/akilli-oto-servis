@@ -12,6 +12,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { EstimateExtrasList } from "../components/EstimateExtras";
+import { CustomerWorkOrderPhotos } from "../components/WorkOrderPhotos";
 import { useI18n } from "../i18n";
 import type { CustomerPaymentStage, PublicEstimate } from "../types";
 import { formatCurrency, formatDate, formatDateOnly } from "../utils";
@@ -153,6 +154,7 @@ export function EstimateApprovalPage() {
             : estimate.status === "converted" && Number(estimate.balance_due) > 0 && !paymentStage && <p>{t("estimate.balanceAfterRepair")}</p>}
         </section>}
         {error && <div className="card-form-error" role="alert">{error}</div>}
+        <CustomerWorkOrderPhotos key={`${estimateId}:${token}`} estimateId={estimateId} token={token} />
       </main>
     </div>
   </div>;

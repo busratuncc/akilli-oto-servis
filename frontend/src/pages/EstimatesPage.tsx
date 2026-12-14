@@ -28,6 +28,7 @@ type DraftLine = {
 };
 
 type Props = {
+  canCollect: boolean;
   vehicles: Vehicle[];
   orders: WorkOrder[];
   notify: (message: string) => void;
@@ -48,7 +49,7 @@ function defaultValidUntil() {
   return date.toISOString().slice(0, 10);
 }
 
-export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) {
+export function EstimatesPage({ canCollect, vehicles, orders, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const navigate = useNavigate();
   const [estimates, setEstimates] = useState<Estimate[]>([]);
@@ -269,7 +270,7 @@ export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) 
           </div>
           {selected.deposit_state === "awaiting_payment" && selected.deposit_due_at && <small>{t("estimate.depositDeadline", { date: formatDate(selected.deposit_due_at, language) })}</small>}
         </section>}
-        {selected.deposit_state === "awaiting_payment" && <form className="estimate-convert" onSubmit={recordCash}>
+        {canCollect && selected.deposit_state === "awaiting_payment" && <form className="estimate-convert" onSubmit={recordCash}>
           <label>{t("estimate.cashNote")}<input value={cashNote} minLength={3} maxLength={1000} required onChange={(event) => setCashNote(event.target.value)} /></label>
           <button className="secondary-button" disabled={saving || cashNote.trim().length < 3}>{t("estimate.recordCash")}</button>
         </form>}
@@ -279,7 +280,7 @@ export function EstimatesPage({ vehicles, orders, notify, reportError }: Props) 
         {selected.revised_total !== selected.total_amount && <div className="invoice-totals">
           <span>{t("extra.revisedTotal")}<strong>{formatCurrency(selected.revised_total, language)}</strong></span>
         </div>}
-        <EstimateExtraControls key={selected.id} estimate={selected} parts={parts} busy={saving} onChange={(updated) => {
+        <EstimateExtraControls key={selected.id} estimate={selected} parts={parts} canRefund={canCollect} busy={saving} onChange={(updated) => {
           setEstimates((current) => current.map((item) => item.id === updated.id ? updated : item));
         }} />
       </>}</aside></section>
