@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, JSON, LargeBinary, Numeric, String, Text, UniqueConstraint, func, true
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, LargeBinary, Numeric, String, Text, UniqueConstraint, func, true
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -124,6 +124,27 @@ class DtcCode(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     work_order: Mapped[WorkOrder] = relationship(back_populates="dtc_codes")
+
+
+class RepeatFaultReview(Base):
+    __tablename__ = "repeat_fault_reviews"
+    __table_args__ = (
+        CheckConstraint("decision in ('confirmed', 'separate')", name="ck_repeat_fault_decision"),
+        CheckConstraint("work_order_id <> previous_order_id", name="ck_repeat_fault_distinct_orders"),
+    )
+
+    work_order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="CASCADE"), primary_key=True,
+    )
+    previous_order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="CASCADE"), index=True,
+    )
+    reviewer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"),
+    )
+    decision: Mapped[str] = mapped_column(String(10))
+    matched_codes: Mapped[list[str]] = mapped_column(JSON)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class AIExtraction(Base):
@@ -683,6 +704,7 @@ class EvaluationQuery(Base):
     )
     name: Mapped[str] = mapped_column(String(160))
     query_text: Mapped[str] = mapped_column(Text)
+    query_kind: Mapped[str] = mapped_column(String(16), server_default="general")
     dtc_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

@@ -354,6 +354,44 @@ class WorkOrderReviewRead(BaseModel):
     revisions: list[WorkOrderReviewRevision]
 
 
+RepeatFaultDecision = Literal["confirmed", "separate"]
+
+
+class RepeatFaultCandidate(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    completed_at: UtcTimestamp
+    mileage: int | None
+    customer_complaint: str
+    diagnosis: str | None
+    actions: str | None
+    result: str | None
+    matched_codes: list[str]
+
+
+class RepeatFaultReviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    previous_order_id: uuid.UUID
+    decision: RepeatFaultDecision
+    version: UtcTimestamp | None
+
+
+class RepeatFaultReviewRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    previous_order_id: uuid.UUID
+    decision: RepeatFaultDecision
+    matched_codes: list[str]
+    reviewed_at: UtcTimestamp
+
+
+class RepeatFaultRead(BaseModel):
+    candidates: list[RepeatFaultCandidate]
+    review: RepeatFaultReviewRead | None
+
+
 class WorkOrderPhotoRead(BaseModel):
     id: uuid.UUID
     stage: Literal["before", "after"]
@@ -656,9 +694,13 @@ class SpeechEvaluationRead(SpeechEvaluationCreate):
     corrected_fields: list[str] | None
 
 
+EvaluationQueryKind = Literal["general", "colloquial", "typo"]
+
+
 class EvaluationQueryCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
     query_text: str = Field(min_length=3, max_length=2000)
+    query_kind: EvaluationQueryKind = "general"
     dtc_code: str | None = Field(default=None, max_length=8)
     expected_work_order_id: uuid.UUID
     notes: str | None = Field(default=None, max_length=2000)
@@ -685,6 +727,7 @@ class EvaluationQueryRead(BaseModel):
     id: uuid.UUID
     name: str
     query_text: str
+    query_kind: EvaluationQueryKind
     dtc_code: str | None
     expected_work_order_id: uuid.UUID
     notes: str | None
@@ -713,6 +756,9 @@ class EvaluationModeMetrics(BaseModel):
 class EvaluationDetail(BaseModel):
     query_id: uuid.UUID
     query_name: str
+    query_text: str | None = None
+    query_kind: EvaluationQueryKind | None = None
+    dtc_code: str | None = None
     expected_work_order_id: uuid.UUID
     mode: EvaluationMode
     rank: int | None

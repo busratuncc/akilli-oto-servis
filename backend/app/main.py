@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import access, financial_pdf, photo_processing, speech_evaluation, vehicle_history, vehicle_history_pdf, work_order_review
+from app import access, financial_pdf, photo_processing, repeat_faults, speech_evaluation, vehicle_history, vehicle_history_pdf, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 
@@ -1611,6 +1611,71 @@ def get_work_order(
     return get_work_order_or_404(work_order_id, request.state.owner_id, db)
 
 
+@app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/repeat-faults", response_model=list[schemas.RepeatFaultCandidate])
+def preview_repeat_faults(
+    vehicle_id: uuid.UUID, request: Request, codes: list[str] = Query(max_length=50), db: Session = Depends(get_db),
+) -> list[schemas.RepeatFaultCandidate]:
+    ensure_owned_vehicle(vehicle_id, request.state.owner_id, db, require_active=True)
+    try:
+        normalized = {schemas.DtcCodeCreate(code=code).code for code in codes}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Geçerli bir OBD-II kodu girin") from exc
+    return repeat_faults.candidates(db, vehicle_id, normalized, datetime.now(timezone.utc))
+
+
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/repeat-fault", response_model=schemas.RepeatFaultRead)
+def get_repeat_fault(
+    work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db),
+) -> schemas.RepeatFaultRead:
+    order = get_work_order_or_404(work_order_id, request.state.owner_id, db)
+    review = db.get(models.RepeatFaultReview, order.id)
+    return schemas.RepeatFaultRead(
+        candidates=repeat_faults.candidates(db, order.vehicle_id, (item.code for item in order.dtc_codes), order.created_at),
+        review=schemas.RepeatFaultReviewRead.model_validate(review) if review else None,
+    )
+
+
+@app.put(f"{settings.api_prefix}/work-orders/{{work_order_id}}/repeat-fault", response_model=schemas.RepeatFaultReviewRead)
+def save_repeat_fault_review(
+    work_order_id: uuid.UUID, payload: schemas.RepeatFaultReviewInput, request: Request, db: Session = Depends(get_db),
+) -> models.RepeatFaultReview:
+    owner_id = request.state.owner_id
+    order = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    if order.status == "cancelled":
+        raise HTTPException(status_code=409, detail="İptal edilen iş emrine tekrar arıza kararı eklenemez")
+
+    review = db.get(models.RepeatFaultReview, order.id)
+    if review and review.previous_order_id == payload.previous_order_id and review.decision == payload.decision:
+        return review
+    version = schemas.to_utc(review.reviewed_at) if review else None
+    if payload.version != version:
+        raise HTTPException(status_code=409, detail="Tekrar arıza kararı değişti. Güncel kaydı yükleyip tekrar deneyin")
+    matches = repeat_faults.candidates(
+        db, order.vehicle_id, (item.code for item in order.dtc_codes), order.created_at,
+        previous_order_id=payload.previous_order_id,
+    )
+    if not matches or not matches[0].matched_codes:
+        raise HTTPException(status_code=422, detail="Seçilen iş emri güncel tekrar arıza önerileri arasında bulunamadı")
+
+    if review is None:
+        review = models.RepeatFaultReview(work_order_id=order.id)
+        db.add(review)
+    review.previous_order_id = payload.previous_order_id
+    review.decision = payload.decision
+    review.matched_codes = matches[0].matched_codes
+    review.reviewed_at = datetime.now(timezone.utc)
+    review.reviewer_id = request.state.user.id
+    auth.add_audit_event(
+        db, owner_id, "work_order.repeat_fault_reviewed", entity_type="work_order", entity_id=order.id,
+        event_data={
+            "decision": review.decision, "previous_order_id": str(review.previous_order_id),
+            "matched_codes": review.matched_codes,
+        },
+    )
+    db.commit()
+    return review
+
+
 @app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/review", response_model=schemas.WorkOrderReviewRead)
 def get_work_order_review(
     work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db)
@@ -2892,6 +2957,27 @@ def list_evaluation_runs(
         .limit(30)
     ).all()
     return [evaluation_run_to_read(run) for run in runs]
+
+
+@app.get(
+    f"{settings.api_prefix}/evaluation/runs/{{run_id}}/export.csv",
+)
+def export_evaluation_run(
+    run_id: uuid.UUID, request: Request, db: Session = Depends(get_db),
+) -> Response:
+    run = db.scalar(select(models.EvaluationRun).where(
+        models.EvaluationRun.id == run_id, models.EvaluationRun.owner_id == request.state.owner_id,
+    ))
+    if run is None:
+        raise HTTPException(status_code=404, detail="Deney sonucu bulunamadı")
+    return Response(
+        content=evaluation.export_run(evaluation_run_to_read(run)),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="ai-deney-{run.id}.csv"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @app.get(

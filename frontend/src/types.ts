@@ -67,6 +67,23 @@ export type WorkOrder = {
   dtc_codes: DtcCode[];
 };
 
+export type RepeatFaultCandidate = Pick<WorkOrder, "id" | "mileage" | "customer_complaint" | "diagnosis" | "actions" | "result"> & {
+  completed_at: string;
+  matched_codes: string[];
+};
+
+export type RepeatFaultReview = {
+  previous_order_id: string;
+  decision: "confirmed" | "separate";
+  matched_codes: string[];
+  reviewed_at: string;
+};
+
+export type RepeatFault = {
+  candidates: RepeatFaultCandidate[];
+  review: RepeatFaultReview | null;
+};
+
 export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "customer_update_note"> & {
   version: string | null;
 };
@@ -437,11 +454,13 @@ export type CardChallengeVerifyResult = {
 };
 
 export type EvaluationMode = "keyword" | "semantic" | "hybrid";
+export type EvaluationQueryKind = "general" | "colloquial" | "typo";
 
 export type EvaluationQuery = {
   id: string;
   name: string;
   query_text: string;
+  query_kind: EvaluationQueryKind;
   dtc_code: string | null;
   expected_work_order_id: string;
   notes: string | null;
@@ -460,6 +479,9 @@ export type EvaluationModeMetrics = {
 export type EvaluationDetail = {
   query_id: string;
   query_name: string;
+  query_text: string | null;
+  query_kind: EvaluationQueryKind | null;
+  dtc_code: string | null;
   expected_work_order_id: string;
   mode: EvaluationMode;
   rank: number | null;

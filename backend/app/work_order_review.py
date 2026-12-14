@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import models, schemas
+from app.csv_export import csv_cell
 
 
 def draft_fields(extracted: dict) -> schemas.WorkOrderReviewFields:
@@ -76,18 +77,6 @@ def record_approval(
             verified_fields=snapshot,
         ))
     extraction.confirmed = True
-
-
-def csv_cell(value: object) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, list):
-        return ", ".join(value)
-    text = str(value)
-    # Free-text values are data even when opened in a spreadsheet.
-    if text.startswith(("\t", "\r", "\n")) or text.lstrip().startswith(("=", "+", "-", "@")):
-        return "'" + text
-    return text
 
 
 def export_reviews(db: Session, user_id: uuid.UUID) -> str:

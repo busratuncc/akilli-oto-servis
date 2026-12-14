@@ -1,9 +1,12 @@
+import csv
+import io
 import uuid
 from time import perf_counter
 
 from sqlalchemy.orm import Session
 
 from app import models, schemas, services
+from app.csv_export import csv_cell
 
 
 def run_retrieval_evaluation(
@@ -45,6 +48,9 @@ def run_retrieval_evaluation(
                 {
                     "query_id": str(evaluation_query.id),
                     "query_name": evaluation_query.name,
+                    "query_text": evaluation_query.query_text,
+                    "query_kind": evaluation_query.query_kind,
+                    "dtc_code": evaluation_query.dtc_code,
                     "expected_work_order_id": str(evaluation_query.expected_work_order_id),
                     "mode": mode,
                     "rank": rank,
@@ -72,6 +78,29 @@ def run_retrieval_evaluation(
         default=None,
     )
     return metrics, details, best["mode"] if best else None
+
+
+def export_run(run: schemas.EvaluationRunRead) -> str:
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow([
+        "run_id", "run_created_at_utc", "top_k", "query_id", "query_name", "query_text", "query_kind", "dtc_code",
+        "mode", "outcome", "expected_work_order_id", "rank", "reciprocal_rank", "latency_ms",
+        "result_work_order_ids_in_rank_order", "mode_hit_rate", "mode_mrr", "mode_avg_latency_ms",
+        "mode_hits", "mode_query_count",
+    ])
+    metrics = {metric.mode: metric for metric in run.metrics}
+    for detail in run.details:
+        metric = metrics[detail.mode]
+        outcome = "hit" if detail.rank is not None else "miss" if detail.result_work_order_ids else "no_results"
+        writer.writerow([
+            run.id, schemas.to_utc(run.created_at).isoformat(), run.top_k, detail.query_id, csv_cell(detail.query_name),
+            csv_cell(detail.query_text), detail.query_kind, detail.dtc_code, detail.mode, outcome,
+            detail.expected_work_order_id, detail.rank, detail.reciprocal_rank, detail.latency_ms,
+            ", ".join(str(order_id) for order_id in detail.result_work_order_ids),
+            metric.hit_rate, metric.mrr, metric.avg_latency_ms, metric.hits, metric.query_count,
+        ])
+    return "\ufeff" + output.getvalue()
 
 
 def build_evidence_summary(matches: list[services.CaseMatch]) -> dict:

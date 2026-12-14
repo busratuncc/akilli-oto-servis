@@ -16,6 +16,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { CustomerProgressEditor } from "../components/CustomerProgress";
+import { RepeatFaultPanel, RepeatFaultPreview } from "../components/RepeatFaultPanel";
 import { StatusBadge } from "../components/StatusBadge";
 import { parseDtcInput, WorkOrderComparison } from "../components/WorkOrderComparison";
 import { WorkOrderPhotos } from "../components/WorkOrderPhotos";
@@ -247,6 +248,8 @@ export function WorkOrdersPage({
               <label className="span-2">{t("orders.complaint")}<textarea required minLength={3} rows={3} value={form.customer_complaint} onChange={(event) => setForm({ ...form, customer_complaint: event.target.value })} placeholder={t("orders.complaintPlaceholder")} /></label>
               <label>{t("orders.symptoms")}<textarea rows={3} value={form.symptoms} onChange={(event) => setForm({ ...form, symptoms: event.target.value })} placeholder={t("orders.symptomsPlaceholder")} /></label>
               <label>{t("orders.dtc")}<input value={form.dtc_code} onChange={(event) => setForm({ ...form, dtc_code: event.target.value.toUpperCase() })} placeholder="P0299, P0401" /></label>
+              <RepeatFaultPreview vehicleId={activeVehicles.some((vehicle) => vehicle.id === form.vehicle_id) ? form.vehicle_id : ""}
+                dtcInput={form.dtc_code} mileage={form.mileage === "" ? null : Number(form.mileage)} />
               {technical && <label>{t("orders.diagnosis")}<textarea rows={3} value={form.diagnosis} onChange={(event) => setForm({ ...form, diagnosis: event.target.value })} placeholder={t("orders.diagnosisPlaceholder")} /></label>}
               {technical && <label>{t("orders.actions")}<textarea rows={3} value={form.actions} onChange={(event) => setForm({ ...form, actions: event.target.value })} /></label>}
               {technical && <label className="span-2">{t("orders.result")}<textarea rows={2} value={form.result} onChange={(event) => setForm({ ...form, result: event.target.value })} /></label>}
@@ -330,6 +333,7 @@ export function WorkOrdersPage({
                       ))}</ul>)}
                   </section>}
                 </div>
+                <RepeatFaultPanel key={`${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} readOnly={!technical} />
                 <WorkOrderPhotos key={`${selectedOrder.id}:${role}`} orderId={selectedOrder.id} role={role} />
                 <WorkOrderReviewPanel readOnly={!technical} key={`${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} onSaved={async () => {
                   notify(t("orders.reviewSaved"));

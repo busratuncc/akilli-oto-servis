@@ -14,6 +14,9 @@ import type {
   TeamInvite,
   StaffRole,
   WorkOrderReview,
+  RepeatFault,
+  RepeatFaultCandidate,
+  RepeatFaultReview,
   SpeechEvaluation,
   SpeechEvaluationInput,
   TranscriptionResult,
@@ -34,6 +37,7 @@ import type {
   CardChallengeVerifyResult,
   EvaluationMode,
   EvaluationQuery,
+  EvaluationQueryKind,
   EvaluationRun,
   EvaluationSummary,
   EvidenceResponse,
@@ -183,6 +187,17 @@ export const api = {
   saveSpeechEvaluation: (payload: SpeechEvaluationInput) =>
     request<SpeechEvaluation>("/speech-evaluations", { method: "POST", body: JSON.stringify(payload) }),
   getWorkOrderReview: (id: string) => request<WorkOrderReview>(`/work-orders/${id}/review`),
+  previewRepeatFaults: (vehicleId: string, codes: string[], signal?: AbortSignal) => {
+    const query = new URLSearchParams();
+    for (const code of codes) query.append("codes", code);
+    return request<RepeatFaultCandidate[]>(`/vehicles/${vehicleId}/repeat-faults?${query}`, { signal });
+  },
+  getRepeatFault: (id: string, signal?: AbortSignal) =>
+    request<RepeatFault>(`/work-orders/${id}/repeat-fault`, { signal }),
+  saveRepeatFaultReview: (id: string, input: Pick<RepeatFaultReview, "decision" | "previous_order_id"> & { version: string | null }) =>
+    request<RepeatFaultReview>(`/work-orders/${id}/repeat-fault`, {
+      method: "PUT", body: JSON.stringify(input),
+    }),
   getVehicleObdHistory: (vehicleId: string, code: string) =>
     request<WorkOrder[]>(`/vehicles/${vehicleId}/obd/${encodeURIComponent(code)}/history`),
   workOrderReviewsCsvUrl: `${API_URL}/work-orders/reviews/export.csv`,
@@ -292,6 +307,7 @@ export const api = {
   createEvaluationQuery: (payload: {
     name: string;
     query_text: string;
+    query_kind: EvaluationQueryKind;
     dtc_code: string | null;
     expected_work_order_id: string;
     notes: string | null;
@@ -302,6 +318,7 @@ export const api = {
   deleteEvaluationQuery: (id: string) =>
     request<void>(`/evaluation/queries/${id}`, { method: "DELETE" }),
   listEvaluationRuns: () => request<EvaluationRun[]>("/evaluation/runs"),
+  evaluationRunCsvUrl: (id: string) => `${API_URL}/evaluation/runs/${id}/export.csv`,
   runEvaluation: (modes: EvaluationMode[], topK: number) =>
     request<EvaluationRun>("/evaluation/runs", {
       method: "POST",

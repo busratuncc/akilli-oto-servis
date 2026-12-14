@@ -11,13 +11,15 @@ SHARED = {
     "download_vehicle_history_pdf",
     "list_work_orders", "get_work_order", "create_work_order", "update_work_order", "list_technicians",
     "get_work_order_review", "inspection_template", "list_inspection_reports", "get_work_order_inspection",
+    "preview_repeat_faults", "get_repeat_fault",
     "list_work_order_photos", "get_work_order_photo",
 }
 MECHANIC = {
+    "save_repeat_fault_review",
     "upload_work_order_photo", "create_inspection_report", "update_inspection_report",
     "preview_extraction", "transcribe_audio", "ai_runtime_status", "search_cases", "evidence_based_assistance",
     "list_speech_evaluations", "save_speech_evaluation", "create_evaluation_query", "list_evaluation_queries",
-    "delete_evaluation_query", "run_evaluation", "list_evaluation_runs", "evaluation_summary",
+    "delete_evaluation_query", "run_evaluation", "list_evaluation_runs", "evaluation_summary", "export_evaluation_run",
 }
 ADVISOR = {
     "create_vehicle", "update_vehicle", "set_vehicle_archived", "deliver_work_order", "update_customer_progress", "technician_summary",
