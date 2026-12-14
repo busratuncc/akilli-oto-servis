@@ -13,6 +13,8 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
+import { VatBreakdown } from "../components/VatBreakdown";
+import { invoicePreview } from "../invoiceCalculation";
 import type {
   FinanceSummary,
   Invoice,
@@ -30,6 +32,7 @@ type DraftLine = {
   description: string;
   quantity: string;
   unit_price: string;
+  tax_rate: string;
 };
 
 type Props = {
@@ -46,6 +49,7 @@ const emptyLine = (): DraftLine => ({
   description: "",
   quantity: "1",
   unit_price: "",
+  tax_rate: "20",
 });
 
 export function FinancePage({ canCollect, vehicles, orders, notify, reportError }: Props) {
@@ -66,7 +70,6 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
   const [workOrderId, setWorkOrderId] = useState(requestedOrderId ?? "");
   const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
   const [discount, setDiscount] = useState("0");
-  const [taxRate, setTaxRate] = useState("20");
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
   const [payment, setPayment] = useState<{
@@ -129,15 +132,7 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
   );
   const selected = invoices.find((invoice) => invoice.id === selectedId) ?? null;
 
-  const preview = useMemo(() => {
-    const subtotal = lines.reduce((sum, line) => {
-      const lineTotal = Math.round(Number(line.quantity || 0) * Number(line.unit_price || 0) * 100) / 100;
-      return sum + lineTotal;
-    }, 0);
-    const taxable = Math.max(0, subtotal - Number(discount || 0));
-    const tax = Math.round(taxable * Number(taxRate || 0)) / 100;
-    return { subtotal, tax, total: taxable + tax };
-  }, [discount, lines, taxRate]);
+  const preview = useMemo(() => invoicePreview(lines, discount), [lines, discount]);
 
   function updateLine(index: number, field: keyof DraftLine, value: string) {
     setLines((current) => current.map((line, lineIndex) =>
@@ -171,7 +166,6 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
     setWorkOrderId("");
     setLines([emptyLine()]);
     setDiscount("0");
-    setTaxRate("20");
     setDueDate("");
     setNotes("");
   }
@@ -184,7 +178,6 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
       const created = await api.createInvoice(workOrderId, {
         line_items: lines,
         discount_amount: discount || "0",
-        tax_rate: taxRate || "0",
         notes: notes.trim() || null,
         due_date: dueDate || null,
       });
@@ -273,7 +266,8 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
                     <label>{t("finance.description")}{line.item_type === "part" && <select className="stock-part-select" value={line.inventory_part_id ?? ""} onChange={(event) => selectStockPart(index, event.target.value)}><option value="">{t("finance.manualPart")}</option>{inventoryParts.map((part) => <option key={part.id} value={part.id}>{part.sku} · {part.name} · {part.stock_quantity} {t(`inventory.unit.${part.unit}`)}</option>)}</select>}<input required minLength={2} value={line.description} onChange={(event) => updateLine(index, "description", event.target.value)} placeholder={t("finance.descriptionPlaceholder")} /></label>
                     <label>{t("finance.quantity")}<input required type="number" min="0.01" step="0.01" value={line.quantity} onChange={(event) => updateLine(index, "quantity", event.target.value)} /></label>
                     <label>{t("finance.unitPrice")}<input required type="number" min="0" step="0.01" value={line.unit_price} onChange={(event) => updateLine(index, "unit_price", event.target.value)} /></label>
-                    <strong className="line-total">{formatCurrency(Number(line.quantity || 0) * Number(line.unit_price || 0), language)}</strong>
+                    <label>{t("finance.taxRate")}<input required type="number" min="0" max="100" step="0.01" value={line.tax_rate} onChange={(event) => updateLine(index, "tax_rate", event.target.value)} /></label>
+                    <strong className="line-total">{formatCurrency(preview.lineTotals[index], language)}</strong>
                     <button type="button" className="line-delete" aria-label={t("finance.removeItem")} disabled={lines.length === 1} onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}><Trash2 size={17} /></button>
                   </div>
                 ))}
@@ -281,10 +275,9 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
 
               <div className="invoice-bottom-grid">
                 <label>{t("finance.discount")}<input type="number" min="0" step="0.01" value={discount} onChange={(event) => setDiscount(event.target.value)} /></label>
-                <label>{t("finance.taxRate")}<input type="number" min="0" max="100" step="0.01" value={taxRate} onChange={(event) => setTaxRate(event.target.value)} /></label>
                 <label>{t("finance.dueDate")}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>
                 <label className="span-2">{t("finance.notes")}<textarea rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
-                <div className="invoice-preview"><span>{t("finance.subtotal")}<strong>{formatCurrency(preview.subtotal, language)}</strong></span><span>{t("finance.tax")}<strong>{formatCurrency(preview.tax, language)}</strong></span><span className="preview-total">{t("finance.total")}<strong>{formatCurrency(preview.total, language)}</strong></span></div>
+                <div className="invoice-preview"><span>{t("finance.subtotal")}<strong>{formatCurrency(preview.subtotal, language)}</strong></span><VatBreakdown groups={preview.taxBreakdown} /><span className="preview-total">{t("finance.total")}<strong>{formatCurrency(preview.total, language)}</strong></span></div>
               </div>
               <div className="form-actions"><button type="button" className="ghost-button" onClick={() => setShowForm(false)}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("finance.createInvoice")}</button></div>
             </form>
@@ -321,9 +314,9 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
               <div className="invoice-balance-bar"><span><small>{t("finance.paid")}</small><strong>{formatCurrency(selected.paid_amount, language)}</strong></span><span><small>{t("finance.balance")}</small><strong>{formatCurrency(selected.balance_due, language)}</strong></span></div>
               {selected.due_date && <p className="due-date">{t("finance.dueDate")}: <strong>{formatDateOnly(selected.due_date, language)}</strong></p>}
               <div className="invoice-detail-lines">
-                {selected.line_items.map((item) => <div key={item.id}><span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)} · {item.quantity} × {formatCurrency(item.unit_price, language)}</small></span><strong>{formatCurrency(item.line_total, language)}</strong></div>)}
+                {selected.line_items.map((item) => <div key={item.id}><span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)} · {item.quantity} × {formatCurrency(item.unit_price, language)} · {t("finance.vatAtRate", { rate: Number(item.tax_rate ?? selected.tax_rate) })}</small></span><strong>{formatCurrency(item.line_total, language)}</strong></div>)}
               </div>
-              <div className="invoice-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(selected.subtotal, language)}</strong></span><span>{t("finance.discount")}<strong>-{formatCurrency(selected.discount_amount, language)}</strong></span><span>{t("finance.tax")} ({selected.tax_rate}%)<strong>{formatCurrency(selected.tax_amount, language)}</strong></span></div>
+              <div className="invoice-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(selected.subtotal, language)}</strong></span><span>{t("finance.discount")}<strong>-{formatCurrency(selected.discount_amount, language)}</strong></span><VatBreakdown groups={selected.tax_breakdown} /><span>{t("finance.tax")}<strong>{formatCurrency(selected.tax_amount, language)}</strong></span></div>
 
               {canCollect && Number(selected.balance_due) > 0 && (
                 <>

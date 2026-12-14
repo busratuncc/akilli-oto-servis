@@ -380,7 +380,6 @@ export const api = {
   createEstimate: (workOrderId: string, payload: {
     line_items: InvoiceCreatePayload["line_items"];
     discount_amount: string;
-    tax_rate: string;
     notes: string | null;
     valid_until: string;
     deposit_mode: DepositMode;

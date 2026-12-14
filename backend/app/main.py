@@ -503,6 +503,18 @@ def revised_estimate_total(record: models.Estimate) -> Decimal:
     )
 
 
+def estimate_tax_breakdown(
+    record: models.Estimate,
+    extras: tuple[tuple[Decimal, Decimal | None], ...] = (),
+) -> list[schemas.TaxBreakdown]:
+    return finance.tax_breakdown(
+        ((item.line_total, item.tax_rate) for item in record.line_items),
+        record.discount_amount,
+        record.tax_rate,
+        extras=extras,
+    )
+
+
 def estimate_payment_summary(record: models.Estimate) -> dict:
     paid = record.deposit.amount if record.deposit and not record.deposit.refund else Decimal("0")
     revised_total = revised_estimate_total(record)
@@ -513,6 +525,8 @@ def estimate_payment_summary(record: models.Estimate) -> dict:
         if invoice and invoice.status != "cancelled":
             balance = finance.balance_due(invoice)
             available = record.work_order.status == "completed" and balance > 0 and not has_pending_extra(record)
+    groups = estimate_tax_breakdown(record)
+    approved_extras = tuple((item.line_total, item.tax_rate) for item in record.extras if item.status == "approved")
     return {
         "deposit_required": record.deposit_required,
         "deposit_paid": paid,
@@ -521,6 +535,8 @@ def estimate_payment_summary(record: models.Estimate) -> dict:
         "balance_due": Decimal("0.00") if record.status == "cancelled" else balance,
         "balance_payment_available": available,
         "revised_total": revised_total,
+        "tax_breakdown": groups,
+        "revised_tax_breakdown": estimate_tax_breakdown(record, approved_extras) if approved_extras else groups,
         "extras": [schemas.EstimateExtraRead.model_validate(item) for item in record.extras],
         "refund": schemas.DepositRefundRead.model_validate(record.deposit.refund)
         if record.deposit and record.deposit.refund else None,
@@ -755,6 +771,7 @@ def build_invoice_record(
     payload: schemas.InvoiceCreate,
     user_id: uuid.UUID,
     db: Session,
+    base_line_count: int | None = None,
 ) -> tuple[models.Invoice, int]:
     if db.scalar(select(models.Invoice.id).where(models.Invoice.work_order_id == work_order.id)):
         raise HTTPException(status_code=409, detail="Bu iş emri için zaten fatura oluşturulmuş")
@@ -764,6 +781,7 @@ def build_invoice_record(
             payload.line_items,
             payload.discount_amount,
             payload.tax_rate,
+            base_line_count=base_line_count,
         )
     except finance.FinanceValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -789,6 +807,8 @@ def build_invoice_record(
                 quantity=item.quantity,
                 unit_price=item.unit_price,
                 line_total=line_totals[index],
+                tax_rate=item.tax_rate,
+                discount_eligible=base_line_count is None or index < base_line_count,
             )
             for index, item in enumerate(payload.line_items)
         ],
@@ -875,6 +895,7 @@ def apply_estimate_payload(
             quantity=item.quantity,
             unit_price=item.unit_price,
             line_total=line_totals[index],
+            tax_rate=item.tax_rate,
             position=index + 1,
         )
         for index, item in enumerate(payload.line_items)
@@ -3584,6 +3605,7 @@ def update_estimate(
                     description=item.description,
                     quantity=item.quantity,
                     unit_price=item.unit_price,
+                    tax_rate=item.tax_rate,
                 )
                 for item in estimate_record.line_items
             ],
@@ -4005,16 +4027,18 @@ def request_estimate_extra(
         invoice = get_invoice_or_404(record.converted_invoice_id, user_id, db, lock_for_update=True)
         if invoice.status == "cancelled":
             raise HTTPException(status_code=409, detail="İptal edilmiş fatura güncellenemez")
-    taxable = record.subtotal - record.discount_amount + sum(item.line_total for item in approved)
-    new_tax = finance.money((taxable + line_total) * record.tax_rate / 100)
-    old_tax = finance.money(taxable * record.tax_rate / 100)
+    previous_extras = tuple((item.line_total, item.tax_rate) for item in approved)
+    tax_rate = record.tax_rate if payload.tax_rate is None else payload.tax_rate
+    old_tax = sum(group.tax_amount for group in estimate_tax_breakdown(record, previous_extras))
+    new_tax = sum(group.tax_amount for group in estimate_tax_breakdown(record, (*previous_extras, (line_total, tax_rate))))
     charged_amount = line_total + new_tax - old_tax
-    if revised_estimate_total(record) + charged_amount > Decimal("9999999999.99"):
-        raise HTTPException(status_code=422, detail="Yeni teklif toplamı izin verilen tutarı aşıyor")
+    new_subtotal = record.subtotal + sum(item.line_total for item in approved) + line_total
+    if max(new_subtotal, revised_estimate_total(record) + charged_amount) > finance.MAX_DOCUMENT_AMOUNT:
+        raise HTTPException(status_code=422, detail="Yeni ara toplam veya teklif toplamı izin verilen tutarı aşıyor")
     extra = models.EstimateExtra(
         item_type=payload.item_type, inventory_part_id=payload.inventory_part_id,
         description=description, reason=reason, quantity=payload.quantity, unit_price=payload.unit_price,
-        line_total=line_total, charged_amount=charged_amount, status="pending",
+        line_total=line_total, tax_rate=tax_rate, charged_amount=charged_amount, status="pending",
     )
     record.extras.append(extra)
     db.flush()
@@ -4077,9 +4101,12 @@ def decide_estimate_extra(
             item = schemas.InvoiceLineCreate(
                 item_type=extra.item_type, inventory_part_id=extra.inventory_part_id,
                 description=extra.description, quantity=extra.quantity, unit_price=extra.unit_price,
+                tax_rate=extra.tax_rate,
             )
             apply_invoice_stock(db, invoice, [item])
-            invoice.line_items.append(models.InvoiceLineItem(**item.model_dump(), line_total=extra.line_total))
+            invoice.line_items.append(models.InvoiceLineItem(
+                **item.model_dump(), line_total=extra.line_total, discount_eligible=False,
+            ))
             invoice.subtotal += extra.line_total
             invoice.tax_amount += extra.charged_amount - extra.line_total
             invoice.total_amount += extra.charged_amount
@@ -4208,6 +4235,7 @@ def convert_estimate_to_invoice(
                 description=item.description,
                 quantity=item.quantity,
                 unit_price=item.unit_price,
+                tax_rate=item.tax_rate,
             )
             for item in [
                 *estimate_record.line_items,
@@ -4227,6 +4255,7 @@ def convert_estimate_to_invoice(
         payload=invoice_payload,
         user_id=request.state.owner_id,
         db=db,
+        base_line_count=len(estimate_record.line_items),
     )
     estimate_record.status = "converted"
     estimate_record.converted_invoice_id = invoice.id

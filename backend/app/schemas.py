@@ -812,6 +812,13 @@ class InvoiceLineCreate(BaseModel):
     description: str = Field(min_length=2, max_length=240)
     quantity: Decimal = Field(gt=0, le=100_000, decimal_places=2)
     unit_price: Decimal = Field(ge=0, le=100_000_000, decimal_places=2)
+    tax_rate: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)
+
+
+class TaxBreakdown(BaseModel):
+    tax_rate: Decimal
+    taxable_amount: Decimal
+    tax_amount: Decimal
 
 
 DepositMode = Literal["percent", "fixed", "full"]
@@ -848,6 +855,7 @@ class EstimateLineRead(BaseModel):
     quantity: Decimal
     unit_price: Decimal
     line_total: Decimal
+    tax_rate: Decimal | None
     position: int
 
 
@@ -865,6 +873,7 @@ class EstimateExtraRead(BaseModel):
     quantity: Decimal
     unit_price: Decimal
     line_total: Decimal
+    tax_rate: Decimal | None
     charged_amount: Decimal
     status: Literal["pending", "approved", "rejected", "withdrawn"]
     created_at: datetime
@@ -893,6 +902,8 @@ class EstimatePaymentSummary(BaseModel):
     balance_due: Decimal
     balance_payment_available: bool = False
     revised_total: Decimal
+    tax_breakdown: list[TaxBreakdown]
+    revised_tax_breakdown: list[TaxBreakdown]
     extras: list[EstimateExtraRead]
     refund: DepositRefundRead | None
 
@@ -1007,6 +1018,7 @@ class InvoiceLineRead(BaseModel):
     quantity: Decimal
     unit_price: Decimal
     line_total: Decimal
+    tax_rate: Decimal | None
 
 
 class PaymentCreate(BaseModel):
@@ -1038,6 +1050,7 @@ class InvoiceRead(BaseModel):
     discount_amount: Decimal
     tax_rate: Decimal
     tax_amount: Decimal
+    tax_breakdown: list[TaxBreakdown]
     total_amount: Decimal
     paid_amount: Decimal
     balance_due: Decimal

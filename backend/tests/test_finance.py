@@ -56,3 +56,14 @@ def test_rejects_discount_larger_than_subtotal():
             Decimal("101"),
             Decimal("20"),
         )
+
+
+@pytest.mark.parametrize(("unit_price", "discount", "tax_rate"), [
+    ("100000000", "1", "0"),
+    ("90000000", "0", "20"),
+])
+def test_rejects_amounts_that_cannot_be_saved(unit_price, discount, tax_rate):
+    with pytest.raises(finance.FinanceValidationError, match="izin verilen tutarı"):
+        finance.calculate_invoice(
+            [line("part", "Parça", "100", unit_price)], Decimal(discount), Decimal(tax_rate),
+        )

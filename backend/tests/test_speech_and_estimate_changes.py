@@ -86,6 +86,42 @@ def extra(shop, url, **override):
     return body["extras"][-1]["id"]
 
 
+def test_fractional_amounts_keep_approved_total_after_invoice_conversion(clients):
+    shop, _ = clients
+    order = create_order(shop, create_vehicle(shop, "VAT-01"), "P0299")
+    quote = checked(shop.post(f"/api/work-orders/{order['id']}/estimates", json={
+        "valid_until": str(scheduling.workshop_today() + timedelta(days=5)),
+        "tax_rate": "20", "discount_amount": "0.01", "deposit_mode": "percent", "deposit_value": "20",
+        "line_items": [
+            {"item_type": "labor", "description": "Kesirli işçilik", "quantity": "1.01", "unit_price": "35.50"},
+            {"item_type": "part", "description": "Kesirli sarf malzemesi", "quantity": "1.01", "unit_price": "35.50"},
+        ],
+    }), 201)
+    assert [Decimal(line["line_total"]) for line in quote["line_items"]] == [Decimal("35.86")] * 2
+    assert Decimal(quote["subtotal"]) == Decimal("71.72")
+    assert Decimal(quote["tax_amount"]) == Decimal("14.34")
+    assert Decimal(quote["total_amount"]) == Decimal("86.05")
+    assert Decimal(quote["deposit_required"]) == Decimal("17.21")
+
+    url = f"/api/estimates/{quote['id']}"
+    public = f"/api/public/estimates/{quote['id']}"
+    share = checked(shop.post(f"{url}/send"))
+    access = {"token": parse_qs(urlsplit(share["approval_url"]).fragment)["token"][0]}
+    customer = TestClient(main.app)
+    checked(customer.post(f"{public}/decision", json={**access, "decision": "approved"}))
+    deposit(customer, public, access)
+    item = extra(shop, url, unit_price="0.02")
+    revised = checked(customer.post(f"{public}/extras/{item}/decision", json={**access, "decision": "approved"}))
+    assert Decimal(revised["revised_total"]) == Decimal("86.08")
+    assert Decimal(revised["balance_due"]) == Decimal("68.87")
+
+    invoice = checked(shop.post(f"{url}/invoice", json={}), 201)
+    assert Decimal(invoice["total_amount"]) == Decimal(revised["revised_total"])
+    assert Decimal(invoice["tax_amount"]) == Decimal("14.35")
+    assert Decimal(invoice["paid_amount"]) == Decimal("17.21")
+    assert Decimal(invoice["balance_due"]) == Decimal("68.87")
+
+
 def test_extras_before_after_invoice_preserve_deposit_and_pending_gate(clients):
     shop, other = clients
     order, url, public, customer, access = proposal(shop)

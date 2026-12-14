@@ -5,9 +5,10 @@ import { useI18n } from "../i18n";
 import type { DepositRefund, Estimate, EstimateExtra, EstimateExtraInput, InventoryPart } from "../types";
 import { formatCurrency, formatDate } from "../utils";
 
-export function EstimateExtrasList({ extras, refund, renderAction }: {
+export function EstimateExtrasList({ extras, refund, defaultTaxRate, renderAction }: {
   extras: EstimateExtra[];
   refund: DepositRefund | null;
+  defaultTaxRate: string;
   renderAction?: (extra: EstimateExtra) => React.ReactNode;
 }) {
   const { t, language } = useI18n();
@@ -16,7 +17,7 @@ export function EstimateExtrasList({ extras, refund, renderAction }: {
       <h4>{t("extra.title")}</h4>
       {extras.map((item) => <article className="estimate-note" key={item.id}>
         <strong>{item.description} · {formatCurrency(item.charged_amount, language)}</strong>
-        <p>{item.quantity} × {formatCurrency(item.unit_price, language)} · {t(`finance.${item.item_type}`)}</p>
+        <p>{item.quantity} × {formatCurrency(item.unit_price, language)} · {t(`finance.${item.item_type}`)} · {t("finance.vatAtRate", { rate: Number(item.tax_rate ?? defaultTaxRate) })}</p>
         <p>{item.reason}</p>
         <span className={`estimate-status estimate-status-${item.status === "pending" ? "sent" : item.status}`}>{t(`extra.status.${item.status}`)}</span>
         {item.decided_at && <small> · {formatDate(item.decided_at, language)}</small>}
@@ -31,9 +32,9 @@ export function EstimateExtrasList({ extras, refund, renderAction }: {
   </>;
 }
 
-const emptyExtra: EstimateExtraInput = {
-  item_type: "labor", inventory_part_id: null, description: "", reason: "", quantity: "1", unit_price: "",
-};
+const emptyExtra = (taxRate: string): EstimateExtraInput => ({
+  item_type: "labor", inventory_part_id: null, description: "", reason: "", quantity: "1", unit_price: "", tax_rate: taxRate,
+});
 
 export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChange }: {
   estimate: Estimate;
@@ -43,7 +44,7 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
   onChange: (value: Estimate) => void;
 }) {
   const { t, language } = useI18n();
-  const [extra, setExtra] = useState(emptyExtra);
+  const [extra, setExtra] = useState(() => emptyExtra(estimate.tax_rate));
   const [showExtra, setShowExtra] = useState(false);
   const [showRefund, setShowRefund] = useState(false);
   const [reason, setReason] = useState("");
@@ -59,7 +60,7 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
       onChange(await action());
       setShowExtra(false);
       setShowRefund(false);
-      setExtra(emptyExtra);
+      setExtra(emptyExtra(estimate.tax_rate));
       setReason("");
       setReturnParts(false);
     } catch (requestError) {
@@ -75,7 +76,7 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
   }
 
   return <>
-    <EstimateExtrasList extras={estimate.extras} refund={estimate.refund} renderAction={(item) =>
+    <EstimateExtrasList extras={estimate.extras} refund={estimate.refund} defaultTaxRate={estimate.tax_rate} renderAction={(item) =>
       <button className="ghost-button full-button" disabled={disabled} onClick={() => void run(() => api.withdrawEstimateExtra(estimate.id, item.id))}>{t("extra.withdraw")}</button>
     } />
     {estimate.extras.some((item) => item.status === "pending") && <p className="muted-text">{t("extra.shareHelp")}</p>}
@@ -94,6 +95,7 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
       <div className="estimate-form-top">
         <label>{t("finance.quantity")}<input required type="number" min="0.01" max="100000" step="0.01" value={extra.quantity} onChange={(event) => setExtra({ ...extra, quantity: event.target.value })} /></label>
         <label>{t("finance.unitPrice")}<input required type="number" min="0.01" max="100000000" step="0.01" value={extra.unit_price} onChange={(event) => setExtra({ ...extra, unit_price: event.target.value })} /></label>
+        <label>{t("finance.taxRate")}<input required type="number" min="0" max="100" step="0.01" value={extra.tax_rate} onChange={(event) => setExtra({ ...extra, tax_rate: event.target.value })} /></label>
       </div>
       <div className="form-actions"><button type="button" className="ghost-button" disabled={disabled} onClick={() => setShowExtra(false)}>{t("common.cancel")}</button><button className="primary-button" disabled={disabled}>{t("extra.request")}</button></div>
     </form>}

@@ -284,7 +284,10 @@ export type InvoiceLine = {
   quantity: string;
   unit_price: string;
   line_total: string;
+  tax_rate: string | null;
 };
+
+export type TaxBreakdown = { tax_rate: string; taxable_amount: string; tax_amount: string };
 
 export type Payment = {
   id: string;
@@ -306,6 +309,7 @@ export type Invoice = {
   discount_amount: string;
   tax_rate: string;
   tax_amount: string;
+  tax_breakdown: TaxBreakdown[];
   total_amount: string;
   paid_amount: string;
   balance_due: string;
@@ -334,9 +338,9 @@ export type InvoiceCreatePayload = {
     description: string;
     quantity: string;
     unit_price: string;
+    tax_rate: string;
   }>;
   discount_amount: string;
-  tax_rate: string;
   notes: string | null;
   due_date: string | null;
 };
@@ -600,10 +604,12 @@ export type EstimateExtraInput = {
   reason: string;
   quantity: string;
   unit_price: string;
+  tax_rate: string;
 };
 
-export type EstimateExtra = Omit<EstimateExtraInput, "inventory_part_id"> & {
+export type EstimateExtra = Omit<EstimateExtraInput, "inventory_part_id" | "tax_rate"> & {
   id: string;
+  tax_rate: string | null;
   line_total: string;
   charged_amount: string;
   status: "pending" | "approved" | "rejected" | "withdrawn";
@@ -619,6 +625,8 @@ type EstimatePaymentSummary = {
   balance_due: string;
   balance_payment_available: boolean;
   revised_total: string;
+  tax_breakdown: TaxBreakdown[];
+  revised_tax_breakdown: TaxBreakdown[];
   extras: EstimateExtra[];
   refund: DepositRefund | null;
 };
@@ -631,6 +639,7 @@ export type EstimateLine = {
   quantity: string;
   unit_price: string;
   line_total: string;
+  tax_rate: string | null;
   position: number;
 };
 

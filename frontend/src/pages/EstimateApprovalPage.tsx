@@ -13,6 +13,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { PublicServiceProgress } from "../components/CustomerProgress";
 import { EstimateExtrasList } from "../components/EstimateExtras";
+import { VatBreakdown } from "../components/VatBreakdown";
 import { CustomerWorkOrderPhotos } from "../components/WorkOrderPhotos";
 import { useI18n } from "../i18n";
 import type { CustomerPaymentStage, PublicEstimate } from "../types";
@@ -140,20 +141,21 @@ export function EstimateApprovalPage() {
 
         <section className="public-estimate-context"><span><FileCheck2 size={16} /><span><small>{t("publicEstimate.reportedIssue")}</small><strong>{estimate.complaint}</strong></span></span><span><Clock3 size={16} /><span><small>{t("publicEstimate.validUntil")}</small><strong>{formatDateOnly(estimate.valid_until, language)}</strong></span></span></section>
 
-        <section className="public-estimate-lines"><div className="public-line public-line-head"><span>{t("publicEstimate.service")}</span><span>{t("publicEstimate.quantity")}</span><span>{t("publicEstimate.unitPrice")}</span><span>{t("publicEstimate.amount")}</span></div>{estimate.line_items.map((item) => <div className="public-line" key={item.id}><span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)}</small></span><span>{item.quantity}</span><span>{formatCurrency(item.unit_price, language)}</span><strong>{formatCurrency(item.line_total, language)}</strong></div>)}</section>
+        <section className="public-estimate-lines"><div className="public-line public-line-head"><span>{t("publicEstimate.service")}</span><span>{t("publicEstimate.quantity")}</span><span>{t("publicEstimate.unitPrice")}</span><span>{t("publicEstimate.amount")}</span></div>{estimate.line_items.map((item) => <div className="public-line" key={item.id}><span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)} · {t("finance.vatAtRate", { rate: Number(item.tax_rate ?? estimate.tax_rate) })}</small></span><span>{item.quantity}</span><span>{formatCurrency(item.unit_price, language)}</span><strong>{formatCurrency(item.line_total, language)}</strong></div>)}</section>
 
-        <section className="public-estimate-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(estimate.subtotal, language)}</strong></span>{Number(estimate.discount_amount) > 0 && <span>{t("finance.discount")}<strong>-{formatCurrency(estimate.discount_amount, language)}</strong></span>}<span>{t("finance.tax")} ({estimate.tax_rate}%)<strong>{formatCurrency(estimate.tax_amount, language)}</strong></span><span className="public-grand-total">{t("publicEstimate.total")}<strong>{formatCurrency(estimate.total_amount, language)}</strong></span></section>
+        <section className="public-estimate-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(estimate.subtotal, language)}</strong></span>{Number(estimate.discount_amount) > 0 && <span>{t("finance.discount")}<strong>-{formatCurrency(estimate.discount_amount, language)}</strong></span>}<VatBreakdown groups={estimate.tax_breakdown} /><span className="public-grand-total">{t("publicEstimate.total")}<strong>{formatCurrency(estimate.total_amount, language)}</strong></span></section>
 
         {estimate.notes && <section className="public-estimate-note"><strong>{t("publicEstimate.workshopNote")}</strong><p>{estimate.notes}</p></section>}
         {estimate.response_note && <section className="public-estimate-note response"><strong>{t("publicEstimate.yourNote")}</strong><p>{estimate.response_note}</p></section>}
 
-        <div id="estimate-extras" tabIndex={-1}><EstimateExtrasList extras={estimate.extras} refund={estimate.refund} renderAction={(item) => (
+        <div id="estimate-extras" tabIndex={-1}><EstimateExtrasList extras={estimate.extras} refund={estimate.refund} defaultTaxRate={estimate.tax_rate} renderAction={(item) => (
           <div className="public-decision-actions">
             <button className="reject-button" disabled={refreshing || submitting} onClick={() => void decideExtra(item.id, "rejected")}>{t("extra.reject")}</button>
             <button className="approve-button" disabled={refreshing || submitting} onClick={() => void decideExtra(item.id, "approved")}>{t("extra.approve")}</button>
           </div>
         )} /></div>
         {estimate.revised_total !== estimate.total_amount && <div className="public-estimate-totals">
+          <VatBreakdown groups={estimate.revised_tax_breakdown} />
           <span className="public-grand-total">{t("extra.revisedTotal")}<strong>{formatCurrency(estimate.revised_total, language)}</strong></span>
         </div>}
 

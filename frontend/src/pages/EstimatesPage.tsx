@@ -15,7 +15,9 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { EstimateExtraControls } from "../components/EstimateExtras";
+import { VatBreakdown } from "../components/VatBreakdown";
 import { useI18n } from "../i18n";
+import { invoicePreview } from "../invoiceCalculation";
 import type { DepositMode, Estimate, InventoryPart, InvoiceItemType, Vehicle, WorkOrder } from "../types";
 import { formatCurrency, formatDate, formatDateOnly, orderCode } from "../utils";
 
@@ -25,6 +27,7 @@ type DraftLine = {
   description: string;
   quantity: string;
   unit_price: string;
+  tax_rate: string;
 };
 
 type Props = {
@@ -41,6 +44,7 @@ const emptyLine = (): DraftLine => ({
   description: "",
   quantity: "1",
   unit_price: "",
+  tax_rate: "20",
 });
 
 function defaultValidUntil() {
@@ -65,7 +69,6 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
   const [workOrderId, setWorkOrderId] = useState(trackedOrderId ?? "");
   const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
   const [discount, setDiscount] = useState("0");
-  const [taxRate, setTaxRate] = useState("20");
   const [validUntil, setValidUntil] = useState(defaultValidUntil);
   const [notes, setNotes] = useState("");
   const [depositMode, setDepositMode] = useState<DepositMode>("percent");
@@ -117,12 +120,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
     approved: estimates.filter((item) => item.status === "approved").length,
     rejected: estimates.filter((item) => item.status === "rejected").length,
   }), [estimates]);
-  const preview = useMemo(() => {
-    const subtotal = lines.reduce((sum, line) => sum + Number(line.quantity || 0) * Number(line.unit_price || 0), 0);
-    const taxable = Math.max(0, subtotal - Number(discount || 0));
-    const tax = taxable * Number(taxRate || 0) / 100;
-    return { subtotal, tax, total: taxable + tax };
-  }, [discount, lines, taxRate]);
+  const preview = useMemo(() => invoicePreview(lines, discount), [lines, discount]);
 
   function updateLine(index: number, field: keyof DraftLine, value: string | null) {
     setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, [field]: value } : line));
@@ -145,7 +143,6 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
       const created = await api.createEstimate(workOrderId, {
         line_items: lines,
         discount_amount: discount || "0",
-        tax_rate: taxRate || "0",
         notes: notes.trim() || null,
         valid_until: validUntil,
         deposit_mode: depositMode,
@@ -155,7 +152,6 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
       setWorkOrderId(trackedOrderId ?? "");
       setLines([emptyLine()]);
       setDiscount("0");
-      setTaxRate("20");
       setValidUntil(defaultValidUntil());
       setNotes("");
       setDepositMode("percent");
@@ -246,9 +242,16 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
         <div className="invoice-lines"><div className="invoice-line-head"><strong>{t("estimate.items")}</strong><button type="button" className="ghost-button" onClick={() => setLines((current) => [...current, emptyLine()])}><Plus size={15} /> {t("estimate.addItem")}</button></div>{lines.map((line, index) => <div className="invoice-line" key={index}>
           <label>{t("finance.itemType")}<select value={line.item_type} onChange={(event) => { const type = event.target.value as InvoiceItemType; setLines((current) => current.map((item, i) => i === index ? { ...item, item_type: type, inventory_part_id: type === "part" ? item.inventory_part_id : null } : item)); }}><option value="labor">{t("finance.labor")}</option><option value="part">{t("finance.part")}</option><option value="other">{t("finance.other")}</option></select></label>
           <label>{t("finance.description")}{line.item_type === "part" && <select className="stock-part-select" value={line.inventory_part_id ?? ""} onChange={(event) => selectPart(index, event.target.value)}><option value="">{t("finance.manualPart")}</option>{parts.map((part) => <option value={part.id} key={part.id}>{part.sku} · {part.name} · {part.stock_quantity}</option>)}</select>}<input required minLength={2} value={line.description} onChange={(event) => updateLine(index, "description", event.target.value)} /></label>
-          <label>{t("finance.quantity")}<input required type="number" min="0.01" step="0.01" value={line.quantity} onChange={(event) => updateLine(index, "quantity", event.target.value)} /></label><label>{t("finance.unitPrice")}<input required type="number" min="0" step="0.01" value={line.unit_price} onChange={(event) => updateLine(index, "unit_price", event.target.value)} /></label><strong className="line-total">{formatCurrency(Number(line.quantity || 0) * Number(line.unit_price || 0), language)}</strong><button type="button" className="line-delete" disabled={lines.length === 1} onClick={() => setLines((current) => current.filter((_, i) => i !== index))}><Trash2 size={16} /></button>
+          <label>{t("finance.quantity")}<input required type="number" min="0.01" step="0.01" value={line.quantity} onChange={(event) => updateLine(index, "quantity", event.target.value)} /></label>
+          <label>{t("finance.unitPrice")}<input required type="number" min="0" step="0.01" value={line.unit_price} onChange={(event) => updateLine(index, "unit_price", event.target.value)} /></label>
+          <label>{t("finance.taxRate")}<input required type="number" min="0" max="100" step="0.01" value={line.tax_rate} onChange={(event) => updateLine(index, "tax_rate", event.target.value)} /></label>
+          <strong className="line-total">{formatCurrency(preview.lineTotals[index], language)}</strong><button type="button" className="line-delete" aria-label={t("finance.removeItem")} disabled={lines.length === 1} onClick={() => setLines((current) => current.filter((_, i) => i !== index))}><Trash2 size={16} /></button>
         </div>)}</div>
-        <div className="invoice-bottom-grid"><label>{t("finance.discount")}<input type="number" min="0" step="0.01" value={discount} onChange={(event) => setDiscount(event.target.value)} /></label><label>{t("finance.taxRate")}<input type="number" min="0" max="100" step="0.01" value={taxRate} onChange={(event) => setTaxRate(event.target.value)} /></label><label className="span-2">{t("estimate.notes")}<textarea rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} /></label><div className="invoice-preview"><span>{t("finance.subtotal")}<strong>{formatCurrency(preview.subtotal, language)}</strong></span><span>{t("finance.tax")}<strong>{formatCurrency(preview.tax, language)}</strong></span><span className="preview-total">{t("finance.total")}<strong>{formatCurrency(preview.total, language)}</strong></span></div></div>
+        <div className="invoice-bottom-grid">
+          <label>{t("finance.discount")}<input type="number" min="0" step="0.01" value={discount} onChange={(event) => setDiscount(event.target.value)} /></label>
+          <label className="span-2">{t("estimate.notes")}<textarea rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
+          <div className="invoice-preview"><span>{t("finance.subtotal")}<strong>{formatCurrency(preview.subtotal, language)}</strong></span><VatBreakdown groups={preview.taxBreakdown} /><span className="preview-total">{t("finance.total")}<strong>{formatCurrency(preview.total, language)}</strong></span></div>
+        </div>
         <div className="estimate-form-top">
           <label>{t("estimate.depositMode")}
             <select value={depositMode} onChange={(event) => {
@@ -271,7 +274,15 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
 
     <section className="estimate-layout"><div className="panel"><div className="list-toolbar"><div><span className="section-kicker">{t("estimate.records", { count: visibleEstimates.length })}</span><h3>{t("estimate.listTitle")}</h3></div></div>{loading ? <div className="empty-state"><p>{t("estimate.loading")}</p></div> : <div className="estimate-list">{visibleEstimates.map((item) => { const order = orderMap.get(item.work_order_id); const vehicle = order ? vehicleMap.get(order.vehicle_id) : null; return <button className={`estimate-row ${selectedId === item.id ? "selected" : ""}`} key={item.id} onClick={() => { setSelectedId(item.id); setSharedEstimate(null); }}><span className="estimate-row-icon"><FileCheck2 size={18} /></span><span><strong>{item.estimate_number}</strong><small>{vehicle?.anonymous_code ?? orderCode(item.work_order_id)} · {formatDateOnly(item.valid_until, language)}</small></span><i className={`estimate-status estimate-status-${item.status}`}>{t(`estimate.status.${item.status}`)}</i><strong>{formatCurrency(item.total_amount, language)}</strong></button>; })}{visibleEstimates.length === 0 && <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.empty")}</p><small>{t("estimate.emptyHelp")}</small></div>}</div>}</div>
 
-      <aside className="panel estimate-detail">{!selected ? <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.select")}</p></div> : <><div className="detail-head"><div><span className="section-kicker">{selected.estimate_number}</span><h3>{formatCurrency(selected.total_amount, language)}</h3></div><span className={`estimate-status estimate-status-${selected.status}`}>{t(`estimate.status.${selected.status}`)}</span></div><div className="estimate-validity"><span>{t("estimate.version")} <strong>v{selected.version}</strong></span><span>{t("estimate.validUntil")} <strong>{formatDateOnly(selected.valid_until, language)}</strong></span></div><div className="invoice-detail-lines">{selected.line_items.map((item) => <div key={item.id}><span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)} · {item.quantity} × {formatCurrency(item.unit_price, language)}</small></span><strong>{formatCurrency(item.line_total, language)}</strong></div>)}</div><div className="invoice-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(selected.subtotal, language)}</strong></span><span>{t("finance.discount")}<strong>-{formatCurrency(selected.discount_amount, language)}</strong></span><span>{t("finance.tax")} ({selected.tax_rate}%)<strong>{formatCurrency(selected.tax_amount, language)}</strong></span></div>{selected.notes && <div className="estimate-note">{selected.notes}</div>}{selected.response_note && <div className="estimate-response"><strong>{t("estimate.customerNote")}</strong><p>{selected.response_note}</p></div>}
+      <aside className="panel estimate-detail">{!selected ? <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.select")}</p></div> : <>
+        <div className="detail-head"><div><span className="section-kicker">{selected.estimate_number}</span><h3>{formatCurrency(selected.total_amount, language)}</h3></div><span className={`estimate-status estimate-status-${selected.status}`}>{t(`estimate.status.${selected.status}`)}</span></div>
+        <div className="estimate-validity"><span>{t("estimate.version")} <strong>v{selected.version}</strong></span><span>{t("estimate.validUntil")} <strong>{formatDateOnly(selected.valid_until, language)}</strong></span></div>
+        <div className="invoice-detail-lines">{selected.line_items.map((item) => <div key={item.id}>
+          <span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)} · {item.quantity} × {formatCurrency(item.unit_price, language)} · {t("finance.vatAtRate", { rate: Number(item.tax_rate ?? selected.tax_rate) })}</small></span>
+          <strong>{formatCurrency(item.line_total, language)}</strong>
+        </div>)}</div>
+        <div className="invoice-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(selected.subtotal, language)}</strong></span><span>{t("finance.discount")}<strong>-{formatCurrency(selected.discount_amount, language)}</strong></span><VatBreakdown groups={selected.tax_breakdown} /><span>{t("finance.tax")}<strong>{formatCurrency(selected.tax_amount, language)}</strong></span></div>
+        {selected.notes && <div className="estimate-note">{selected.notes}</div>}{selected.response_note && <div className="estimate-response"><strong>{t("estimate.customerNote")}</strong><p>{selected.response_note}</p></div>}
         {shareLink && <div className="share-link-box"><span><Link2 size={16} /> {t("estimate.oneTimeLink")}</span><input readOnly value={shareLink} /><button className="secondary-button" onClick={() => void copyLink()}><ClipboardCopy size={16} /> {t("estimate.copy")}</button><small>{t("estimate.linkSecurity")}</small></div>}
         {["draft", "sent", "rejected", "expired"].includes(selected.status) && <button className="primary-button full-button" disabled={saving} onClick={() => void sendEstimate()}><Send size={16} /> {selected.status === "sent" ? t("estimate.renewLink") : t("estimate.sendApproval")}</button>}
         {Number(selected.deposit_required) > 0 && <section className="estimate-convert">
@@ -291,6 +302,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
         {selected.status === "approved" && ["not_required", "paid"].includes(selected.deposit_state) && !selected.extras.some((item) => item.status === "pending") && <div className="estimate-convert"><div className="quality-note"><CheckCircle2 size={17} /> {t("estimate.approvedHelp")}</div><label>{t("finance.dueDate")}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label><button className="primary-button full-button" disabled={saving} onClick={() => void convertToInvoice()}><ReceiptText size={16} /> {t("estimate.convert")}</button></div>}
         {selected.status === "converted" && <button className="secondary-button full-button" onClick={() => navigate(`/finance?invoice=${selected.converted_invoice_id}`)}><ReceiptText size={16} /> {t("estimate.openInvoice")}</button>}
         {selected.revised_total !== selected.total_amount && <div className="invoice-totals">
+          <VatBreakdown groups={selected.revised_tax_breakdown} />
           <span>{t("extra.revisedTotal")}<strong>{formatCurrency(selected.revised_total, language)}</strong></span>
         </div>}
         <EstimateExtraControls key={selected.id} estimate={selected} parts={parts} canRefund={canCollect} busy={saving} onChange={(updated) => {
