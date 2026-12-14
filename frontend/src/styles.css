@@ -149,6 +149,8 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .vehicle-catalog-popup p { margin: 0; padding: 10px 11px; color: var(--muted); font-size: .8rem; }
 .vehicle-catalog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .vehicle-catalog-actions a { color: var(--muted); font-size: .72rem; text-decoration: underline; }
+.vehicle-spec-field { min-width: 0; display: grid; align-content: start; gap: 4px; }
+.vehicle-spec-mode { justify-self: start; min-height: 28px; padding: 2px 0; border: 0; color: var(--muted); background: none; text-decoration: underline; font-size: .74rem; }
 @media (max-width: 700px) {
   .vehicle-catalog-popup { position: static; margin-top: 4px; }
 }

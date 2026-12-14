@@ -1,26 +1,27 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type InputHTMLAttributes, type KeyboardEvent } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { useI18n } from "../i18n";
-
-export function vehicleSearchKey(value: string) {
-  return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i").replace(/[^\p{L}\p{N}]/gu, "");
-}
+import { vehicleSearchKey } from "../utils";
 
 type Props = {
   label: string;
   placeholder: string;
   options: readonly string[];
   value: string;
-  selected: string;
+  selected?: string;
   disabled?: boolean;
-  invalidMessage: string;
+  invalidMessage?: string;
+  maxLength?: number;
+  inputMode?: InputHTMLAttributes<HTMLInputElement>["inputMode"];
+  optionLabel?: (value: string) => string;
   onChange: (value: string) => void;
   onSelect: (value: string) => void;
 };
 
 export function VehicleCatalogInput({
-  label, placeholder, options, value, selected, disabled, invalidMessage, onChange, onSelect,
+  label, placeholder, options, value, selected, disabled, invalidMessage, maxLength = 80, inputMode,
+  optionLabel, onChange, onSelect,
 }: Props) {
   const { t } = useI18n();
   const inputId = useId();
@@ -29,21 +30,23 @@ export function VehicleCatalogInput({
   const list = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  const query = selected && value === selected ? "" : vehicleSearchKey(value);
+  const acceptedValue = selected === value || options.includes(value);
+  const query = acceptedValue ? "" : vehicleSearchKey(value);
   const matches = useMemo(() => {
     const prefixMatches: string[] = [];
     const otherMatches: string[] = [];
     for (const option of options) {
       const key = vehicleSearchKey(option);
-      if (key.startsWith(query)) prefixMatches.push(option);
-      else if (key.includes(query)) otherMatches.push(option);
+      const displayKey = optionLabel ? vehicleSearchKey(optionLabel(option)) : key;
+      if (displayKey.startsWith(query) || key.startsWith(query)) prefixMatches.push(option);
+      else if (displayKey.includes(query) || key.includes(query)) otherMatches.push(option);
     }
     return [...prefixMatches, ...otherMatches];
-  }, [options, query]);
+  }, [options, optionLabel, query]);
   const visible = open && !disabled;
 
   useEffect(() => {
-    input.current?.setCustomValidity(value.trim() && !selected ? invalidMessage : "");
+    input.current?.setCustomValidity(invalidMessage && value.trim() && !selected ? invalidMessage : "");
   }, [invalidMessage, selected, value]);
 
   useEffect(() => {
@@ -73,7 +76,7 @@ export function VehicleCatalogInput({
       event.preventDefault();
       setOpen(true);
       if (matches.length) setActive((index) => {
-        if (!open || index < 0) return event.key === "ArrowDown" ? 0 : matches.length - 1;
+        if (!open || index < 0 || index >= matches.length) return event.key === "ArrowDown" ? 0 : matches.length - 1;
         const direction = event.key === "ArrowDown" ? 1 : -1;
         return (index + direction + matches.length) % matches.length;
       });
@@ -90,15 +93,15 @@ export function VehicleCatalogInput({
         ref={input} id={inputId} role="combobox" aria-autocomplete="list" aria-expanded={visible}
         aria-controls={visible ? listId : undefined}
         aria-activedescendant={visible && matches[active] ? `${listId}-${active}` : undefined}
-        autoComplete="off" required disabled={disabled} maxLength={80}
-        placeholder={placeholder} value={value}
+        autoComplete="off" required={Boolean(invalidMessage)} disabled={disabled} maxLength={maxLength} inputMode={inputMode}
+        placeholder={placeholder} value={optionLabel ? optionLabel(value) : value}
         onFocus={() => setOpen(true)}
         onClick={() => setOpen(true)}
         onBlur={() => { setOpen(false); setActive(-1); }}
         onChange={(event) => {
           onChange(event.target.value);
           setOpen(true);
-          setActive(0);
+          setActive(invalidMessage ? 0 : -1);
         }}
         onKeyDown={handleKey}
       />
@@ -109,9 +112,9 @@ export function VehicleCatalogInput({
             key={option} id={`${listId}-${index}`} role="option" aria-selected={index === active}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => choose(option)}
-          >{option}</li>)}
+          >{optionLabel ? optionLabel(option) : option}</li>)}
         </ul>
-        {matches.length === 0 && <p role="status">{t("vehicles.catalogNoMatch")}</p>}
+        {matches.length === 0 && <p role="status">{t(invalidMessage ? "vehicles.catalogNoMatch" : "vehicles.specNoMatch")}</p>}
       </div>}
     </div>
   </div>;

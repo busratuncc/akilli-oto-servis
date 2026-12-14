@@ -2,19 +2,19 @@ import { FormEvent, useMemo, useState } from "react";
 import { CarFront, Fuel, Gauge, Plus, Search } from "lucide-react";
 
 import { api } from "../api";
-import { VehicleCatalogInput, vehicleSearchKey } from "../components/VehicleCatalogInput";
+import { VehicleCatalogInput } from "../components/VehicleCatalogInput";
+import { VehicleSpecFields, formatVehicleFuel, type VehicleSpecValues } from "../components/VehicleSpecFields";
 import catalog from "../data/vehicleCatalog.json";
 import { useI18n } from "../i18n";
 import type { Vehicle, WorkOrder } from "../types";
-import { formatNumber } from "../utils";
+import { formatNumber, vehicleSearchKey } from "../utils";
 
+const emptySpecs: VehicleSpecValues = { model_year: "", engine: "", fuel_type: "" };
 const emptyVehicle = {
   anonymous_code: "",
   brand: "",
   model: "",
-  model_year: "",
-  engine: "",
-  fuel_type: "",
+  ...emptySpecs,
   mileage: "",
 };
 
@@ -40,6 +40,15 @@ export function VehiclesPage({ canCreate, vehicles, orders, onChanged, notify, r
   const [showForm, setShowForm] = useState(vehicles.length === 0);
   const [saving, setSaving] = useState(false);
 
+  function changeSpec(field: keyof VehicleSpecValues, value: string) {
+    setForm((current) => {
+      if (current[field] === value) return current;
+      if (field === "model_year") return { ...current, model_year: value, engine: "", fuel_type: "" };
+      if (field === "engine") return { ...current, engine: value, fuel_type: "" };
+      return { ...current, fuel_type: value };
+    });
+  }
+
   const filteredVehicles = useMemo(() => {
     const normalized = vehicleSearchKey(query);
     if (!normalized) return vehicles;
@@ -58,13 +67,20 @@ export function VehiclesPage({ canCreate, vehicles, orders, onChanged, notify, r
       reportError(t("vehicles.catalogRequired"));
       return;
     }
+    const year = form.model_year.trim();
+    if (year && (!/^\d{4}$/.test(year) || Number(year) < 1950 || Number(year) > 2100)) {
+      reportError(t("vehicles.specInvalidYear"));
+      return;
+    }
     setSaving(true);
     try {
       await api.createVehicle({
         ...form,
         brand,
         model,
-        model_year: form.model_year ? Number(form.model_year) : null,
+        model_year: year ? Number(year) : null,
+        engine: form.engine.trim() || null,
+        fuel_type: form.fuel_type.trim() || null,
         mileage: form.mileage ? Number(form.mileage) : null,
       });
       setForm(emptyVehicle);
@@ -93,27 +109,28 @@ export function VehiclesPage({ canCreate, vehicles, orders, onChanged, notify, r
           <form className="form-grid" onSubmit={submit}>
             <div className="vehicle-catalog-actions span-2">
               <button type="button" className="ghost-button" onClick={() => {
-                if (manual) setForm((current) => ({ ...current, ...selection }));
+                if (manual) setForm((current) => ({ ...current, ...selection, ...emptySpecs }));
                 setManual(!manual);
               }}>{t(manual ? "vehicles.catalogBack" : "vehicles.enterManually")}</button>
               <a href="https://vehiclesdb.com" target="_blank" rel="noreferrer">{t("vehicles.catalogSource")}</a>
+              <a href="https://github.com/gor3a/vehicle-makes-models" target="_blank" rel="noreferrer">{t("vehicles.specSource")}</a>
             </div>
             <label>{t("vehicles.code")}<input required minLength={3} value={form.anonymous_code} onChange={(event) => setForm({ ...form, anonymous_code: event.target.value.toUpperCase() })} placeholder="ARAC-001" /></label>
             {manual ? <>
-              <label>{t("vehicles.brand")}<input required maxLength={80} value={form.brand} onChange={(event) => setForm({ ...form, brand: event.target.value })} placeholder="Renault" /></label>
-              <label>{t("vehicles.model")}<input required maxLength={80} value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })} placeholder="Clio" /></label>
+              <label>{t("vehicles.brand")}<input required maxLength={80} value={form.brand} onChange={(event) => setForm({ ...form, ...emptySpecs, brand: event.target.value })} placeholder="Renault" /></label>
+              <label>{t("vehicles.model")}<input required maxLength={80} value={form.model} onChange={(event) => setForm({ ...form, ...emptySpecs, model: event.target.value })} placeholder="Clio" /></label>
             </> : <>
               <VehicleCatalogInput
                 label={t("vehicles.brand")} placeholder={t("vehicles.searchBrand")} options={brands}
                 value={form.brand} selected={selection.brand} invalidMessage={t("vehicles.catalogRequired")}
                 onChange={(brand) => {
                   setSelection(emptySelection);
-                  setForm((current) => ({ ...current, brand, model: "" }));
+                  setForm((current) => ({ ...current, ...emptySpecs, brand, model: "" }));
                 }}
                 onSelect={(brand) => {
                   const brandChanged = brand !== selection.brand;
                   setSelection((current) => ({ brand, model: brandChanged ? "" : current.model }));
-                  setForm((current) => ({ ...current, brand, model: brandChanged ? "" : current.model }));
+                  setForm((current) => brandChanged ? { ...current, ...emptySpecs, brand, model: "" } : current);
                 }}
               />
               <VehicleCatalogInput
@@ -122,17 +139,17 @@ export function VehiclesPage({ canCreate, vehicles, orders, onChanged, notify, r
                 value={form.model} selected={selection.model} invalidMessage={t("vehicles.catalogRequired")}
                 onChange={(model) => {
                   setSelection((current) => ({ ...current, model: "" }));
-                  setForm((current) => ({ ...current, model }));
+                  setForm((current) => ({ ...current, ...emptySpecs, model }));
                 }}
                 onSelect={(model) => {
                   setSelection((current) => ({ ...current, model }));
-                  setForm((current) => ({ ...current, model }));
+                  setForm((current) => model === selection.model ? current : { ...current, ...emptySpecs, model });
                 }}
               />
             </>}
-            <label>{t("vehicles.year")}<input type="number" min="1950" max="2100" value={form.model_year} onChange={(event) => setForm({ ...form, model_year: event.target.value })} placeholder="2018" /></label>
-            <label>{t("vehicles.engine")}<input value={form.engine} onChange={(event) => setForm({ ...form, engine: event.target.value })} placeholder="1.5 dCi" /></label>
-            <label>{t("vehicles.fuel")}<select value={form.fuel_type} onChange={(event) => setForm({ ...form, fuel_type: event.target.value })}><option value="">{t("common.select")}</option><option>Diesel</option><option>Gasoline</option><option>LPG</option><option>Hybrid</option><option>Electric</option></select></label>
+            <VehicleSpecFields key={manual ? "manual" : `${selection.brand}:${selection.model}`}
+              brand={manual ? "" : selection.brand} model={manual ? "" : selection.model}
+              values={form} onChange={changeSpec} manualVehicle={manual} />
             <label>{t("vehicles.mileage")}<input type="number" min="0" value={form.mileage} onChange={(event) => setForm({ ...form, mileage: event.target.value })} placeholder="182000" /></label>
             <div className="form-actions"><button type="button" className="ghost-button" onClick={() => setShowForm(false)}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("vehicles.save")}</button></div>
           </form>
@@ -153,7 +170,7 @@ export function VehiclesPage({ canCreate, vehicles, orders, onChanged, notify, r
                 <div className="vehicle-card-head"><span className="vehicle-icon"><CarFront size={24} /></span><span className="code-chip">{vehicle.anonymous_code}</span></div>
                 <h3>{vehicle.brand} {vehicle.model}</h3>
                 <p>{vehicle.model_year ?? t("vehicles.noYear")} · {vehicle.engine || t("vehicles.noEngine")}</p>
-                <div className="vehicle-meta"><span><Gauge size={15} /> {formatNumber(vehicle.mileage, language)} km</span><span><Fuel size={15} /> {vehicle.fuel_type || "—"}</span></div>
+                <div className="vehicle-meta"><span><Gauge size={15} /> {formatNumber(vehicle.mileage, language)} km</span><span><Fuel size={15} /> {vehicle.fuel_type ? formatVehicleFuel(vehicle.fuel_type, t) : "—"}</span></div>
                 <div className="vehicle-footer"><strong>{serviceCount}</strong><span>{t("vehicles.serviceRecord")}</span></div>
               </article>
             );

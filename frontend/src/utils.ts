@@ -1,5 +1,9 @@
 import type { WorkOrderStatus } from "./types";
 
+export function vehicleSearchKey(value: string) {
+  return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i").replace(/[^\p{L}\p{N}]/gu, "");
+}
+
 export const WORK_ORDER_STATUSES: WorkOrderStatus[] = [
   "draft",
   "inspection",
