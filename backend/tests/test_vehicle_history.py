@@ -4,6 +4,7 @@ from decimal import Decimal
 from fastapi.testclient import TestClient
 
 from app import main
+from test_financial_pdf import pdf_pages
 from test_team_and_photos import checked, create_invite
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
 
@@ -19,7 +20,7 @@ def test_history_joins_only_selected_vehicle_and_preserves_archive_access(client
         "line_items": [{"item_type": "labor", "description": "Servis işlemi", "quantity": "1", "unit_price": "1000"}],
     }
     invoice = checked(owner.post(f"{order_api}/invoice", json=invoice_payload), 201)
-    checked(owner.post(f"/api/work-orders/{other_order['id']}/invoice", json=invoice_payload), 201)
+    other_invoice = checked(owner.post(f"/api/work-orders/{other_order['id']}/invoice", json=invoice_payload), 201)
     invoice_api = f"/api/invoices/{invoice['id']}"
     checked(owner.post(f"{invoice_api}/payments", json={"method": "cash", "amount": "200"}), 201)
 
@@ -36,6 +37,8 @@ def test_history_joins_only_selected_vehicle_and_preserves_archive_access(client
     api = f"/api/vehicles/{vehicle}/history"
     assert TestClient(main.app).get(api).status_code == 401
     assert outsider.get(api).status_code == 404
+    assert TestClient(main.app).get(f"{api}/pdf").status_code == 401
+    assert outsider.get(f"{api}/pdf").status_code == 404
     history = checked(owner.get(api))
     assert not history["vehicle"]["archived_at"]
     assert [row["id"] for row in history["work_orders"]] == [order["id"]]
@@ -53,6 +56,15 @@ def test_history_joins_only_selected_vehicle_and_preserves_archive_access(client
     dates = [datetime.fromisoformat(event["occurred_at"]) for event in history["events"]]
     assert dates == sorted(dates, reverse=True)
 
+    pdf = "\n".join(pdf_pages(owner.get(f"{api}/pdf"), "vehicle-history-HISTORY-01"))
+    for value in (
+        "Araç geçmişi", "Servis geçmişi", "İş emirleri", "Faturalar", "Servis randevusu", "Kontrol raporu",
+        "Yağ değişimi", "Ateşleme arızası", "P0300", invoice["invoice_number"],
+        "1.200,00 TRY", "Ödenen 200,00 TRY", "Kalan bakiye 1.000,00 TRY",
+    ):
+        assert value in pdf
+    assert all(value not in pdf for value in (other_invoice["invoice_number"], "P0299", "Diğer aracın arızası", "Arşiv"))
+
     checked(owner.post(f"{invoice_api}/payments", json={"method": "cash", "amount": "1000"}), 201)
     checked(owner.post(f"{order_api}/deliver"))
     checked(owner.patch(f"/api/vehicles/{vehicle}/archive", json={"archived": True}))
@@ -62,6 +74,8 @@ def test_history_joins_only_selected_vehicle_and_preserves_archive_access(client
     assert any(event["kind"] == "delivered" for event in archived["events"])
     assert Decimal(archived["invoices"][0]["balance_due"]) == 0
     assert len(archived["work_orders"]) == len(archived["invoices"]) == 1
+    pdf = "\n".join(pdf_pages(owner.get(f"{api}/pdf"), "vehicle-history-HISTORY-01"))
+    assert all(value in pdf for value in ("Arşiv", "Araç teslim edildi", invoice["invoice_number"], "Kalan bakiye 0,00 TRY"))
 
 
 def test_vehicle_history_respects_finance_permissions(clients):
@@ -81,10 +95,15 @@ def test_vehicle_history_respects_finance_permissions(clients):
     assert all(event["kind"] not in {"appointment", "reminder"} for event in history["events"])
     assert invoice["invoice_number"] not in employee.get(api).text
     assert employee.get(f"/api/invoices/{invoice['id']}").status_code == 403
+    pdf = "\n".join(pdf_pages(employee.get(f"{api}/pdf"), "vehicle-history-HISTORY-TEAM"))
+    assert "İş emirleri" in pdf and "P0299" in pdf
+    assert "Faturalar" not in pdf and invoice["invoice_number"] not in pdf
 
     member = checked(owner.get("/api/team/members"))[0]
     assert owner.patch(f"/api/team/members/{member['id']}", json={"role": "advisor"}).status_code == 204
     assert checked(employee.get(api))["invoices"][0]["id"] == invoice["id"]
+    pdf = "\n".join(pdf_pages(employee.get(f"{api}/pdf?language=en"), "vehicle-history-HISTORY-TEAM"))
+    assert all(value in pdf for value in ("Service history", "Work orders", "Invoices", invoice["invoice_number"], "60.00 TRY"))
 
 
 def test_empty_vehicle_history(clients):
@@ -93,3 +112,23 @@ def test_empty_vehicle_history(clients):
     history = checked(owner.get(f"/api/vehicles/{vehicle}/history"))
     assert history["vehicle"]["id"] == vehicle
     assert history["events"] == history["work_orders"] == history["invoices"] == []
+    pdf = "\n".join(pdf_pages(owner.get(f"/api/vehicles/{vehicle}/history/pdf"), "vehicle-history-HISTORY-EMPTY"))
+    assert all(value in pdf for value in ("henüz kayıt yok", "iş emri yok", "fatura yok"))
+
+
+def test_vehicle_history_pdf_preserves_long_technical_notes(clients):
+    owner, _ = clients
+    vehicle = create_vehicle(owner, "HISTORY-LONG")
+    notes = "\n".join(
+        f"Ölçüm {index:03d} - Ön sağ sıcaklık < 20 °C & araç rölantide."
+        for index in range(1, 110)
+    )
+    order = create_order(owner, vehicle, "P0300", status="completed", mileage=120_000, actions=notes, result="Son kontrol başarılı.")
+    invoice = checked(owner.post(f"/api/work-orders/{order['id']}/invoice", json={
+        "line_items": [{"item_type": "labor", "description": "Ölçüm", "quantity": 1, "unit_price": 350, "tax_rate": 10}],
+    }), 201)
+    pages = pdf_pages(owner.get(f"/api/vehicles/{vehicle}/history/pdf"), "vehicle-history-HISTORY-LONG")
+    assert len(pages) > 1
+    assert "Ölçüm 001 - Ön sağ sıcaklık < 20 °C & araç rölantide." in pages[0]
+    assert all(value in pages[-1] for value in ("Ölçüm 109", "Son kontrol başarılı.", invoice["invoice_number"], "385,00 TRY"))
+    assert all(f"Sayfa {index}" in page for index, page in enumerate(pages, 1))

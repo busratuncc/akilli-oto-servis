@@ -16,7 +16,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { EstimateExtraControls } from "../components/EstimateExtras";
 import { VatBreakdown } from "../components/VatBreakdown";
-import { FinancialPdfButton } from "../components/FinancialPdfButton";
+import { PdfDownloadButton } from "../components/PdfDownloadButton";
 import { useI18n } from "../i18n";
 import { invoicePreview } from "../invoiceCalculation";
 import type { DepositMode, Estimate, InventoryPart, InvoiceItemType, Vehicle, WorkOrder } from "../types";
@@ -283,7 +283,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
           <strong>{formatCurrency(item.line_total, language)}</strong>
         </div>)}</div>
         <div className="invoice-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(selected.subtotal, language)}</strong></span><span>{t("finance.discount")}<strong>-{formatCurrency(selected.discount_amount, language)}</strong></span><VatBreakdown groups={selected.tax_breakdown} /><span>{t("finance.tax")}<strong>{formatCurrency(selected.tax_amount, language)}</strong></span></div>
-        <FinancialPdfButton key={selected.id} resource="estimates" id={selected.id} number={selected.estimate_number} />
+        <PdfDownloadButton key={selected.id} loadPdf={(language) => api.financialPdf("estimates", selected.id, language)} fullWidth />
         {selected.notes && <div className="estimate-note">{selected.notes}</div>}{selected.response_note && <div className="estimate-response"><strong>{t("estimate.customerNote")}</strong><p>{selected.response_note}</p></div>}
         {shareLink && <div className="share-link-box"><span><Link2 size={16} /> {t("estimate.oneTimeLink")}</span><input readOnly value={shareLink} /><button className="secondary-button" onClick={() => void copyLink()}><ClipboardCopy size={16} /> {t("estimate.copy")}</button><small>{t("estimate.linkSecurity")}</small></div>}
         {["draft", "sent", "rejected", "expired"].includes(selected.status) && <button className="primary-button full-button" disabled={saving} onClick={() => void sendEstimate()}><Send size={16} /> {selected.status === "sent" ? t("estimate.renewLink") : t("estimate.sendApproval")}</button>}

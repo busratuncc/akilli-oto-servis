@@ -89,6 +89,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+async function requestPdf(path: string): Promise<{ blob: Blob; filename: string }> {
+  const response = await apiResponse(path);
+  const disposition = response.headers.get("Content-Disposition");
+  const filename = disposition?.match(/^attachment;\s*filename="([^"]+)"$/i)?.[1] ?? "report.pdf";
+  return { blob: await response.blob(), filename };
+}
+
 export const api = {
   register: (payload: RegistrationPayload) =>
     request<AuthResponse>("/auth/register", {
@@ -134,6 +141,8 @@ export const api = {
     request<AnalyticsOverview>(`/analytics/overview?days=${days}`),
   listVehicles: () => request<Vehicle[]>("/vehicles"),
   vehicleHistory: (id: string, signal?: AbortSignal) => request<VehicleHistory>(`/vehicles/${id}/history`, { signal }),
+  vehicleHistoryPdf: (id: string, language: "tr" | "en") =>
+    requestPdf(`/vehicles/${id}/history/pdf?language=${language}`),
   createVehicle: (payload: Record<string, unknown>) =>
     request<Vehicle>("/vehicles", { method: "POST", body: JSON.stringify(payload) }),
   updateVehicle: (id: string, payload: Record<string, unknown>) =>
@@ -181,7 +190,7 @@ export const api = {
   listInvoices: () => request<Invoice[]>("/invoices"),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),
   financialPdf: (resource: "estimates" | "invoices", id: string, language: "tr" | "en") =>
-    apiResponse(`/${resource}/${id}/pdf?language=${language}`).then((response) => response.blob()),
+    requestPdf(`/${resource}/${id}/pdf?language=${language}`),
   financeSummary: () => request<FinanceSummary>("/finance/summary"),
   createInvoice: (workOrderId: string, payload: InvoiceCreatePayload) =>
     request<Invoice>(`/work-orders/${workOrderId}/invoice`, {

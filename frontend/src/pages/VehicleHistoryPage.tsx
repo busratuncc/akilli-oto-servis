@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight, CalendarDays, CarFront, ClipboardList, Receipt
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../api";
+import { PdfDownloadButton } from "../components/PdfDownloadButton";
 import { StatusBadge } from "../components/StatusBadge";
 import { formatVehicleFuel } from "../components/VehicleSpecFields";
 import { useI18n } from "../i18n";
@@ -56,6 +57,7 @@ export function VehicleHistoryPage() {
           ].filter(Boolean).join(" · ")}</p>
         </div>
         {vehicle.archived_at && <span className="status-badge status-draft">{t("vehicles.archivedList")}</span>}
+        <PdfDownloadButton loadPdf={(locale) => api.vehicleHistoryPdf(vehicle.id, locale)} />
       </header>
 
       <section className="panel" aria-labelledby="vehicle-timeline">

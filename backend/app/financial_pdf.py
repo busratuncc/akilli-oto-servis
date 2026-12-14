@@ -1,68 +1,22 @@
-from datetime import date
 from decimal import Decimal
-from functools import lru_cache
 from io import BytesIO
-from pathlib import Path
-from threading import Lock
-from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import KeepTogether, LongTable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import KeepTogether, LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app import schemas, scheduling
-
-INK = colors.HexColor("#142231")
-MUTED = colors.HexColor("#526477")
-BORDER = colors.HexColor("#dce3e9")
-PALE = colors.HexColor("#f3f6f8")
-ACCENT = colors.HexColor("#ca4d19")
-MARGIN = 42
-WIDTH = A4[0] - 2 * MARGIN - 12
-REGULAR = "ServiceSans"
-BOLD = "ServiceSansBold"
-PDF_BUILD_LOCK = Lock()
-
-
-@lru_cache(maxsize=1)
-def register_fonts() -> None:
-    for directory, regular, bold in (
-        ("/usr/share/fonts/truetype/dejavu", "DejaVuSans.ttf", "DejaVuSans-Bold.ttf"),
-        ("C:/Windows/Fonts", "arial.ttf", "arialbd.ttf"),
-        ("/System/Library/Fonts/Supplemental", "Arial.ttf", "Arial Bold.ttf"),
-    ):
-        font_dir = Path(directory)
-        if (font_dir / regular).is_file() and (font_dir / bold).is_file():
-            pdfmetrics.registerFont(TTFont(REGULAR, str(font_dir / regular)))
-            pdfmetrics.registerFont(TTFont(BOLD, str(font_dir / bold)))
-            return
-    raise RuntimeError("A Unicode PDF font is required (DejaVu Sans or Arial)")
-
-
-def number(value: Decimal, language: str, *, money: bool = True) -> str:
-    formatted = f"{value or Decimal(0):,.2f}"
-    if not money:
-        formatted = formatted.rstrip("0").rstrip(".")
-    if language == "tr":
-        return formatted.translate(str.maketrans(".,", ",."))
-    return formatted
+from app.pdf_documents import (
+    ACCENT, BOLD, BORDER, INK, MARGIN, MUTED, PALE, REGULAR, WIDTH, build_document, display_date, number, paragraph,
+    prepare_fonts,
+)
 
 
 def rate(value: Decimal, language: str) -> str:
     percent = number(value, language, money=False)
     return f"%{percent}" if language == "tr" else f"{percent}%"
-
-
-def display_date(value: date, language: str) -> str:
-    return value.strftime("%d.%m.%Y" if language == "tr" else "%d/%m/%Y")
-
-
-def paragraph(value: str, style: ParagraphStyle) -> Paragraph:
-    return Paragraph(escape(value).replace("\n", "<br/>"), style)
 
 
 def render(
@@ -80,8 +34,7 @@ def render(
     language: str,
     note: str | None = None,
 ) -> bytes:
-    with PDF_BUILD_LOCK:
-        register_fonts()
+    prepare_fonts()
     tr = language == "tr"
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -170,23 +123,7 @@ def render(
     if note:
         story.extend([Spacer(1, 16), paragraph("Teklif notu" if tr else "Estimate note", section), paragraph(note, body)])
 
-    def page_footer(canvas, document):
-        canvas.saveState()
-        canvas.setStrokeColor(ACCENT)
-        canvas.setLineWidth(2)
-        canvas.line(MARGIN, A4[1] - 31, A4[0] - MARGIN, A4[1] - 31)
-        canvas.setStrokeColor(BORDER)
-        canvas.setLineWidth(0.5)
-        canvas.line(MARGIN, 34, A4[0] - MARGIN, 34)
-        canvas.setFillColor(MUTED)
-        canvas.setFont(REGULAR, 8)
-        canvas.drawString(MARGIN, 20, document_number)
-        canvas.drawRightString(A4[0] - MARGIN, 20, f"{'Sayfa' if tr else 'Page'} {document.page}")
-        canvas.restoreState()
-
-    # ReportLab's globally registered TrueType fonts cannot build concurrent documents.
-    with PDF_BUILD_LOCK:
-        doc.build(story, onFirstPage=page_footer, onLaterPages=page_footer)
+    build_document(doc, story, reference=document_number, language=language)
     return buffer.getvalue()
 
 

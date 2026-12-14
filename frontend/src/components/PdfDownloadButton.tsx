@@ -1,13 +1,11 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
 
-import { api } from "../api";
 import { useI18n } from "../i18n";
 
-export function FinancialPdfButton({ resource, id, number }: {
-  resource: "estimates" | "invoices";
-  id: string;
-  number: string;
+export function PdfDownloadButton({ loadPdf, fullWidth = false }: {
+  loadPdf: (language: "tr" | "en") => Promise<{ blob: Blob; filename: string }>;
+  fullWidth?: boolean;
 }) {
   const { language, t } = useI18n();
   const [downloading, setDownloading] = useState(false);
@@ -17,11 +15,11 @@ export function FinancialPdfButton({ resource, id, number }: {
     setDownloading(true);
     setFailed(false);
     try {
-      const pdf = await api.financialPdf(resource, id, language);
-      const url = URL.createObjectURL(pdf);
+      const { blob, filename } = await loadPdf(language);
+      const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${number}.pdf`;
+      link.download = filename;
       document.body.append(link);
       link.click();
       link.remove();
@@ -34,9 +32,9 @@ export function FinancialPdfButton({ resource, id, number }: {
   }
 
   return <>
-    <button type="button" className="secondary-button full-button" disabled={downloading} onClick={() => void download()}>
-      <Download size={17} /> {t(downloading ? "finance.pdfPreparing" : "finance.pdfDownload")}
+    <button type="button" className={fullWidth ? "secondary-button full-button" : "secondary-button"} disabled={downloading} onClick={() => void download()}>
+      <Download size={17} /> {t(downloading ? "pdf.preparing" : "pdf.download")}
     </button>
-    {failed && <p className="inline-warning" role="alert">{t("finance.pdfError")}</p>}
+    {failed && <p className="inline-warning" role="alert">{t("pdf.error")}</p>}
   </>;
 }

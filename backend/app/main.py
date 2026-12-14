@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import access, financial_pdf, photo_processing, speech_evaluation, vehicle_history, work_order_review
+from app import access, financial_pdf, photo_processing, speech_evaluation, vehicle_history, vehicle_history_pdf, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 
@@ -65,6 +66,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 
@@ -1325,6 +1327,17 @@ def get_vehicle_history(
     return vehicle_history.read(db, vehicle, owner_id, include_administration=request.state.role != "mechanic")
 
 
+@app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/history/pdf")
+def download_vehicle_history_pdf(
+    vehicle_id: uuid.UUID, request: Request, language: schemas.Language = "tr", db: Session = Depends(get_db),
+) -> Response:
+    data = get_vehicle_history(vehicle_id, request, db)
+    workshop = workshop_name(db, request.state.owner_id)
+    db.rollback()
+    code = re.sub(r"[^A-Za-z0-9_-]+", "-", data.vehicle.anonymous_code).strip("-_") or vehicle_id.hex[:8]
+    return pdf_response(vehicle_history_pdf.render(data, workshop, language), f"vehicle-history-{code}")
+
+
 @app.patch(f"{settings.api_prefix}/vehicles/{{vehicle_id}}", response_model=schemas.VehicleRead)
 def update_vehicle(
     vehicle_id: uuid.UUID,
@@ -2176,20 +2189,23 @@ def get_invoice(
     return finance.to_read(get_invoice_or_404(invoice_id, request.state.owner_id, db))
 
 
-def financial_pdf_response(content: bytes, number: str) -> Response:
+def pdf_response(content: bytes, name: str) -> Response:
     return Response(
         content=content,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{number}.pdf"', "Cache-Control": "private, no-store"},
+        headers={"Content-Disposition": f'attachment; filename="{name}.pdf"', "Cache-Control": "private, no-store"},
     )
 
 
+def workshop_name(db: Session, owner_id: uuid.UUID) -> str:
+    return db.scalar(select(models.User.workshop_name).where(models.User.id == owner_id)) or "Akıllı Oto Servis"
+
+
 def document_context(db: Session, owner_id: uuid.UUID, vehicle: models.Vehicle) -> tuple[str, str]:
-    workshop = db.scalar(select(models.User.workshop_name).where(models.User.id == owner_id))
     description = f"{vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}"
     if vehicle.model_year:
         description += f" ({vehicle.model_year})"
-    return workshop or "Akıllı Oto Servis", description
+    return workshop_name(db, owner_id), description
 
 
 @app.get(f"{settings.api_prefix}/invoices/{{invoice_id}}/pdf")
@@ -2204,7 +2220,7 @@ def download_invoice_pdf(
     data = finance.to_read(invoice)
     workshop, vehicle = document_context(db, owner_id, invoice.work_order.vehicle)
     db.rollback()
-    return financial_pdf_response(financial_pdf.invoice(data, workshop, vehicle, language), data.invoice_number)
+    return pdf_response(financial_pdf.invoice(data, workshop, vehicle, language), data.invoice_number)
 
 
 @app.post(
@@ -3669,7 +3685,7 @@ def download_estimate_pdf(
     data = estimate_read(record)
     workshop, vehicle = document_context(db, owner_id, record.work_order.vehicle)
     db.rollback()
-    return financial_pdf_response(financial_pdf.estimate(data, workshop, vehicle, language), data.estimate_number)
+    return pdf_response(financial_pdf.estimate(data, workshop, vehicle, language), data.estimate_number)
 
 
 @app.patch(
