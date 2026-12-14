@@ -29,11 +29,14 @@ PUBLIC_API_PREFIXES = (f"{settings.api_prefix}/public/estimates/",)
 
 @app.middleware("http")
 async def require_authenticated_session(request: Request, call_next):
+    if any(request.url.path.startswith(prefix) for prefix in PUBLIC_API_PREFIXES):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     if (
         request.method == "OPTIONS"
         or not request.url.path.startswith(settings.api_prefix)
         or request.url.path in PUBLIC_API_PATHS
-        or any(request.url.path.startswith(prefix) for prefix in PUBLIC_API_PREFIXES)
     ):
         return await call_next(request)
 
@@ -585,6 +588,70 @@ def public_estimate_or_404(
     return estimate_record
 
 
+def customer_next_action(record: models.Estimate, payment: dict) -> str | None:
+    order = record.work_order
+    if order.delivered_at or order.status == "cancelled" or record.status == "cancelled":
+        return None
+    if record.status == "sent":
+        return "approve_estimate"
+    if payment["deposit_state"] == "awaiting_payment":
+        return "pay_deposit"
+    if payment["deposit_state"] == "expired":
+        return "request_deposit_extension"
+    if has_pending_extra(record):
+        return "review_extra"
+    if order.status != "completed":
+        return "await_workshop"
+    if record.converted_invoice is None or record.converted_invoice.status == "cancelled":
+        return "await_invoice"
+    if payment["balance_due"] > 0:
+        return "pay_balance"
+    return "collect_vehicle"
+
+
+def customer_progress(
+    record: models.Estimate, status: str, payment: dict,
+) -> schemas.CustomerProgressRead | None:
+    if status not in {"sent", "approved", "converted", "cancelled"}:
+        return None
+
+    order = record.work_order
+    closed = order.status == "cancelled" or status == "cancelled"
+    if closed:
+        phase = "cancelled"
+    elif order.delivered_at:
+        phase = "delivered"
+    elif order.status == "draft":
+        phase = "received"
+    else:
+        phase = order.status
+
+    deposit = record.deposit
+    refund = deposit.refund if deposit else None
+    events = [
+        ("opened", order.created_at),
+        ("approved", record.responded_at),
+        ("deposit_paid", deposit.received_at if deposit else None),
+        ("repair_completed", order.completed_at),
+        ("delivered", order.delivered_at),
+        ("refunded", refund.created_at if refund else None),
+    ]
+    milestones = [
+        schemas.CustomerProgressMilestone(event=event, at=at)
+        for event, at in events if at is not None
+    ]
+    milestones.sort(key=lambda milestone: milestone.at)
+    show_update = not closed and (order.customer_update_note or (not order.delivered_at and order.expected_delivery_on))
+    return schemas.CustomerProgressRead(
+        status=phase,
+        next_action=customer_next_action(record, payment),
+        expected_delivery_on=None if closed or order.delivered_at else order.expected_delivery_on,
+        note=None if closed else order.customer_update_note,
+        updated_at=order.customer_updated_at if show_update else None,
+        milestones=milestones,
+    )
+
+
 def public_estimate_read(
     estimate_record: models.Estimate,
     workshop_name: str,
@@ -593,10 +660,12 @@ def public_estimate_read(
     vehicle_description = " ".join(
         part for part in [vehicle.brand, vehicle.model, str(vehicle.model_year or "")] if part
     )
+    status = estimate_display_status(estimate_record)
+    payment = estimate_payment_summary(estimate_record)
     return schemas.EstimatePublicRead(
         id=estimate_record.id,
         estimate_number=estimate_record.estimate_number,
-        status=estimate_display_status(estimate_record),
+        status=status,
         workshop_name=workshop_name,
         vehicle_code=vehicle.anonymous_code,
         vehicle_description=vehicle_description,
@@ -615,7 +684,8 @@ def public_estimate_read(
         line_items=[
             schemas.EstimateLineRead.model_validate(item) for item in estimate_record.line_items
         ],
-        **estimate_payment_summary(estimate_record),
+        service_progress=customer_progress(estimate_record, status, payment),
+        **payment,
     )
 
 
@@ -1467,6 +1537,46 @@ def update_work_order(
     )
     db.commit()
     return get_work_order_or_404(work_order_id, request.state.owner_id, db)
+
+
+@app.put(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/customer-progress",
+    response_model=schemas.WorkOrderRead,
+)
+def update_customer_progress(
+    work_order_id: uuid.UUID,
+    payload: schemas.CustomerProgressUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> models.WorkOrder:
+    owner_id = request.state.owner_id
+    order = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    if order.delivered_at or order.status == "cancelled":
+        raise HTTPException(status_code=409, detail="Teslim veya iptal sonrası müşteri bilgilendirmesi düzenlenemez")
+
+    changes = {
+        "expected_delivery_on": payload.expected_delivery_on,
+        "customer_update_note": (payload.customer_update_note or "").strip() or None,
+    }
+    changes = {field: value for field, value in changes.items() if getattr(order, field) != value}
+    if not changes:
+        return order
+    version = schemas.to_utc(order.customer_updated_at) if order.customer_updated_at else None
+    if payload.version != version:
+        raise HTTPException(status_code=409, detail="Bilgilendirme değişti. Güncel kaydı yükleyip tekrar deneyin")
+    delivery_date_changed = "expected_delivery_on" in changes and payload.expected_delivery_on is not None
+    if delivery_date_changed and payload.expected_delivery_on < scheduling.workshop_today():
+        raise HTTPException(status_code=422, detail="Tahmini teslim tarihi geçmişte olamaz")
+
+    for field, value in changes.items():
+        setattr(order, field, value)
+    order.customer_updated_at = datetime.now(timezone.utc)
+    auth.add_audit_event(
+        db, owner_id, "work_order.customer_progress_updated",
+        entity_type="work_order", entity_id=order.id, event_data={"fields": sorted(changes)},
+    )
+    db.commit()
+    return get_work_order_or_404(work_order_id, owner_id, db)
 
 
 def enforce_work_order_role(request: Request, payload: schemas.WorkOrderCreate | schemas.WorkOrderUpdate) -> None:

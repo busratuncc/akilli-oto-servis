@@ -72,6 +72,9 @@ class WorkOrder(Base):
     estimated_labor_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
     actual_labor_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expected_delivery_on: Mapped[date | None] = mapped_column(Date)
+    customer_update_note: Mapped[str | None] = mapped_column(String(600))
+    customer_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     vehicle: Mapped[Vehicle] = relationship(back_populates="work_orders")
     technician: Mapped["Technician | None"] = relationship(back_populates="work_orders")

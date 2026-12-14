@@ -11,7 +11,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { EstimateExtraControls } from "../components/EstimateExtras";
@@ -52,15 +52,17 @@ function defaultValidUntil() {
 export function EstimatesPage({ canCollect, vehicles, orders, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const trackedOrderId = searchParams.get("workOrder");
   const [estimates, setEstimates] = useState<Estimate[]>([]);
   const [parts, setParts] = useState<InventoryPart[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [shareLink, setShareLink] = useState("");
+  const [sharedEstimate, setSharedEstimate] = useState<{ id: string; url: string } | null>(null);
   const [dueDate, setDueDate] = useState("");
-  const [workOrderId, setWorkOrderId] = useState("");
+  const [workOrderId, setWorkOrderId] = useState(trackedOrderId ?? "");
   const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
   const [discount, setDiscount] = useState("0");
   const [taxRate, setTaxRate] = useState("20");
@@ -78,15 +80,18 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
       ]);
       setEstimates(estimateData);
       setParts(partData.filter((part) => part.active));
-      setSelectedId((current) => current && estimateData.some((item) => item.id === current)
-        ? current
-        : estimateData[0]?.id ?? "");
+      const matching = estimateData.filter((item) => !trackedOrderId || item.work_order_id === trackedOrderId);
+      const active = trackedOrderId
+        ? matching.find((item) => ["sent", "approved", "converted"].includes(item.status))
+        : undefined;
+      setSelectedId((current) => matching.some((item) => item.id === current)
+        ? current : (active ?? matching[0])?.id ?? "");
     } catch (error) {
       reportError(error instanceof Error ? error.message : t("estimate.loadError"));
     } finally {
       setLoading(false);
     }
-  }, [reportError, t]);
+  }, [reportError, t, trackedOrderId]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -97,12 +102,15 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
 
   const vehicleMap = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);
   const orderMap = useMemo(() => new Map(orders.map((order) => [order.id, order])), [orders]);
-  const selected = estimates.find((item) => item.id === selectedId) ?? null;
+  const visibleEstimates = trackedOrderId ? estimates.filter((item) => item.work_order_id === trackedOrderId) : estimates;
+  const selected = visibleEstimates.find((item) => item.id === selectedId) ?? null;
+  const shareLink = sharedEstimate?.id === selected?.id ? sharedEstimate?.url ?? "" : "";
   const convertedOrders = useMemo(
     () => new Set(estimates.filter((item) => item.status === "converted").map((item) => item.work_order_id)),
     [estimates],
   );
-  const availableOrders = orders.filter((order) => order.status !== "cancelled" && !convertedOrders.has(order.id));
+  const availableOrders = orders.filter((order) => order.status !== "cancelled" && !convertedOrders.has(order.id)
+    && (!trackedOrderId || order.id === trackedOrderId));
   const metrics = useMemo(() => ({
     draft: estimates.filter((item) => item.status === "draft").length,
     sent: estimates.filter((item) => item.status === "sent").length,
@@ -144,7 +152,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
         deposit_value: depositMode === "full" ? "0" : depositValue,
       });
       setShowForm(false);
-      setWorkOrderId("");
+      setWorkOrderId(trackedOrderId ?? "");
       setLines([emptyLine()]);
       setDiscount("0");
       setTaxRate("20");
@@ -167,7 +175,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
     setSaving(true);
     try {
       const result = await api.sendEstimate(selected.id);
-      setShareLink(result.approval_url);
+      setSharedEstimate({ id: result.estimate.id, url: result.approval_url });
       setEstimates((current) => current.map((item) => item.id === result.estimate.id ? result.estimate : item));
       notify(t("estimate.sent"));
     } catch (error) {
@@ -220,6 +228,11 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
   return <div className="page-stack estimate-page">
     <section className="page-title-row"><div><span className="section-kicker">{t("estimate.kicker")}</span><h2>{t("estimate.title")}</h2><p>{t("estimate.subtitle")}</p></div><button className="primary-button" onClick={() => setShowForm((value) => !value)}><Plus size={17} /> {t("estimate.new")}</button></section>
 
+    {trackedOrderId && <div className="filtered-estimates">
+      <strong>{t("tracking.orderFilter", { code: orderCode(trackedOrderId) })}</strong>
+      <Link to="/estimates" className="ghost-button">{t("tracking.allEstimates")}</Link>
+    </div>}
+
     <section className="metric-grid estimate-metrics">
       <div className="metric-card"><span className="metric-icon blue"><ReceiptText size={21} /></span><div><strong>{metrics.draft}</strong><span>{t("estimate.metricDraft")}</span></div></div>
       <div className="metric-card"><span className="metric-icon orange"><Send size={21} /></span><div><strong>{metrics.sent}</strong><span>{t("estimate.metricSent")}</span></div></div>
@@ -256,7 +269,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
       </form>
     </section>}
 
-    <section className="estimate-layout"><div className="panel"><div className="list-toolbar"><div><span className="section-kicker">{t("estimate.records", { count: estimates.length })}</span><h3>{t("estimate.listTitle")}</h3></div></div>{loading ? <div className="empty-state"><p>{t("estimate.loading")}</p></div> : <div className="estimate-list">{estimates.map((item) => { const order = orderMap.get(item.work_order_id); const vehicle = order ? vehicleMap.get(order.vehicle_id) : null; return <button className={`estimate-row ${selectedId === item.id ? "selected" : ""}`} key={item.id} onClick={() => { setSelectedId(item.id); setShareLink(""); }}><span className="estimate-row-icon"><FileCheck2 size={18} /></span><span><strong>{item.estimate_number}</strong><small>{vehicle?.anonymous_code ?? orderCode(item.work_order_id)} · {formatDateOnly(item.valid_until, language)}</small></span><i className={`estimate-status estimate-status-${item.status}`}>{t(`estimate.status.${item.status}`)}</i><strong>{formatCurrency(item.total_amount, language)}</strong></button>; })}{estimates.length === 0 && <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.empty")}</p><small>{t("estimate.emptyHelp")}</small></div>}</div>}</div>
+    <section className="estimate-layout"><div className="panel"><div className="list-toolbar"><div><span className="section-kicker">{t("estimate.records", { count: visibleEstimates.length })}</span><h3>{t("estimate.listTitle")}</h3></div></div>{loading ? <div className="empty-state"><p>{t("estimate.loading")}</p></div> : <div className="estimate-list">{visibleEstimates.map((item) => { const order = orderMap.get(item.work_order_id); const vehicle = order ? vehicleMap.get(order.vehicle_id) : null; return <button className={`estimate-row ${selectedId === item.id ? "selected" : ""}`} key={item.id} onClick={() => { setSelectedId(item.id); setSharedEstimate(null); }}><span className="estimate-row-icon"><FileCheck2 size={18} /></span><span><strong>{item.estimate_number}</strong><small>{vehicle?.anonymous_code ?? orderCode(item.work_order_id)} · {formatDateOnly(item.valid_until, language)}</small></span><i className={`estimate-status estimate-status-${item.status}`}>{t(`estimate.status.${item.status}`)}</i><strong>{formatCurrency(item.total_amount, language)}</strong></button>; })}{visibleEstimates.length === 0 && <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.empty")}</p><small>{t("estimate.emptyHelp")}</small></div>}</div>}</div>
 
       <aside className="panel estimate-detail">{!selected ? <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.select")}</p></div> : <><div className="detail-head"><div><span className="section-kicker">{selected.estimate_number}</span><h3>{formatCurrency(selected.total_amount, language)}</h3></div><span className={`estimate-status estimate-status-${selected.status}`}>{t(`estimate.status.${selected.status}`)}</span></div><div className="estimate-validity"><span>{t("estimate.version")} <strong>v{selected.version}</strong></span><span>{t("estimate.validUntil")} <strong>{formatDateOnly(selected.valid_until, language)}</strong></span></div><div className="invoice-detail-lines">{selected.line_items.map((item) => <div key={item.id}><span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)} · {item.quantity} × {formatCurrency(item.unit_price, language)}</small></span><strong>{formatCurrency(item.line_total, language)}</strong></div>)}</div><div className="invoice-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(selected.subtotal, language)}</strong></span><span>{t("finance.discount")}<strong>-{formatCurrency(selected.discount_amount, language)}</strong></span><span>{t("finance.tax")} ({selected.tax_rate}%)<strong>{formatCurrency(selected.tax_amount, language)}</strong></span></div>{selected.notes && <div className="estimate-note">{selected.notes}</div>}{selected.response_note && <div className="estimate-response"><strong>{t("estimate.customerNote")}</strong><p>{selected.response_note}</p></div>}
         {shareLink && <div className="share-link-box"><span><Link2 size={16} /> {t("estimate.oneTimeLink")}</span><input readOnly value={shareLink} /><button className="secondary-button" onClick={() => void copyLink()}><ClipboardCopy size={16} /> {t("estimate.copy")}</button><small>{t("estimate.linkSecurity")}</small></div>}

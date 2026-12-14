@@ -1,11 +1,18 @@
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 import re
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+
+
+def to_utc(value: datetime) -> datetime:
+    return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+UtcTimestamp = Annotated[datetime, AfterValidator(to_utc)]
 
 
 WorkOrderStatus = Literal[
@@ -273,7 +280,18 @@ class WorkOrderRead(BaseModel):
     updated_at: datetime
     completed_at: datetime | None
     delivered_at: datetime | None
+    expected_delivery_on: date | None
+    customer_update_note: str | None
+    customer_updated_at: UtcTimestamp | None
     dtc_codes: list[DtcCodeRead]
+
+
+class CustomerProgressUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_delivery_on: date | None
+    customer_update_note: str | None = Field(max_length=600)
+    version: UtcTimestamp | None
 
 
 class WorkOrderReviewFields(BaseModel):
@@ -894,6 +912,23 @@ class EstimatePublicDecision(EstimatePublicAccess):
     note: str | None = Field(default=None, max_length=1000)
 
 
+class CustomerProgressMilestone(BaseModel):
+    event: Literal["opened", "approved", "deposit_paid", "repair_completed", "delivered", "refunded"]
+    at: UtcTimestamp
+
+
+class CustomerProgressRead(BaseModel):
+    status: Literal["received", "inspection", "repairing", "waiting_parts", "completed", "delivered", "cancelled"]
+    next_action: Literal[
+        "approve_estimate", "pay_deposit", "request_deposit_extension", "review_extra",
+        "await_workshop", "await_invoice", "pay_balance", "collect_vehicle",
+    ] | None
+    expected_delivery_on: date | None
+    note: str | None
+    updated_at: UtcTimestamp | None
+    milestones: list[CustomerProgressMilestone]
+
+
 class EstimatePublicRead(EstimatePaymentSummary):
     id: uuid.UUID
     estimate_number: str
@@ -914,6 +949,7 @@ class EstimatePublicRead(EstimatePaymentSummary):
     responded_at: datetime | None
     response_note: str | None
     line_items: list[EstimateLineRead]
+    service_progress: CustomerProgressRead | None
 
 
 class EstimateConvertRequest(BaseModel):

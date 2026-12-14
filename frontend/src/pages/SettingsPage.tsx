@@ -33,6 +33,7 @@ const EVENT_LABEL_KEYS: Record<string, string> = {
   "vehicle.updated": "settings.eventVehicleUpdated",
   "work_order.created": "settings.eventOrderCreated",
   "work_order.updated": "settings.eventOrderUpdated",
+  "work_order.customer_progress_updated": "settings.eventCustomerProgressUpdated",
   "invoice.created": "settings.eventInvoiceCreated",
   "payment.recorded": "settings.eventPaymentRecorded",
   "inventory.part_created": "settings.eventPartCreated",

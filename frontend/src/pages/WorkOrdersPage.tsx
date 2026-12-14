@@ -6,7 +6,6 @@ import {
   ClipboardList,
   ClipboardCheck,
   Download,
-  FileCheck2,
   Plus,
   Search,
   ShieldCheck,
@@ -16,6 +15,7 @@ import {
 import { Link } from "react-router-dom";
 
 import { api } from "../api";
+import { CustomerProgressEditor } from "../components/CustomerProgress";
 import { StatusBadge } from "../components/StatusBadge";
 import { parseDtcInput, WorkOrderComparison } from "../components/WorkOrderComparison";
 import { WorkOrderPhotos } from "../components/WorkOrderPhotos";
@@ -338,8 +338,11 @@ export function WorkOrdersPage({
                       <small>{t("orders.deliveryHelp")}</small>
                       <button className="primary-button full-button" disabled={updatingId === selectedOrder.id} onClick={() => void deliver(selectedOrder.id)}>{t("orders.deliver")}</button>
                     </div>)}
+                {intake && <CustomerProgressEditor key={selectedOrder.id} order={selectedOrder} onReload={onChanged} onSaved={async () => {
+                  await onChanged();
+                  notify(t("tracking.saved"));
+                }} />}
                 <Link className="ghost-button full-button" to={`/inspections?workOrder=${selectedOrder.id}`}><ClipboardCheck size={17} /> {t("orders.openInspection")}</Link>
-                {intake && <Link className="ghost-button full-button" to="/estimates"><FileCheck2 size={17} /> {t("orders.openEstimate")}</Link>}
                 {technical && !selectedOrder.approved_by_mechanic && <button className="secondary-button full-button" disabled={updatingId === selectedOrder.id} onClick={() => void updateOrder(selectedOrder.id, { approved_by_mechanic: true }, t("orders.approvalSet"))}><CheckCircle2 size={17} /> {t("orders.approve")}</button>}
               </>
             );

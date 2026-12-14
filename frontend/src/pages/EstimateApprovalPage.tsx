@@ -10,7 +10,8 @@ import {
 } from "lucide-react";
 import { useParams, useSearchParams } from "react-router-dom";
 
-import { api } from "../api";
+import { api, ApiError } from "../api";
+import { PublicServiceProgress } from "../components/CustomerProgress";
 import { EstimateExtrasList } from "../components/EstimateExtras";
 import { CustomerWorkOrderPhotos } from "../components/WorkOrderPhotos";
 import { useI18n } from "../i18n";
@@ -28,18 +29,47 @@ export function EstimateApprovalPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
+  const [photoVersion, setPhotoVersion] = useState(0);
 
   useEffect(() => {
+    let active = true;
     if (!estimateId || !token) {
       setError(t("publicEstimate.invalid"));
+      setEstimate(null);
       setLoading(false);
       return;
     }
     void api.publicEstimateDetails(estimateId, token)
-      .then(setEstimate)
-      .catch((requestError) => setError(requestError instanceof Error ? requestError.message : t("publicEstimate.invalid")))
-      .finally(() => setLoading(false));
+      .then((data) => { if (active) setEstimate(data); })
+      .catch((requestError) => {
+        if (!active) return;
+        setEstimate(null);
+        setError(requestError instanceof Error ? requestError.message : t("publicEstimate.invalid"));
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [estimateId, t, token]);
+
+  async function refresh() {
+    setRefreshing(true);
+    setRefreshError("");
+    setError("");
+    try {
+      setEstimate(await api.publicEstimateDetails(estimateId, token));
+      setPhotoVersion((current) => current + 1);
+    } catch (requestError) {
+      if (requestError instanceof ApiError && [404, 410].includes(requestError.status)) {
+        setEstimate(null);
+        setError(t("publicEstimate.invalid"));
+      } else {
+        setRefreshError(t("tracking.refreshError"));
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function decide(decision: "approved" | "rejected") {
     setSubmitting(true);
@@ -87,13 +117,13 @@ export function EstimateApprovalPage() {
 
   if (!estimate) return null;
   const decided = ["approved", "rejected", "converted"].includes(estimate.status);
-  const actionable = estimate.status === "sent";
+  const actionable = estimate.status === "sent" && estimate.service_progress?.status !== "cancelled";
   const paymentStage = estimate.deposit_state === "awaiting_payment" ? "deposit"
     : estimate.balance_payment_available ? "balance" : null;
 
   return <div className="public-estimate-page">
     <div className="public-estimate-shell">
-      <header className="public-estimate-header"><span className="brand-mark"><Wrench size={21} /></span><div><strong>{estimate.workshop_name}</strong><small>{t("publicEstimate.secureApproval")}</small></div><span className="public-security"><ShieldCheck size={16} /> {t("publicEstimate.privateLink")}</span></header>
+      <header className="public-estimate-header"><span className="brand-mark"><Wrench size={21} /></span><div><strong>{estimate.workshop_name}</strong><small>{t("tracking.header")}</small></div><span className="public-security"><ShieldCheck size={16} /> {t("publicEstimate.privateLink")}</span></header>
 
       <main className="public-estimate-content">
         {decided && <div className={`decision-banner decision-${estimate.status}`}>
@@ -105,6 +135,9 @@ export function EstimateApprovalPage() {
 
         <section className="public-estimate-title"><div><span className="section-kicker">{estimate.estimate_number}</span><h1>{t("publicEstimate.title")}</h1><p>{estimate.vehicle_code} · {estimate.vehicle_description}</p></div><div className="public-total"><small>{t("publicEstimate.total")}</small><strong>{formatCurrency(estimate.total_amount, language)}</strong><span>{t("publicEstimate.taxIncluded")}</span></div></section>
 
+        {estimate.service_progress && <PublicServiceProgress progress={estimate.service_progress} busy={refreshing || submitting} refreshing={refreshing} onRefresh={() => void refresh()} />}
+        {refreshError && <p className="card-form-error" role="alert">{refreshError}</p>}
+
         <section className="public-estimate-context"><span><FileCheck2 size={16} /><span><small>{t("publicEstimate.reportedIssue")}</small><strong>{estimate.complaint}</strong></span></span><span><Clock3 size={16} /><span><small>{t("publicEstimate.validUntil")}</small><strong>{formatDateOnly(estimate.valid_until, language)}</strong></span></span></section>
 
         <section className="public-estimate-lines"><div className="public-line public-line-head"><span>{t("publicEstimate.service")}</span><span>{t("publicEstimate.quantity")}</span><span>{t("publicEstimate.unitPrice")}</span><span>{t("publicEstimate.amount")}</span></div>{estimate.line_items.map((item) => <div className="public-line" key={item.id}><span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)}</small></span><span>{item.quantity}</span><span>{formatCurrency(item.unit_price, language)}</span><strong>{formatCurrency(item.line_total, language)}</strong></div>)}</section>
@@ -114,26 +147,26 @@ export function EstimateApprovalPage() {
         {estimate.notes && <section className="public-estimate-note"><strong>{t("publicEstimate.workshopNote")}</strong><p>{estimate.notes}</p></section>}
         {estimate.response_note && <section className="public-estimate-note response"><strong>{t("publicEstimate.yourNote")}</strong><p>{estimate.response_note}</p></section>}
 
-        <EstimateExtrasList extras={estimate.extras} refund={estimate.refund} renderAction={(item) => (
+        <div id="estimate-extras" tabIndex={-1}><EstimateExtrasList extras={estimate.extras} refund={estimate.refund} renderAction={(item) => (
           <div className="public-decision-actions">
-            <button className="reject-button" disabled={submitting} onClick={() => void decideExtra(item.id, "rejected")}>{t("extra.reject")}</button>
-            <button className="approve-button" disabled={submitting} onClick={() => void decideExtra(item.id, "approved")}>{t("extra.approve")}</button>
+            <button className="reject-button" disabled={refreshing || submitting} onClick={() => void decideExtra(item.id, "rejected")}>{t("extra.reject")}</button>
+            <button className="approve-button" disabled={refreshing || submitting} onClick={() => void decideExtra(item.id, "approved")}>{t("extra.approve")}</button>
           </div>
-        )} />
+        )} /></div>
         {estimate.revised_total !== estimate.total_amount && <div className="public-estimate-totals">
           <span className="public-grand-total">{t("extra.revisedTotal")}<strong>{formatCurrency(estimate.revised_total, language)}</strong></span>
         </div>}
 
-        {actionable && <section className="public-decision">
+        {actionable && <section className="public-decision" id="estimate-decision" tabIndex={-1}>
           <div><h3>{t("publicEstimate.decisionTitle")}</h3><p>{t("publicEstimate.decisionHelp")}</p></div>
           <label>{t("publicEstimate.optionalNote")}<textarea rows={3} maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("publicEstimate.notePlaceholder")} /></label>
           <div className="public-decision-actions">
-            <button className="reject-button" disabled={submitting} onClick={() => void decide("rejected")}><XCircle size={18} /> {t("publicEstimate.reject")}</button>
-            <button className="approve-button" disabled={submitting} onClick={() => void decide("approved")}><CheckCircle2 size={18} /> {submitting ? t("common.saving") : t(Number(estimate.deposit_required) > 0 ? "estimate.approveAndContinue" : "publicEstimate.approve")}</button>
+            <button className="reject-button" disabled={refreshing || submitting} onClick={() => void decide("rejected")}><XCircle size={18} /> {t("publicEstimate.reject")}</button>
+            <button className="approve-button" disabled={refreshing || submitting} onClick={() => void decide("approved")}><CheckCircle2 size={18} /> {submitting ? t("common.saving") : t(Number(estimate.deposit_required) > 0 ? "estimate.approveAndContinue" : "publicEstimate.approve")}</button>
           </div>
         </section>}
 
-        {estimate.status !== "cancelled" && (Number(estimate.deposit_required) > 0 || estimate.status === "converted") && <section className="public-decision">
+        {estimate.status !== "cancelled" && estimate.service_progress?.status !== "cancelled" && (Number(estimate.deposit_required) > 0 || estimate.status === "converted") && <section className="public-decision" id="estimate-payment" tabIndex={-1}>
           <h3>{t("estimate.paymentTitle")}</h3>
           {Number(estimate.deposit_required) > 0 && <div className="invoice-totals">
             <span>{t("estimate.depositRequired")}<strong>{formatCurrency(estimate.deposit_required, language)}</strong></span>
@@ -144,7 +177,7 @@ export function EstimateApprovalPage() {
           {estimate.deposit_state === "awaiting_payment" && estimate.deposit_due_at && <p>{t("estimate.depositDeadline", { date: formatDate(estimate.deposit_due_at, language) })}</p>}
           {paymentStage && <>
             <div className="test-mode-banner"><ShieldCheck size={19} /><span>{t("estimate.testPaymentHelp")}</span></div>
-            <button className="approve-button" disabled={submitting} onClick={() => void pay(paymentStage)}>
+            <button className="approve-button" disabled={refreshing || submitting} onClick={() => void pay(paymentStage)}>
               {submitting ? t("card.redirecting") : t(paymentStage === "deposit" ? "estimate.payDeposit" : "estimate.payBalance")}
             </button>
             {paymentStage === "deposit" && <p>{t("estimate.cashHelp")}</p>}
@@ -154,7 +187,7 @@ export function EstimateApprovalPage() {
             : estimate.status === "converted" && Number(estimate.balance_due) > 0 && !paymentStage && <p>{t("estimate.balanceAfterRepair")}</p>}
         </section>}
         {error && <div className="card-form-error" role="alert">{error}</div>}
-        <CustomerWorkOrderPhotos key={`${estimateId}:${token}`} estimateId={estimateId} token={token} />
+        <CustomerWorkOrderPhotos key={`${estimateId}:${token}:${photoVersion}`} estimateId={estimateId} token={token} />
       </main>
     </div>
   </div>;

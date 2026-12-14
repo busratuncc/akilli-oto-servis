@@ -43,7 +43,14 @@ export type WorkOrder = {
   updated_at: string;
   completed_at: string | null;
   delivered_at: string | null;
+  expected_delivery_on: string | null;
+  customer_update_note: string | null;
+  customer_updated_at: string | null;
   dtc_codes: DtcCode[];
+};
+
+export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "customer_update_note"> & {
+  version: string | null;
 };
 
 export type WorkOrderReviewFields = {
@@ -636,6 +643,19 @@ export type EstimateSendResponse = {
   expires_at: string;
 };
 
+export type CustomerProgress = {
+  status: Exclude<WorkOrderStatus, "draft"> | "received" | "delivered";
+  next_action: "approve_estimate" | "pay_deposit" | "request_deposit_extension" | "review_extra"
+    | "await_workshop" | "await_invoice" | "pay_balance" | "collect_vehicle" | null;
+  expected_delivery_on: string | null;
+  note: string | null;
+  updated_at: string | null;
+  milestones: {
+    event: "opened" | "approved" | "deposit_paid" | "repair_completed" | "delivered" | "refunded";
+    at: string;
+  }[];
+};
+
 export type PublicEstimate = EstimatePaymentSummary & {
   id: string;
   estimate_number: string;
@@ -656,5 +676,6 @@ export type PublicEstimate = EstimatePaymentSummary & {
   responded_at: string | null;
   response_note: string | null;
   line_items: EstimateLine[];
+  service_progress: CustomerProgress | null;
 };
 

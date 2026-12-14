@@ -197,6 +197,9 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .speech-results p, .speech-results h4 { margin: 0; }
 .order-review-panel, .obd-history-panel { display: grid; gap: 10px; margin: 12px 0 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .order-review-panel h4, .order-review-panel p, .obd-history-panel h4, .obd-history-panel p { margin: 0; }
+.customer-progress-editor .settings-form { grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; }
+.customer-progress-editor .settings-form button { justify-self: start; }
+.filtered-estimates { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .order-review-panel .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
 .work-order-comparison { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
 .work-order-comparison table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .77rem; }
@@ -770,6 +773,25 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .public-estimate-header small { color: #aebdca; font-size: .7rem; }
 .public-security { margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 999px; color: #84dabb; background: rgba(22,135,101,.18); font-size: .66rem; font-weight: 800; }
 .public-estimate-content { padding: 30px; }
+.service-progress { display: grid; gap: 14px; margin-top: 18px; padding: clamp(14px, 3vw, 22px); border: 1px solid #d7e5e2; border-radius: 15px; background: #f3f9f7; }
+.service-progress-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.service-progress-header h2, .service-progress h3 { margin: 0; color: #42576a; font-size: .8rem; }
+.service-progress-status { display: block; margin-top: 4px; color: #145843; font-size: 1.2rem; }
+.service-progress-refresh, .service-progress-action { min-height: 36px; display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border: 1px solid #bfd8cf; border-radius: 8px; color: #145843; background: #fff; text-align: left; font-size: .78rem; font-weight: 750; }
+.service-progress-refresh:hover, .service-progress-action:hover { border-color: #168765; }
+.service-progress-refresh:disabled, .service-progress-action:disabled { opacity: .6; }
+.service-progress-next { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: .85rem; }
+.service-progress-next > span { color: #42576a; }
+.service-progress-update { display: grid; gap: 6px; padding: 12px; border-radius: 9px; background: #fff; overflow-wrap: anywhere; }
+.service-progress-update p { margin: 0; white-space: pre-wrap; font-size: .88rem; }
+.service-progress-update small { color: #526274; }
+.service-progress-date { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .83rem; }
+.service-progress-timeline { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.service-progress-timeline li { display: flex; align-items: center; gap: 10px; font-size: .82rem; }
+.service-progress-timeline li > span:last-child { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.service-progress-timeline time { color: #526274; }
+.service-progress-marker { flex: 0 0 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; color: #145843; background: #deefe8; }
+#estimate-decision, #estimate-payment, #estimate-extras { scroll-margin-top: 14px; }
 .public-estimate-title { display: flex; align-items: flex-end; justify-content: space-between; gap: 25px; padding-bottom: 24px; border-bottom: 1px solid #e4e8ed; }
 .public-estimate-title h1 { margin: 5px 0 7px; font-size: clamp(1.55rem, 4vw, 2.2rem); letter-spacing: -.035em; }
 .public-estimate-title p { margin: 0; color: #6c7887; }

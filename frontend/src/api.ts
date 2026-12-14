@@ -6,6 +6,7 @@ import type {
   ExtractionPreview,
   Vehicle,
   WorkOrder,
+  CustomerProgressUpdate,
   WorkOrderPhoto,
   TeamMember,
   TeamInvite,
@@ -168,6 +169,8 @@ export const api = {
     }),
   deliverWorkOrder: (id: string) =>
     request<WorkOrder>(`/work-orders/${id}/deliver`, { method: "POST" }),
+  updateCustomerProgress: (id: string, payload: CustomerProgressUpdate) =>
+    request<WorkOrder>(`/work-orders/${id}/customer-progress`, { method: "PUT", body: JSON.stringify(payload) }),
   listInvoices: () => request<Invoice[]>("/invoices"),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),
   financeSummary: () => request<FinanceSummary>("/finance/summary"),
