@@ -191,6 +191,13 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .vehicle-history-heading h2 { margin: 6px 0; }
 .vehicle-history-heading p, .vehicle-history-empty { margin: 0; color: var(--muted); font-size: .85rem; }
 .vehicle-history-heading p:empty { display: none; }
+.vehicle-history-filter h3 { margin: 0 0 12px; font-size: 1rem; }
+.vehicle-history-filter-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.vehicle-history-filter-controls label { flex: 1 1 155px; max-width: 240px; min-width: 0; }
+.vehicle-history-filter-controls input { width: 100%; min-width: 0; }
+.vehicle-history-filter-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.vehicle-history-filter-actions button { min-height: 46px; }
+.vehicle-history-filter .inline-warning { margin: 12px 0 0; }
 .vehicle-history-section-title { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
 .vehicle-history-section-title svg { color: var(--orange); }
 .vehicle-history-section-title h3 { margin: 0; }

@@ -1,9 +1,10 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 
-from app import main
+from app import main, models
 from test_financial_pdf import pdf_pages
 from test_team_and_photos import checked, create_invite
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
@@ -132,3 +133,87 @@ def test_vehicle_history_pdf_preserves_long_technical_notes(clients):
     assert "Ölçüm 001 - Ön sağ sıcaklık < 20 °C & araç rölantide." in pages[0]
     assert all(value in pages[-1] for value in ("Ölçüm 109", "Son kontrol başarılı.", invoice["invoice_number"], "385,00 TRY"))
     assert all(f"Sayfa {index}" in page for index, page in enumerate(pages, 1))
+
+
+def test_vehicle_history_date_range_filters_each_record_by_its_own_date(clients):
+    owner, outsider = clients
+    vehicle = create_vehicle(owner, "HISTORY-DATES")
+    before = create_order(owner, vehicle, "P0299", status="completed", diagnosis="Önceki iş emri")
+    selected = create_order(owner, vehicle, "P0300", status="completed", diagnosis="Seçilen iş emri")
+    after = create_order(owner, vehicle, "P0420", status="completed", diagnosis="Sonraki iş emri")
+    line = {"item_type": "labor", "description": "Bakım", "quantity": 1, "unit_price": 350}
+    selected_invoice = checked(owner.post(f"/api/work-orders/{before['id']}/invoice", json={"line_items": [line]}), 201)
+    excluded_invoice = checked(owner.post(f"/api/work-orders/{selected['id']}/invoice", json={"line_items": [line]}), 201)
+    inspection = checked(owner.post(f"/api/work-orders/{before['id']}/inspection"), 201)
+    reminder = checked(owner.post("/api/maintenance-reminders", json={
+        "vehicle_id": vehicle, "title": "Aralık içindeki hatırlatma", "due_mileage": 30_000,
+    }), 201)
+    # The requested Istanbul day spans 21:00 UTC on the previous day until 21:00 UTC.
+    start = datetime(2026, 12, 14, 21, tzinfo=timezone.utc)
+    end = start + timedelta(days=1)
+    just_before = start - timedelta(microseconds=1)
+    just_inside = end - timedelta(microseconds=1)
+    appointment = checked(owner.post("/api/appointments", json={
+        "vehicle_id": vehicle,
+        "scheduled_start": start.isoformat(), "scheduled_end": (start + timedelta(hours=1)).isoformat(),
+        "service_type": "Aralık içindeki randevu", "customer_complaint": "Periyodik bakım",
+    }), 201)
+
+    with main.SessionLocal.begin() as db:
+        before_record = db.get(models.WorkOrder, UUID(before["id"]))
+        before_record.created_at = just_before
+        before_record.completed_at = start
+        before_record.delivered_at = end
+        selected_record = db.get(models.WorkOrder, UUID(selected["id"]))
+        selected_record.created_at = start
+        selected_record.completed_at = end
+        after_record = db.get(models.WorkOrder, UUID(after["id"]))
+        after_record.created_at = end
+        after_record.completed_at = end
+        db.get(models.Invoice, UUID(selected_invoice["id"])).issued_at = just_inside
+        db.get(models.Invoice, UUID(excluded_invoice["id"])).issued_at = end
+        report = db.get(models.InspectionReport, UUID(inspection["id"]))
+        report.created_at = just_before
+        report.completed_at = start
+        reminder_record = db.get(models.MaintenanceReminder, UUID(reminder["id"]))
+        reminder_record.created_at = just_before
+        reminder_record.completed_at = just_inside
+
+    api = f"/api/vehicles/{vehicle}/history"
+    filters = {"start_date": "2026-12-15", "end_date": "2026-12-15"}
+    for archived in (False, True):
+        if archived:
+            checked(owner.patch(f"/api/vehicles/{vehicle}/archive", json={"archived": True}))
+        data = checked(owner.get(api, params=filters))
+        assert bool(data["vehicle"]["archived_at"]) == archived
+        assert [row["id"] for row in data["work_orders"]] == [selected["id"]]
+        assert [row["id"] for row in data["invoices"]] == [selected_invoice["id"]]
+        assert {(row["kind"], row["id"]) for row in data["events"]} == {
+            ("repair_completed", before["id"]), ("inspection", inspection["id"]),
+            ("reminder", reminder["id"]), ("appointment", appointment["id"]),
+        }
+        pdf = "\n".join(pdf_pages(owner.get(f"{api}/pdf", params=filters), "vehicle-history-HISTORY-DATES"))
+        assert (" · Arşiv" in pdf) == archived
+        for value in (
+            "Başlangıç tarihi 15.12.2026", "Bitiş tarihi 15.12.2026", "Seçilen iş emri",
+            "Onarım tamamlandı", "Kontrol raporu", "Aralık içindeki hatırlatma", "Aralık içindeki randevu",
+            selected_invoice["invoice_number"], "P0300",
+        ):
+            assert value in pdf
+        for value in ("Araç teslim edildi", "P0299", "P0420", excluded_invoice["invoice_number"]):
+            assert value not in pdf
+
+    from_only = checked(owner.get(api, params={"start_date": filters["start_date"]}))
+    until_only = checked(owner.get(api, params={"end_date": filters["end_date"]}))
+    assert [row["id"] for row in from_only["work_orders"]] == [after["id"], selected["id"]]
+    assert [row["id"] for row in until_only["work_orders"]] == [selected["id"], before["id"]]
+    empty = checked(owner.get(api, params={"start_date": "2026-12-17"}))
+    assert empty["events"] == empty["work_orders"] == empty["invoices"] == []
+    pdf = "\n".join(pdf_pages(owner.get(f"{api}/pdf", params={
+        "language": "en", "start_date": "2026-12-17",
+    }), "vehicle-history-HISTORY-DATES"))
+    assert "Start date 17/12/2026" in pdf and pdf.count("No records in this date range.") == 3
+    for path in (api, f"{api}/pdf"):
+        assert outsider.get(path, params=filters).status_code == 404
+        assert owner.get(path, params={"start_date": "2026-12-16", "end_date": "2026-12-15"}).status_code == 422
+        assert owner.get(path, params={"start_date": "2026-02-30"}).status_code == 422

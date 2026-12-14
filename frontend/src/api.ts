@@ -96,6 +96,13 @@ async function requestPdf(path: string): Promise<{ blob: Blob; filename: string 
   return { blob: await response.blob(), filename };
 }
 
+function vehicleHistoryQuery(startDate: string, endDate: string) {
+  const query = new URLSearchParams();
+  if (startDate) query.set("start_date", startDate);
+  if (endDate) query.set("end_date", endDate);
+  return query;
+}
+
 export const api = {
   register: (payload: RegistrationPayload) =>
     request<AuthResponse>("/auth/register", {
@@ -140,9 +147,13 @@ export const api = {
   analyticsOverview: (days: 7 | 30 | 90) =>
     request<AnalyticsOverview>(`/analytics/overview?days=${days}`),
   listVehicles: () => request<Vehicle[]>("/vehicles"),
-  vehicleHistory: (id: string, signal?: AbortSignal) => request<VehicleHistory>(`/vehicles/${id}/history`, { signal }),
-  vehicleHistoryPdf: (id: string, language: "tr" | "en") =>
-    requestPdf(`/vehicles/${id}/history/pdf?language=${language}`),
+  vehicleHistory: (id: string, startDate: string, endDate: string, signal?: AbortSignal) =>
+    request<VehicleHistory>(`/vehicles/${id}/history?${vehicleHistoryQuery(startDate, endDate)}`, { signal }),
+  vehicleHistoryPdf: (id: string, language: "tr" | "en", startDate: string, endDate: string) => {
+    const query = vehicleHistoryQuery(startDate, endDate);
+    query.set("language", language);
+    return requestPdf(`/vehicles/${id}/history/pdf?${query}`);
+  },
   createVehicle: (payload: Record<string, unknown>) =>
     request<Vehicle>("/vehicles", { method: "POST", body: JSON.stringify(payload) }),
   updateVehicle: (id: string, payload: Record<string, unknown>) =>

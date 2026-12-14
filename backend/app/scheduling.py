@@ -20,9 +20,12 @@ def normalize_interval(start: datetime, end: datetime) -> tuple[datetime, dateti
     return normalized_start, normalized_end
 
 
+def local_day_start(day: date) -> datetime:
+    return datetime.combine(day, time.min, tzinfo=WORKSHOP_TIMEZONE).astimezone(timezone.utc)
+
+
 def local_day_bounds(day: date) -> tuple[datetime, datetime]:
-    start = datetime.combine(day, time.min, tzinfo=WORKSHOP_TIMEZONE)
-    return start.astimezone(timezone.utc), (start + timedelta(days=1)).astimezone(timezone.utc)
+    return local_day_start(day), local_day_start(day + timedelta(days=1))
 
 
 def workshop_today(now: datetime | None = None) -> date:

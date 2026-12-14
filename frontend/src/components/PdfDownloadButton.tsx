@@ -3,9 +3,10 @@ import { Download } from "lucide-react";
 
 import { useI18n } from "../i18n";
 
-export function PdfDownloadButton({ loadPdf, fullWidth = false }: {
+export function PdfDownloadButton({ loadPdf, fullWidth = false, disabled = false }: {
   loadPdf: (language: "tr" | "en") => Promise<{ blob: Blob; filename: string }>;
   fullWidth?: boolean;
+  disabled?: boolean;
 }) {
   const { language, t } = useI18n();
   const [downloading, setDownloading] = useState(false);
@@ -32,7 +33,7 @@ export function PdfDownloadButton({ loadPdf, fullWidth = false }: {
   }
 
   return <>
-    <button type="button" className={fullWidth ? "secondary-button full-button" : "secondary-button"} disabled={downloading} onClick={() => void download()}>
+    <button type="button" className={fullWidth ? "secondary-button full-button" : "secondary-button"} disabled={disabled || downloading} onClick={() => void download()}>
       <Download size={17} /> {t(downloading ? "pdf.preparing" : "pdf.download")}
     </button>
     {failed && <p className="inline-warning" role="alert">{t("pdf.error")}</p>}

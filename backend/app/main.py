@@ -1318,24 +1318,42 @@ def get_vehicle(
     return vehicle_read(ensure_owned_vehicle(vehicle_id, request.state.owner_id, db), db)
 
 
-@app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/history", response_model=schemas.VehicleHistoryRead)
-def get_vehicle_history(
-    vehicle_id: uuid.UUID, request: Request, db: Session = Depends(get_db),
+def vehicle_history_date_range(
+    start_date: date | None = None, end_date: date | None = None,
+) -> vehicle_history.DateRange:
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(status_code=422, detail="Başlangıç tarihi bitiş tarihinden sonra olamaz")
+    return vehicle_history.DateRange(start_date, end_date)
+
+
+def read_vehicle_history(
+    vehicle_id: uuid.UUID, request: Request, db: Session, date_range: vehicle_history.DateRange,
 ) -> schemas.VehicleHistoryRead:
     owner_id = request.state.owner_id
     vehicle = vehicle_read(ensure_owned_vehicle(vehicle_id, owner_id, db), db)
-    return vehicle_history.read(db, vehicle, owner_id, include_administration=request.state.role != "mechanic")
+    return vehicle_history.read(
+        db, vehicle, owner_id, include_administration=request.state.role != "mechanic", date_range=date_range,
+    )
+
+
+@app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/history", response_model=schemas.VehicleHistoryRead)
+def get_vehicle_history(
+    vehicle_id: uuid.UUID, request: Request, db: Session = Depends(get_db),
+    date_range: vehicle_history.DateRange = Depends(vehicle_history_date_range),
+) -> schemas.VehicleHistoryRead:
+    return read_vehicle_history(vehicle_id, request, db, date_range)
 
 
 @app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/history/pdf")
 def download_vehicle_history_pdf(
     vehicle_id: uuid.UUID, request: Request, language: schemas.Language = "tr", db: Session = Depends(get_db),
+    date_range: vehicle_history.DateRange = Depends(vehicle_history_date_range),
 ) -> Response:
-    data = get_vehicle_history(vehicle_id, request, db)
+    data = read_vehicle_history(vehicle_id, request, db, date_range)
     workshop = workshop_name(db, request.state.owner_id)
     db.rollback()
     code = re.sub(r"[^A-Za-z0-9_-]+", "-", data.vehicle.anonymous_code).strip("-_") or vehicle_id.hex[:8]
-    return pdf_response(vehicle_history_pdf.render(data, workshop, language), f"vehicle-history-{code}")
+    return pdf_response(vehicle_history_pdf.render(data, workshop, language, date_range=date_range), f"vehicle-history-{code}")
 
 
 @app.patch(f"{settings.api_prefix}/vehicles/{{vehicle_id}}", response_model=schemas.VehicleRead)

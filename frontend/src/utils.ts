@@ -13,10 +13,11 @@ export const WORK_ORDER_STATUSES: WorkOrderStatus[] = [
   "cancelled",
 ];
 
-export function formatDate(value: string, language: "tr" | "en" = "tr") {
+export function formatDate(value: string, language: "tr" | "en" = "tr", timeZone?: string) {
   return new Intl.DateTimeFormat(language === "tr" ? "tr-TR" : "en-GB", {
     dateStyle: "medium",
     timeStyle: "short",
+    timeZone,
   }).format(new Date(value));
 }
 
