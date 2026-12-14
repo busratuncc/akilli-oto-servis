@@ -18,11 +18,11 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { TeamJoinPage, TeamPage } from "./pages/TeamPage";
 import type { IntakeDraft } from "./pages/WorkOrdersPage";
 import { WorkOrdersPage } from "./pages/WorkOrdersPage";
-import { VehiclesPage } from "./pages/VehiclesPage";
 import { useTheme } from "./theme";
 import type { AuthUser, DashboardSummary, Vehicle, WorkOrder } from "./types";
 
 const AppointmentsPage = lazy(() => import("./pages/AppointmentsPage").then((module) => ({ default: module.AppointmentsPage })));
+const VehiclesPage = lazy(() => import("./pages/VehiclesPage").then((module) => ({ default: module.VehiclesPage })));
 const WorkshopQueuePage = lazy(() => import("./pages/WorkshopQueuePage").then((module) => ({ default: module.WorkshopQueuePage })));
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage").then((module) => ({ default: module.AnalyticsPage })));
 const TechniciansPage = lazy(() => import("./pages/TechniciansPage").then((module) => ({ default: module.TechniciansPage })));

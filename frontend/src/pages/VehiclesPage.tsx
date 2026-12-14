@@ -2,6 +2,8 @@ import { FormEvent, useMemo, useState } from "react";
 import { CarFront, Fuel, Gauge, Plus, Search } from "lucide-react";
 
 import { api } from "../api";
+import { VehicleCatalogInput, vehicleSearchKey } from "../components/VehicleCatalogInput";
+import catalog from "../data/vehicleCatalog.json";
 import { useI18n } from "../i18n";
 import type { Vehicle, WorkOrder } from "../types";
 import { formatNumber } from "../utils";
@@ -16,6 +18,10 @@ const emptyVehicle = {
   mileage: "",
 };
 
+const modelsByBrand: Readonly<Record<string, readonly string[]>> = catalog;
+const brands = Object.keys(catalog);
+const emptySelection = { brand: "", model: "" };
+
 type Props = {
   canCreate: boolean;
   vehicles: Vehicle[];
@@ -28,30 +34,42 @@ type Props = {
 export function VehiclesPage({ canCreate, vehicles, orders, onChanged, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const [form, setForm] = useState(emptyVehicle);
+  const [selection, setSelection] = useState(emptySelection);
+  const [manual, setManual] = useState(false);
   const [query, setQuery] = useState("");
   const [showForm, setShowForm] = useState(vehicles.length === 0);
   const [saving, setSaving] = useState(false);
 
   const filteredVehicles = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase("tr-TR");
+    const normalized = vehicleSearchKey(query);
     if (!normalized) return vehicles;
     return vehicles.filter((vehicle) =>
       [vehicle.anonymous_code, vehicle.brand, vehicle.model, vehicle.engine]
         .filter(Boolean)
-        .some((value) => value!.toLocaleLowerCase("tr-TR").includes(normalized)),
+        .some((value) => value != null && vehicleSearchKey(value).includes(normalized)),
     );
   }, [query, vehicles]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const brand = manual ? form.brand.trim() : selection.brand;
+    const model = manual ? form.model.trim() : selection.model;
+    if (!brand || !model) {
+      reportError(t("vehicles.catalogRequired"));
+      return;
+    }
     setSaving(true);
     try {
       await api.createVehicle({
         ...form,
+        brand,
+        model,
         model_year: form.model_year ? Number(form.model_year) : null,
         mileage: form.mileage ? Number(form.mileage) : null,
       });
       setForm(emptyVehicle);
+      setSelection(emptySelection);
+      setManual(false);
       setShowForm(false);
       notify(t("vehicles.saved"));
       await onChanged();
@@ -73,9 +91,45 @@ export function VehiclesPage({ canCreate, vehicles, orders, onChanged, notify, r
         <section className="panel form-panel">
           <div className="panel-heading"><div><span className="section-kicker">{t("vehicles.new")}</span><h3>{t("vehicles.info")}</h3></div></div>
           <form className="form-grid" onSubmit={submit}>
+            <div className="vehicle-catalog-actions span-2">
+              <button type="button" className="ghost-button" onClick={() => {
+                if (manual) setForm((current) => ({ ...current, ...selection }));
+                setManual(!manual);
+              }}>{t(manual ? "vehicles.catalogBack" : "vehicles.enterManually")}</button>
+              <a href="https://vehiclesdb.com" target="_blank" rel="noreferrer">{t("vehicles.catalogSource")}</a>
+            </div>
             <label>{t("vehicles.code")}<input required minLength={3} value={form.anonymous_code} onChange={(event) => setForm({ ...form, anonymous_code: event.target.value.toUpperCase() })} placeholder="ARAC-001" /></label>
-            <label>{t("vehicles.brand")}<input required value={form.brand} onChange={(event) => setForm({ ...form, brand: event.target.value })} placeholder="Renault" /></label>
-            <label>{t("vehicles.model")}<input required value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })} placeholder="Clio" /></label>
+            {manual ? <>
+              <label>{t("vehicles.brand")}<input required maxLength={80} value={form.brand} onChange={(event) => setForm({ ...form, brand: event.target.value })} placeholder="Renault" /></label>
+              <label>{t("vehicles.model")}<input required maxLength={80} value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })} placeholder="Clio" /></label>
+            </> : <>
+              <VehicleCatalogInput
+                label={t("vehicles.brand")} placeholder={t("vehicles.searchBrand")} options={brands}
+                value={form.brand} selected={selection.brand} invalidMessage={t("vehicles.catalogRequired")}
+                onChange={(brand) => {
+                  setSelection(emptySelection);
+                  setForm((current) => ({ ...current, brand, model: "" }));
+                }}
+                onSelect={(brand) => {
+                  const brandChanged = brand !== selection.brand;
+                  setSelection((current) => ({ brand, model: brandChanged ? "" : current.model }));
+                  setForm((current) => ({ ...current, brand, model: brandChanged ? "" : current.model }));
+                }}
+              />
+              <VehicleCatalogInput
+                label={t("vehicles.model")} placeholder={t(selection.brand ? "vehicles.searchModel" : "vehicles.chooseBrandFirst")}
+                options={modelsByBrand[selection.brand] ?? []} disabled={!selection.brand}
+                value={form.model} selected={selection.model} invalidMessage={t("vehicles.catalogRequired")}
+                onChange={(model) => {
+                  setSelection((current) => ({ ...current, model: "" }));
+                  setForm((current) => ({ ...current, model }));
+                }}
+                onSelect={(model) => {
+                  setSelection((current) => ({ ...current, model }));
+                  setForm((current) => ({ ...current, model }));
+                }}
+              />
+            </>}
             <label>{t("vehicles.year")}<input type="number" min="1950" max="2100" value={form.model_year} onChange={(event) => setForm({ ...form, model_year: event.target.value })} placeholder="2018" /></label>
             <label>{t("vehicles.engine")}<input value={form.engine} onChange={(event) => setForm({ ...form, engine: event.target.value })} placeholder="1.5 dCi" /></label>
             <label>{t("vehicles.fuel")}<select value={form.fuel_type} onChange={(event) => setForm({ ...form, fuel_type: event.target.value })}><option value="">{t("common.select")}</option><option>Diesel</option><option>Gasoline</option><option>LPG</option><option>Hybrid</option><option>Electric</option></select></label>

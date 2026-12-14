@@ -136,6 +136,22 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .check-label span { display: grid; gap: 3px; }
 .check-label small { color: var(--muted); font-weight: 500; }
 .inline-warning { padding: 14px; border-radius: 10px; color: #8a6813; background: #fff8dc; }
+.vehicle-catalog-field { display: grid; gap: 7px; align-content: start; min-width: 0; }
+.vehicle-catalog-control { position: relative; }
+.vehicle-catalog-control input { padding-right: 34px; }
+.vehicle-catalog-control > svg { position: absolute; right: 11px; top: 13px; color: var(--muted); pointer-events: none; }
+.vehicle-catalog-control input:disabled { cursor: not-allowed; opacity: .7; }
+.vehicle-catalog-popup { position: absolute; inset: calc(100% + 4px) 0 auto; z-index: 5; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 10px 28px rgba(12, 23, 34, .2); overflow: hidden; }
+.vehicle-catalog-popup ul { position: relative; max-height: 220px; list-style: none; padding: 4px; margin: 0; overflow: auto; }
+.vehicle-catalog-popup ul:empty { display: none; }
+.vehicle-catalog-popup li { padding: 9px 10px; border-radius: 6px; cursor: pointer; font-size: .86rem; overflow-wrap: anywhere; }
+.vehicle-catalog-popup li:hover, .vehicle-catalog-popup [aria-selected="true"] { color: inherit; background: rgba(238, 108, 47, .16); }
+.vehicle-catalog-popup p { margin: 0; padding: 10px 11px; color: var(--muted); font-size: .8rem; }
+.vehicle-catalog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.vehicle-catalog-actions a { color: var(--muted); font-size: .72rem; text-decoration: underline; }
+@media (max-width: 700px) {
+  .vehicle-catalog-popup { position: static; margin-top: 4px; }
+}
 
 .list-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 20px; }
 .search-input { min-width: 280px; position: relative; display: flex; align-items: center; }
