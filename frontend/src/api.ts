@@ -42,6 +42,7 @@ import type {
   EvidenceResponse,
   Appointment,
   AppointmentScheduleChange,
+  AppointmentSlot,
   AppointmentStatus,
   Technician,
   TechnicianSummary,
@@ -66,6 +67,15 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
+}
+
+export function appointmentConflictSlots(error: unknown): AppointmentSlot[] | null {
+  const detail = error instanceof ApiError && error.status === 409 ? error.detail : null;
+  if (detail && typeof detail === "object" && "code" in detail && detail.code === "technician_conflict"
+    && "suggestions" in detail && Array.isArray(detail.suggestions)) {
+    return detail.suggestions;
+  }
+  return null;
 }
 
 async function apiResponse(path: string, init?: RequestInit): Promise<Response> {

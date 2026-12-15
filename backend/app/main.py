@@ -3562,6 +3562,7 @@ def create_appointment(
         scheduled_end=scheduled_end,
         appointment_status=payload.status,
         db=db,
+        suggest_slots=payload.maintenance_reminder_id is not None,
     )
     appointment = models.Appointment(
         **payload.model_dump(

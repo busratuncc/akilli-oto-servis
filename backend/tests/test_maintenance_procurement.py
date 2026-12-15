@@ -9,6 +9,7 @@ from test_work_order_review import clients, create_order, create_vehicle  # noqa
 def test_reminder_booking_replacement_and_service_history(clients):
     owner, outsider = clients
     vehicle_id = create_vehicle(owner, "MAINTENANCE")
+    technician = checked(owner.post("/api/technicians", json={"full_name": "Bakım Ustası"}), 201)
     today = scheduling.workshop_today()
     tomorrow = today + timedelta(days=1)
     reminder = checked(owner.post("/api/maintenance-reminders", json={
@@ -19,16 +20,30 @@ def test_reminder_booking_replacement_and_service_history(clients):
         "vehicle_id": vehicle_id, "maintenance_reminder_id": reminder["id"],
         "scheduled_start": f"{tomorrow}T09:00:00+03:00", "scheduled_end": f"{tomorrow}T10:00:00+03:00",
         "service_type": "Yağ değişimi", "customer_complaint": "Periyodik bakım",
+        "technician_id": technician["id"],
     }
     outsider_vehicle = create_vehicle(outsider, "OWN-MAINTENANCE")
     assert outsider.post("/api/appointments", json={**data, "vehicle_id": outsider_vehicle}).status_code == 404
+    blocker = {**data, "maintenance_reminder_id": None, "service_type": "Başka servis"}
+    checked(owner.post("/api/appointments", json=blocker), 201)
+    assert isinstance(checked(owner.post("/api/appointments", json=blocker), 409)["detail"], str)
+    conflict = checked(owner.post("/api/appointments", json=data), 409)["detail"]
+    assert conflict["code"] == "technician_conflict"
+    assert conflict["suggestions"][0] == {
+        "scheduled_start": f"{tomorrow}T07:00:00Z", "scheduled_end": f"{tomorrow}T08:00:00Z",
+    }
+    assert checked(owner.get("/api/maintenance-reminders"))[0]["appointment"] is None
+    data = {**data, **conflict["suggestions"][0]}
     first = checked(owner.post("/api/appointments", json=data), 201)
+    assert first["scheduled_start"] == data["scheduled_start"]
     assert owner.post("/api/appointments", json=data).status_code == 409
     assert checked(owner.get("/api/maintenance-reminders"))[0]["appointment"]["id"] == first["id"]
     checked(owner.patch(f"/api/appointments/{first['id']}", json={"status": "cancelled"}))
     assert checked(owner.get("/api/maintenance-reminders"))[0]["appointment"] is None
     replacement = checked(owner.post("/api/appointments", json=data), 201)
     assert replacement["id"] != first["id"]
+    assert replacement["maintenance_reminder_id"] == reminder["id"]
+    assert next(row for row in checked(owner.get("/api/appointments")) if row["id"] == first["id"])["status"] == "cancelled"
     assert owner.patch(f"/api/appointments/{first['id']}", json={"status": "scheduled"}).status_code == 409
     assert owner.patch(f"/api/appointments/{replacement['id']}", json={"status": "completed"}).status_code == 409
     completion = {"status": "completed", "completed_mileage": 12000, "next_service": {"due_date": str(tomorrow), "due_mileage": 22000}}

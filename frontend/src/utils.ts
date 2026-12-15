@@ -1,4 +1,4 @@
-import type { WorkOrderStatus } from "./types";
+import type { AppointmentSlot, WorkOrderStatus } from "./types";
 
 export function vehicleSearchKey(value: string) {
   return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i").replace(/[^\p{L}\p{N}]/gu, "");
@@ -26,6 +26,13 @@ export function localDateTimeInputValue(date: Date) {
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
   return `${day}T${time}`;
+}
+
+export function formatAppointmentSlot(slot: AppointmentSlot, language: "tr" | "en") {
+  return new Intl.DateTimeFormat(language === "tr" ? "tr-TR" : "en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).formatRange(new Date(slot.scheduled_start), new Date(slot.scheduled_end));
 }
 
 export function formatNumber(value: number | null | undefined, language: "tr" | "en" = "tr") {

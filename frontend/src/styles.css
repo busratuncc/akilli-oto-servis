@@ -936,6 +936,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
   border-radius: 12px;
   background: color-mix(in srgb, var(--orange) 7%, var(--surface));
 }
+.appointment-create-suggestions { grid-column: 1 / -1; }
 .appointment-suggestions p { margin: 0 0 8px; font-size: .81rem; }
 .appointment-suggestions h4 { margin: 0 0 7px; font-size: .78rem; }
 .appointment-slot-list { display: grid; gap: 6px; }

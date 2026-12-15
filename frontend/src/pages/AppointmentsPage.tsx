@@ -13,10 +13,12 @@ import {
   UserCog,
 } from "lucide-react";
 
-import { api } from "../api";
+import { api, appointmentConflictSlots } from "../api";
+import { AppointmentSlotSuggestions } from "../components/AppointmentSlotSuggestions";
 import { useI18n } from "../i18n";
 import type {
   Appointment,
+  AppointmentSlot,
   AppointmentStatus,
   MaintenanceReminder,
   ReminderStatus,
@@ -85,6 +87,7 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
   const [showAppointmentForm, setShowAppointmentForm] = useState(false);
   const appointmentFormRef = useRef<HTMLFormElement>(null);
   const [sourceReminder, setSourceReminder] = useState<MaintenanceReminder | null>(null);
+  const [conflictSlots, setConflictSlots] = useState<AppointmentSlot[] | null>(null);
   const [completingReminder, setCompletingReminder] = useState<MaintenanceReminder | null>(null);
   const [completion, setCompletion] = useState({ mileage: "", nextDate: "", nextMileage: "", addNext: false });
   const [showReminderForm, setShowReminderForm] = useState(false);
@@ -181,6 +184,9 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
     const order = { overdue: 0, due_soon: 1, upcoming: 2, completed: 3, dismissed: 4 };
     return [...reminders].sort((a, b) => order[a.due_state] - order[b.due_state]);
   }, [reminders]);
+  const replannableReminderIds = new Set(appointments
+    .filter((appointment) => appointment.status === "cancelled" || appointment.status === "no_show")
+    .map((appointment) => appointment.maintenance_reminder_id));
 
   function vehicleLabel(vehicleId: string) {
     const vehicle = vehicleMap.get(vehicleId);
@@ -189,6 +195,14 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
 
   async function createAppointment(event: FormEvent) {
     event.preventDefault();
+    const start = new Date(appointmentForm.scheduled_start);
+    const end = new Date(appointmentForm.scheduled_end);
+    const duration = end.getTime() - start.getTime();
+    if (!(duration > 0 && duration <= 86_400_000)) {
+      reportError(t("schedule.invalidInterval"));
+      return;
+    }
+    setConflictSlots(null);
     setSaving(true);
     try {
       const created = await api.createAppointment({
@@ -197,8 +211,8 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
         maintenance_reminder_id: sourceReminder?.id,
         service_type: appointmentForm.service_type.trim(),
         customer_complaint: appointmentForm.customer_complaint.trim(),
-        scheduled_start: new Date(appointmentForm.scheduled_start).toISOString(),
-        scheduled_end: new Date(appointmentForm.scheduled_end).toISOString(),
+        scheduled_start: start.toISOString(),
+        scheduled_end: end.toISOString(),
         technician_id: appointmentForm.technician_id || null,
         notes: appointmentForm.notes.trim() || null,
       });
@@ -219,7 +233,12 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
       notify(t("schedule.appointmentCreated"));
       await loadSchedule();
     } catch (error) {
-      reportError(error instanceof Error ? error.message : t("schedule.saveError"));
+      const slots = appointmentConflictSlots(error);
+      if (slots !== null) {
+        setConflictSlots(slots);
+      } else {
+        reportError(error instanceof Error ? error.message : t("schedule.saveError"));
+      }
     } finally {
       setSaving(false);
     }
@@ -246,6 +265,7 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
       const target = new Date(`${reminder.due_date}T09:00`);
       start.setTime(target.getTime());
     }
+    setConflictSlots(null);
     setSourceReminder(reminder);
     setAppointmentForm({
       vehicle_id: reminder.vehicle_id, work_order_id: "", service_type: reminder.title.slice(0, 120),
@@ -255,6 +275,11 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
       technician_id: "", notes: reminder.notes ?? "",
     });
     setShowAppointmentForm(true);
+  }
+
+  function updateAppointmentSchedule(changes: Partial<Pick<typeof appointmentForm, "scheduled_start" | "scheduled_end" | "technician_id">>) {
+    setConflictSlots(null);
+    setAppointmentForm((current) => ({ ...current, ...changes }));
   }
 
   function beginCompletion(reminder: MaintenanceReminder) {
@@ -364,7 +389,8 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
     <div className="page-stack schedule-page">
       <div className="page-title-row">
         <div><span className="section-kicker">{t("schedule.kicker")}</span><h2>{t("schedule.title")}</h2><p>{t("schedule.subtitle")}</p></div>
-        <button className="primary-button" disabled={activeVehicles.length === 0} onClick={() => {
+        <button className="primary-button" disabled={activeVehicles.length === 0 || saving} onClick={() => {
+          setConflictSlots(null);
           if (sourceReminder) {
             setAppointmentForm((current) => ({ ...current, service_type: "", customer_complaint: "", notes: "" }));
             setSourceReminder(null);
@@ -397,12 +423,22 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
             </select>
           </label>}
           <label>{t("schedule.serviceType")}<input required minLength={2} value={appointmentForm.service_type} onChange={(event) => setAppointmentForm({ ...appointmentForm, service_type: event.target.value })} placeholder={t("schedule.servicePlaceholder")} /></label>
-          <label>{t("schedule.technician")}<select value={appointmentForm.technician_id} onChange={(event) => setAppointmentForm({ ...appointmentForm, technician_id: event.target.value })}><option value="">{t("schedule.noTechnician")}</option>{technicians.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.full_name}{item.specialty ? ` · ${item.specialty}` : ""}</option>)}</select></label>
-          <label>{t("schedule.start")}<input type="datetime-local" required value={appointmentForm.scheduled_start} onChange={(event) => setAppointmentForm({ ...appointmentForm, scheduled_start: event.target.value })} /></label>
-          <label>{t("schedule.end")}<input type="datetime-local" required min={appointmentForm.scheduled_start} value={appointmentForm.scheduled_end} onChange={(event) => setAppointmentForm({ ...appointmentForm, scheduled_end: event.target.value })} /></label>
+          <label>{t("schedule.technician")}<select disabled={saving} value={appointmentForm.technician_id} onChange={(event) => updateAppointmentSchedule({ technician_id: event.target.value })}><option value="">{t("schedule.noTechnician")}</option>{technicians.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.full_name}{item.specialty ? ` · ${item.specialty}` : ""}</option>)}</select></label>
+          <label>{t("schedule.start")}<input type="datetime-local" required disabled={saving} value={appointmentForm.scheduled_start} onChange={(event) => updateAppointmentSchedule({ scheduled_start: event.target.value })} /></label>
+          <label>{t("schedule.end")}<input type="datetime-local" required disabled={saving} min={appointmentForm.scheduled_start} value={appointmentForm.scheduled_end} onChange={(event) => updateAppointmentSchedule({ scheduled_end: event.target.value })} /></label>
           <label className="span-2">{t("schedule.complaint")}<textarea required minLength={3} rows={3} value={appointmentForm.customer_complaint} onChange={(event) => setAppointmentForm({ ...appointmentForm, customer_complaint: event.target.value })} placeholder={t("schedule.complaintPlaceholder")} /></label>
           <label>{t("schedule.notes")}<textarea rows={3} value={appointmentForm.notes} onChange={(event) => setAppointmentForm({ ...appointmentForm, notes: event.target.value })} /></label>
-          <div className="form-actions span-2"><button type="button" className="ghost-button" onClick={() => { setShowAppointmentForm(false); setSourceReminder(null); }}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("schedule.createAppointment")}</button></div>
+          {conflictSlots && <div className="appointment-create-suggestions">
+            <AppointmentSlotSuggestions slots={conflictSlots} disabled={saving} onSelect={(slot) => updateAppointmentSchedule({
+              scheduled_start: localDateTimeInputValue(new Date(slot.scheduled_start)),
+              scheduled_end: localDateTimeInputValue(new Date(slot.scheduled_end)),
+            })} />
+          </div>}
+          <div className="form-actions span-2"><button type="button" className="ghost-button" disabled={saving} onClick={() => {
+            setConflictSlots(null);
+            setShowAppointmentForm(false);
+            setSourceReminder(null);
+          }}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("schedule.createAppointment")}</button></div>
         </div>
       </form>}
 
@@ -531,7 +567,9 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
             {reminder.appointment ? <button className="ghost-button" onClick={() => {
               if (reminder.appointment) viewReminderAppointment(reminder.appointment);
             }}>{t("schedule.viewAppointment")}</button>
-              : activeVehicles.some((vehicle) => vehicle.id === reminder.vehicle_id) && <button className="ghost-button" onClick={() => planReminder(reminder)}>{t("schedule.createAppointment")}</button>}
+              : activeVehicles.some((vehicle) => vehicle.id === reminder.vehicle_id) && <button className="ghost-button" disabled={saving} onClick={() => planReminder(reminder)}>
+                {t(replannableReminderIds.has(reminder.id) ? "schedule.replanReminder" : "schedule.createAppointment")}
+              </button>}
             <button className="secondary-button" onClick={() => beginCompletion(reminder)}><CheckCircle2 size={15} /> {t("schedule.complete")}</button>
             {!reminder.appointment && <button className="ghost-button" onClick={() => void updateReminderStatus(reminder.id, "dismissed")}>{t("schedule.dismiss")}</button>}
           </div>}
