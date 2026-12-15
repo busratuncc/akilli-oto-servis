@@ -17,6 +17,7 @@ const actionGroup: Record<WorkshopAction, Exclude<Group, "all">> = {
   await_approval: "estimate",
   await_extra_approval: "estimate",
   waiting_parts: "parts",
+  parts_received: "parts",
   await_deposit: "payment",
   renew_deposit: "payment",
   create_invoice: "payment",
@@ -121,6 +122,10 @@ export function WorkshopQueuePage() {
           </div>
           <div><StatusBadge status={order.status} /><strong>{t(`queue.action.${order.action}`)}</strong></div>
           <div>
+            {order.parts_expected_on && <span>
+              <small>{t("queue.partsExpected", { count: order.ordered_parts_count })}</small>
+              <time dateTime={order.parts_expected_on}>{formatDateOnly(order.parts_expected_on, language)}</time>
+            </span>}
             {order.expected_delivery_on && <span>
               <small>{t("tracking.expected")}</small>
               <time dateTime={order.expected_delivery_on}>{formatDateOnly(order.expected_delivery_on, language)}</time>

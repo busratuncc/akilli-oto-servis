@@ -379,7 +379,9 @@ def technician_reads(user_id: uuid.UUID, db: Session) -> list[schemas.Technician
     return result
 
 
-def reminder_read(reminder: models.MaintenanceReminder) -> schemas.MaintenanceReminderRead:
+def reminder_read(
+    reminder: models.MaintenanceReminder, appointment: models.Appointment | None = None,
+) -> schemas.MaintenanceReminderRead:
     current_mileage = reminder.vehicle.mileage
     state, reason = scheduling.assess_reminder(
         status=reminder.status,
@@ -399,6 +401,8 @@ def reminder_read(reminder: models.MaintenanceReminder) -> schemas.MaintenanceRe
         overdue_reason=reason,
         notes=reminder.notes,
         completed_at=reminder.completed_at,
+        completed_mileage=reminder.completed_mileage,
+        appointment=schemas.AppointmentRead.model_validate(appointment) if appointment is not None else None,
         created_at=reminder.created_at,
         updated_at=reminder.updated_at,
     )
@@ -1516,7 +1520,7 @@ def export_work_order_reviews(request: Request, db: Session = Depends(get_db)) -
 
 def workshop_action(
     order: models.WorkOrder, record: models.Estimate | None, invoice: models.Invoice | None,
-    balance: Decimal | None,
+    balance: Decimal | None, ordered_parts: int = 0, received_parts: int = 0,
 ) -> schemas.WorkshopAction:
     if record:
         status = estimate_display_status(record)
@@ -1534,8 +1538,10 @@ def workshop_action(
                 return "await_deposit"
         if has_pending_extra(record):
             return "await_extra_approval"
-    if order.status == "waiting_parts":
+    if ordered_parts:
         return "waiting_parts"
+    if order.status == "waiting_parts":
+        return "parts_received" if received_parts else "waiting_parts"
     if order.status == "completed":
         if invoice is None or invoice.status == "cancelled":
             return "create_invoice"
@@ -1550,6 +1556,13 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
     order, vehicle, technician = models.WorkOrder, models.Vehicle, models.Technician
     record, invoice = models.Estimate, models.Invoice
     owner_id = request.state.owner_id
+    part_order = models.PartOrder
+    part_summary = select(
+        part_order.work_order_id,
+        func.count().filter(part_order.status == "ordered").label("ordered"),
+        func.count().filter(part_order.status == "received").label("received"),
+        func.min(part_order.expected_on).filter(part_order.status == "ordered").label("expected_on"),
+    ).group_by(part_order.work_order_id).subquery()
     current_estimate = (
         work_order_estimate_query(order.id)
         .with_only_columns(record.id)
@@ -1558,11 +1571,15 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
         .scalar_subquery()
     )
     query = (
-        select(order, vehicle.anonymous_code, vehicle.brand, vehicle.model, technician.full_name, record, invoice)
+        select(
+            order, vehicle.anonymous_code, vehicle.brand, vehicle.model, technician.full_name, record, invoice,
+            part_summary.c.ordered, part_summary.c.received, part_summary.c.expected_on,
+        )
         .join(vehicle, vehicle.id == order.vehicle_id)
         .outerjoin(technician, (technician.id == order.technician_id) & (technician.owner_id == owner_id))
         .outerjoin(record, record.id == current_estimate)
         .outerjoin(invoice, (invoice.work_order_id == order.id) & (invoice.owner_id == owner_id))
+        .outerjoin(part_summary, part_summary.c.work_order_id == order.id)
         .options(
             load_only(order.id, order.status, order.expected_delivery_on),
             selectinload(invoice.payments),
@@ -1571,7 +1588,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
         .order_by(order.expected_delivery_on.asc().nulls_last(), order.created_at, order.id)
     )
     jobs = []
-    for job, code, brand, model, technician_name, active_estimate, current_invoice in db.execute(query):
+    for job, code, brand, model, technician_name, active_estimate, current_invoice, ordered, received, expected in db.execute(query):
         balance = (
             finance.balance_due(current_invoice)
             if current_invoice is not None and current_invoice.status != "cancelled" else None
@@ -1582,11 +1599,13 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
             vehicle_description=f"{brand} {model}",
             technician_name=technician_name,
             status=job.status,
-            action=workshop_action(job, active_estimate, current_invoice, balance),
+            action=workshop_action(job, active_estimate, current_invoice, balance, ordered or 0, received or 0),
             expected_delivery_on=job.expected_delivery_on,
             invoice_id=current_invoice.id if current_invoice else None,
             has_estimate=active_estimate is not None,
             balance_due=balance,
+            ordered_parts_count=ordered or 0,
+            parts_expected_on=expected,
         ))
     return schemas.WorkshopQueueRead(workshop_date=scheduling.workshop_today(), orders=jobs)
 
@@ -1621,6 +1640,85 @@ def get_work_order(
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
     return get_work_order_or_404(work_order_id, request.state.owner_id, db)
+
+
+def part_order_read(order: models.PartOrder, part: models.InventoryPart) -> schemas.PartOrderRead:
+    return schemas.PartOrderRead(
+        id=order.id, work_order_id=order.work_order_id, part_id=part.id,
+        sku=part.sku, part_name=part.name, unit=order.unit, supplier=order.supplier,
+        expected_on=order.expected_on, quantity=order.quantity, status=order.status,
+        created_at=order.created_at, received_at=order.received_at,
+    )
+
+
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/part-orders", response_model=list[schemas.PartOrderRead])
+def list_part_orders(work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    get_work_order_or_404(work_order_id, request.state.owner_id, db)
+    order, part = models.PartOrder, models.InventoryPart
+    return [
+        part_order_read(item, inventory_part)
+        for item, inventory_part in db.execute(
+            select(order, part).join(part, part.id == order.part_id)
+            .where(order.work_order_id == work_order_id)
+            .order_by(order.created_at.desc(), order.id)
+        )
+    ]
+
+
+@app.post(f"{settings.api_prefix}/work-orders/{{work_order_id}}/part-orders", response_model=schemas.PartOrderRead, status_code=201)
+def create_part_order(
+    work_order_id: uuid.UUID, payload: schemas.PartOrderCreate, request: Request, db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    job = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    if job.status in {"completed", "cancelled"} or job.delivered_at:
+        raise HTTPException(status_code=409, detail="Bu iş emri için parça siparişi açılamaz")
+    if payload.expected_on < scheduling.workshop_today():
+        raise HTTPException(status_code=422, detail="Beklenen parça tarihi geçmişte olamaz")
+    part = get_inventory_part_or_404(payload.part_id, owner_id, db, lock_for_update=True)
+    if not part.active:
+        raise HTTPException(status_code=409, detail="Yalnızca aktif parçalar sipariş edilebilir")
+    order = models.PartOrder(**payload.model_dump(), work_order_id=job.id, unit=part.unit)
+    db.add(order)
+    db.flush()
+    auth.add_audit_event(db, owner_id, "part_order.created", entity_type="part_order", entity_id=order.id)
+    db.commit()
+    return part_order_read(order, part)
+
+
+@app.patch(f"{settings.api_prefix}/work-orders/{{work_order_id}}/part-orders/{{part_order_id}}", response_model=schemas.PartOrderRead)
+def update_part_order(
+    work_order_id: uuid.UUID, part_order_id: uuid.UUID, payload: schemas.PartOrderUpdate,
+    request: Request, db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    job = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    order = db.scalar(select(models.PartOrder).where(
+        models.PartOrder.id == part_order_id, models.PartOrder.work_order_id == job.id,
+    ))
+    if order is None:
+        raise HTTPException(status_code=404, detail="Parça siparişi bulunamadı")
+    part = get_inventory_part_or_404(order.part_id, owner_id, db, lock_for_update=True)
+    if order.status == payload.status:
+        return part_order_read(order, part)
+    if order.status != "ordered":
+        raise HTTPException(status_code=409, detail="Sonuçlanmış sipariş değiştirilemez")
+    if payload.status == "received":
+        if not part.active or part.unit != order.unit:
+            raise HTTPException(status_code=409, detail="Stok kartı artık siparişle uyumlu değil")
+        delta, balance = inventory.apply_movement(part.stock_quantity, "stock_in", order.quantity)
+        if balance >= Decimal("10000000000"):
+            raise HTTPException(status_code=422, detail="Stok miktarı izin verilen sınırı aşıyor")
+        part.stock_quantity = balance
+        order.received_at = datetime.now(timezone.utc)
+        db.add(models.StockMovement(
+            part_id=part.id, created_by_id=request.state.user.id, movement_type="stock_in",
+            quantity_delta=delta, balance_after=balance, reference_type="part_order", reference_id=order.id,
+        ))
+    order.status = payload.status
+    auth.add_audit_event(db, owner_id, f"part_order.{payload.status}", entity_type="part_order", entity_id=order.id)
+    db.commit()
+    return part_order_read(order, part)
 
 
 @app.get(
@@ -1738,6 +1836,12 @@ def update_work_order(
     if update_data.get("approved_by_mechanic", "not-set") is None:
         raise HTTPException(status_code=422, detail="Usta onayı boş bırakılamaz")
     new_status = update_data.get("status", work_order.status)
+    if new_status == "completed" and new_status != work_order.status and db.scalar(select(
+        select(models.PartOrder.id).where(
+            models.PartOrder.work_order_id == work_order.id, models.PartOrder.status == "ordered",
+        ).exists()
+    )):
+        raise HTTPException(status_code=409, detail="İş emri tamamlanmadan önce açık parça siparişlerini sonuçlandırın")
     if (request.state.role == "advisor" and work_order.status in {"repairing", "waiting_parts", "completed"}
             and new_status not in {work_order.status, "cancelled"}):
         raise HTTPException(status_code=403, detail="Devam eden onarımın durumunu yalnızca usta değiştirebilir")
@@ -2127,7 +2231,12 @@ def update_inventory_part(
     if any(field in update_data and update_data[field] is None for field in required_fields):
         raise HTTPException(status_code=422, detail="Zorunlu parça alanları boş bırakılamaz")
     reserved = stock_allocation.reserved_amounts(db, [part.id]).get(part.id, Decimal("0"))
-    if reserved and (update_data.get("active") is False or update_data.get("unit", part.unit) != part.unit):
+    changes_stock_identity = update_data.get("active") is False or update_data.get("unit", part.unit) != part.unit
+    if changes_stock_identity and db.scalar(select(select(models.PartOrder.id).where(
+        models.PartOrder.part_id == part.id, models.PartOrder.status == "ordered",
+    ).exists())):
+        raise HTTPException(status_code=409, detail="Açık parça siparişi bulunan stok kartı pasife alınamaz ve birimi değiştirilemez")
+    if reserved and changes_stock_identity:
         raise HTTPException(status_code=409, detail="Parça için ayrılan stok varken kart pasife alınamaz veya birimi değiştirilemez")
     for field, value in update_data.items():
         setattr(part, field, value)
@@ -2851,11 +2960,21 @@ async def transcribe_audio(
 
 @app.get(f"{settings.api_prefix}/speech-evaluations", response_model=list[schemas.SpeechEvaluationRead])
 def list_speech_evaluations(request: Request, db: Session = Depends(get_db)):
-    return db.scalars(
+    entries = db.scalars(
         select(models.SpeechEvaluation)
         .where(models.SpeechEvaluation.owner_id == request.state.owner_id)
         .order_by(models.SpeechEvaluation.created_at.desc(), models.SpeechEvaluation.id.desc())
     ).all()
+    results = []
+    for entry in entries:
+        result = schemas.SpeechEvaluationRead.model_validate(entry)
+        result.metrics.reference_mileage = services.extract_mileage(entry.reference)
+        result.metrics.extracted_mileage = services.extract_mileage(entry.transcript)
+        if "matched_symptoms" not in entry.metrics:
+            for key, value in speech_evaluation.compare_symptoms(entry.reference, entry.transcript).items():
+                setattr(result.metrics, key, value)
+        results.append(result)
+    return results
 
 
 @app.post(
@@ -3327,6 +3446,12 @@ def create_appointment(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     order = get_work_order_or_404(payload.work_order_id, owner_id, db, lock_for_update=True) if payload.work_order_id else None
     lock_workshop_schedule(owner_id, db)
+    if payload.maintenance_reminder_id is not None:
+        reminder = get_reminder_or_404(payload.maintenance_reminder_id, owner_id, db)
+        if reminder.vehicle_id != payload.vehicle_id:
+            raise HTTPException(status_code=422, detail="Randevu ve hatırlatma aynı araca ait olmalıdır")
+        if reminder.status != "pending" or payload.status != "scheduled" or reminder_appointment(reminder.id, db):
+            raise HTTPException(status_code=409, detail="Bu bakım hatırlatması şu anda planlanamaz")
     technician_id, technician_name = resolve_technician_assignment(
         user_id=owner_id,
         technician_id=payload.technician_id,
@@ -3466,6 +3591,15 @@ def update_appointment(
         require_active=assignment_changed,
     )
     appointment_status = changes.get("status", appointment.status)
+    if appointment.maintenance_reminder_id is not None:
+        reminder = get_reminder_or_404(appointment.maintenance_reminder_id, owner_id, db)
+        if vehicle_id != reminder.vehicle_id:
+            raise HTTPException(status_code=422, detail="Bakım randevusunun aracı değiştirilemez")
+        if appointment_status != appointment.status and "completed" in (appointment_status, appointment.status):
+            raise HTTPException(status_code=409, detail="Sonucu bakım hatırlatması üzerinden kaydedin")
+        if appointment.status in {"cancelled", "no_show"} and appointment_status not in {"cancelled", "no_show"}:
+            if reminder.status != "pending" or reminder_appointment(reminder.id, db):
+                raise HTTPException(status_code=409, detail="Hatırlatma için başka bir randevu veya bakım kaydı var")
     if order:
         check_repair_appointment(
             order, vehicle_id, db,
@@ -3568,7 +3702,22 @@ def list_maintenance_reminders(
             .order_by(models.MaintenanceReminder.created_at.desc())
         ).all()
     )
-    return [reminder_read(reminder) for reminder in reminders]
+    appointments = {
+        item.maintenance_reminder_id: item
+        for item in db.scalars(select(models.Appointment).where(
+            models.Appointment.owner_id == request.state.owner_id,
+            models.Appointment.maintenance_reminder_id.is_not(None),
+            models.Appointment.status.not_in(("cancelled", "no_show")),
+        ))
+    }
+    return [reminder_read(reminder, appointments.get(reminder.id)) for reminder in reminders]
+
+
+def reminder_appointment(reminder_id: uuid.UUID, db: Session) -> models.Appointment | None:
+    return db.scalar(select(models.Appointment).where(
+        models.Appointment.maintenance_reminder_id == reminder_id,
+        models.Appointment.status.not_in(("cancelled", "no_show")),
+    ))
 
 
 @app.patch(
@@ -3581,14 +3730,26 @@ def update_maintenance_reminder(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.MaintenanceReminderRead:
-    reminder = get_reminder_or_404(reminder_id, request.state.owner_id, db)
-    changes = payload.model_dump(exclude_unset=True)
+    owner_id = request.state.owner_id
+    reminder = get_reminder_or_404(reminder_id, owner_id, db)
+    linked = reminder_appointment(reminder.id, db) if payload.status == "completed" else None
+    locked_order = (
+        get_work_order_or_404(linked.work_order_id, owner_id, db, lock_for_update=True)
+        if linked is not None and linked.work_order_id is not None else None
+    )
+    lock_workshop_schedule(owner_id, db)
+    db.expire(reminder)
+    reminder = get_reminder_or_404(reminder_id, owner_id, db)
+    appointment = reminder_appointment(reminder.id, db)
+    changes = payload.model_dump(exclude_unset=True, exclude={"next_service", "completed_mileage"})
     required_fields = {"vehicle_id", "title", "status"}
     if any(field in changes and changes[field] is None for field in required_fields):
         raise HTTPException(status_code=422, detail="Zorunlu bakım alanları boş bırakılamaz")
     vehicle_id = changes.get("vehicle_id", reminder.vehicle_id)
     if vehicle_id != reminder.vehicle_id:
-        reminder.vehicle = ensure_owned_vehicle(vehicle_id, request.state.owner_id, db, require_active=True)
+        if appointment or reminder.status == "completed":
+            raise HTTPException(status_code=409, detail="Planlanan veya tamamlanan bakımın aracı değiştirilemez")
+        reminder.vehicle = ensure_owned_vehicle(vehicle_id, owner_id, db, require_active=True)
     due_date = changes.get("due_date", reminder.due_date)
     due_mileage = changes.get("due_mileage", reminder.due_mileage)
     if due_date is None and due_mileage is None:
@@ -3596,13 +3757,49 @@ def update_maintenance_reminder(
             status_code=422,
             detail="Bakım hatırlatması için tarih veya kilometre girilmelidir",
         )
+    status = changes.get("status", reminder.status)
+    completing = status == "completed" and reminder.status != "completed"
+    if reminder.status == "completed" and status != "completed":
+        raise HTTPException(status_code=409, detail="Tamamlanan bakımın durumu değiştirilemez")
+    if not completing and (payload.next_service is not None or payload.completed_mileage is not None):
+        raise HTTPException(status_code=409, detail="Bakım zaten tamamlandı veya tamamlama durumu seçilmedi")
+    if appointment and appointment.status != "completed" and status != "pending":
+        if not completing:
+            raise HTTPException(status_code=409, detail="Hatırlatmayı kapatmadan önce randevuyu iptal edin")
+        if appointment.work_order_id is not None and (locked_order is None or locked_order.id != appointment.work_order_id):
+            raise HTTPException(status_code=409, detail="Randevu değişti. Bakım kartını yenileyin")
+        if appointment.work_order_id is not None and locked_order is not None:
+            check_repair_appointment(locked_order, vehicle_id, db, requires_clearance=True)
+        appointment.status = "completed"
+    if completing:
+        vehicle = ensure_owned_vehicle(vehicle_id, owner_id, db, lock_for_update=True)
+        mileage = payload.completed_mileage if "completed_mileage" in payload.model_fields_set else vehicle.mileage
+        reminder.completed_mileage = mileage
+        reminder.completed_at = datetime.now(timezone.utc)
+        if mileage is not None and (vehicle.mileage is None or mileage > vehicle.mileage):
+            vehicle.mileage = mileage
+        if next_service := payload.next_service:
+            if vehicle.archived_at:
+                raise HTTPException(status_code=409, detail="Arşivdeki araç için yeni bakım hatırlatması oluşturulamaz")
+            if next_service.due_date is not None and next_service.due_date <= scheduling.workshop_today():
+                raise HTTPException(status_code=422, detail="Sonraki bakım için ileri bir tarih girin")
+            if next_service.due_mileage is not None and (
+                vehicle.mileage is not None and next_service.due_mileage <= vehicle.mileage
+            ):
+                raise HTTPException(status_code=422, detail="Sonraki bakım hedefi güncel kilometreden büyük olmalıdır")
+            next_reminder = models.MaintenanceReminder(
+                owner_id=owner_id, vehicle_id=vehicle_id, title=changes.get("title", reminder.title),
+                due_date=next_service.due_date, due_mileage=next_service.due_mileage,
+            )
+            db.add(next_reminder)
+            db.flush()
+            auth.add_audit_event(
+                db, owner_id, "maintenance_reminder.created", entity_type="maintenance_reminder",
+                entity_id=next_reminder.id, event_data={"previous_reminder_id": str(reminder.id)},
+            )
     for field, value in changes.items():
         if field != "vehicle_id":
             setattr(reminder, field, value)
-    if "status" in changes:
-        reminder.completed_at = (
-            datetime.now(timezone.utc) if changes["status"] == "completed" else None
-        )
     auth.add_audit_event(
         db,
         request.state.owner_id,
@@ -3613,7 +3810,7 @@ def update_maintenance_reminder(
     )
     db.commit()
     db.refresh(reminder)
-    return reminder_read(reminder)
+    return reminder_read(reminder, appointment)
 
 
 @app.get(f"{settings.api_prefix}/schedule/summary", response_model=schemas.ScheduleSummary)

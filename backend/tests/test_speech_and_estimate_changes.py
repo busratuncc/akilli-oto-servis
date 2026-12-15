@@ -18,6 +18,14 @@ def test_turkish_normalization_errors_and_obd_sets():
     assert changed["matched_codes"] == ["P0299"]
     assert changed["missing_codes"] == ["P0401"]
     assert changed["extra_codes"] == ["P0587"]
+    symptoms = speech_evaluation.measure("Duman, titreşim", "Duman, hararet")
+    assert symptoms["matched_symptoms"] == ["egzoz dumanı"]
+    assert symptoms["missing_symptoms"] == ["titreşim"]
+    assert symptoms["extra_symptoms"] == ["hararet"]
+    mileage = speech_evaluation.measure("Araç 85.200 kilometrede", "10 bin liralık iş, araç 85 bin 200 km'de")
+    assert mileage["reference_mileage"] == mileage["extracted_mileage"] == 85200
+    assert speech_evaluation.measure("10 bin lira", "15 bin lira")["extracted_mileage"] is None
+    assert speech_evaluation.measure("Araç 85.200 kilometrede", "Araç 85200 kilometrede")["word_errors"] == 0
     with pytest.raises(ValueError):
         speech_evaluation.measure("...", "P0299")
 
@@ -39,6 +47,7 @@ def test_speech_evaluation_persists_and_links_only_owned_approved_review(clients
     assert response.status_code == 201, response.text
     body = response.json()
     assert body["metrics"]["word_errors"] == 2
+    assert (body["metrics"]["reference_mileage"], body["metrics"]["extracted_mileage"]) == (121000, 120000)
     assert {"mileage", "dtc_codes"} <= set(body["corrected_fields"])
     assert shop.post(path, json={**sample, "transcript": "Başka kayıt"}).status_code == 422
     assert other.post(path, json=sample).status_code == 404

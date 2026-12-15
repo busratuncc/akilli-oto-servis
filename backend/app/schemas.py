@@ -311,7 +311,7 @@ class CustomerProgressUpdate(BaseModel):
 
 WorkshopAction = Literal[
     "send_estimate", "renew_estimate", "await_approval", "await_deposit", "renew_deposit",
-    "await_extra_approval", "waiting_parts", "create_invoice", "await_balance", "ready_for_pickup",
+    "await_extra_approval", "waiting_parts", "parts_received", "create_invoice", "await_balance", "ready_for_pickup",
     "in_workshop",
 ]
 
@@ -327,6 +327,8 @@ class WorkshopQueueItem(BaseModel):
     invoice_id: uuid.UUID | None
     has_estimate: bool
     balance_due: Decimal | None
+    ordered_parts_count: int = 0
+    parts_expected_on: date | None = None
 
 
 class WorkshopQueueRead(BaseModel):
@@ -460,6 +462,7 @@ class TechnicianSummary(BaseModel):
 class AppointmentCreate(BaseModel):
     vehicle_id: uuid.UUID
     work_order_id: uuid.UUID | None = None
+    maintenance_reminder_id: uuid.UUID | None = None
     scheduled_start: datetime
     scheduled_end: datetime
     service_type: str = Field(min_length=2, max_length=120)
@@ -497,6 +500,7 @@ class AppointmentRead(BaseModel):
     id: uuid.UUID
     vehicle_id: uuid.UUID
     work_order_id: uuid.UUID | None
+    maintenance_reminder_id: uuid.UUID | None
     scheduled_start: UtcTimestamp
     scheduled_end: UtcTimestamp
     service_type: str
@@ -541,6 +545,17 @@ class MaintenanceReminderCreate(BaseModel):
         return self
 
 
+class NextMaintenance(BaseModel):
+    due_date: date | None = None
+    due_mileage: int | None = Field(default=None, ge=0, le=5_000_000)
+
+    @model_validator(mode="after")
+    def validate_target(self) -> "NextMaintenance":
+        if self.due_date is None and self.due_mileage is None:
+            raise ValueError("Sonraki bakım için tarih veya kilometre girin")
+        return self
+
+
 class MaintenanceReminderUpdate(BaseModel):
     vehicle_id: uuid.UUID | None = None
     title: str | None = Field(default=None, min_length=2, max_length=160)
@@ -548,6 +563,8 @@ class MaintenanceReminderUpdate(BaseModel):
     due_mileage: int | None = Field(default=None, ge=0, le=5_000_000)
     status: ReminderStatus | None = None
     notes: str | None = Field(default=None, max_length=2_000)
+    completed_mileage: int | None = Field(default=None, ge=0, le=5_000_000)
+    next_service: NextMaintenance | None = None
 
 
 class MaintenanceReminderRead(BaseModel):
@@ -562,6 +579,8 @@ class MaintenanceReminderRead(BaseModel):
     overdue_reason: ReminderOverdueReason | None
     notes: str | None
     completed_at: datetime | None
+    completed_mileage: int | None
+    appointment: AppointmentRead | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -706,6 +725,11 @@ class SpeechMetrics(BaseModel):
     matched_codes: list[str]
     missing_codes: list[str]
     extra_codes: list[str]
+    reference_mileage: int | None = None
+    extracted_mileage: int | None = None
+    matched_symptoms: list[str] = Field(default_factory=list)
+    missing_symptoms: list[str] = Field(default_factory=list)
+    extra_symptoms: list[str] = Field(default_factory=list)
 
 
 class SpeechEvaluationRead(SpeechEvaluationCreate):
@@ -1175,6 +1199,7 @@ class VehicleServiceEvent(BaseModel):
     work_order_id: uuid.UUID | None = None
     title: str | None = None
     status: str | None = None
+    mileage: int | None = None
 
 
 class VehicleHistoryInvoice(BaseModel):
@@ -1360,6 +1385,35 @@ class ReservedWorkOrderPart(BaseModel):
     name: str
     unit: str
     quantity: Decimal
+
+
+class PartOrderCreate(BaseModel):
+    part_id: uuid.UUID
+    supplier: str = Field(min_length=2, max_length=120)
+    expected_on: date
+    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+
+    @field_validator("supplier", mode="before")
+    @classmethod
+    def trim_supplier(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class PartOrderUpdate(BaseModel):
+    status: Literal["received", "cancelled"]
+
+
+class PartOrderRead(PartOrderCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    work_order_id: uuid.UUID
+    sku: str
+    part_name: str
+    unit: str
+    status: Literal["ordered", "received", "cancelled"]
+    created_at: UtcTimestamp
+    received_at: UtcTimestamp | None
 
 
 class StockMovementCreate(BaseModel):

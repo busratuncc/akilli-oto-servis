@@ -135,6 +135,7 @@ export function VehicleHistoryPage() {
               <div className="vehicle-timeline-meta">
                 {status && <span>{status}</span>}
                 <time dateTime={event.occurred_at}>{formatDate(event.occurred_at, language, workshopTimeZone)}</time>
+                {event.mileage != null && <span>{formatNumber(event.mileage, language)} km</span>}
                 {event.work_order_id && <Link className="vehicle-history-link" to={event.kind === "inspection"
                   ? `/inspections?workOrder=${event.work_order_id}` : `/work-orders?order=${event.work_order_id}`}>
                   {event.kind === "inspection" ? t("orders.openInspection") : orderCode(event.work_order_id)} <ArrowUpRight size={14} />

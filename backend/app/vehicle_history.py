@@ -72,7 +72,7 @@ def read(
 
         reminder = models.MaintenanceReminder
         for row in db.execute(
-            select(reminder.id, reminder.title, reminder.status, reminder.created_at, reminder.completed_at)
+            select(reminder.id, reminder.title, reminder.status, reminder.created_at, reminder.completed_at, reminder.completed_mileage)
             .where(
                 reminder.vehicle_id == vehicle.id, reminder.owner_id == owner_id,
                 *date_range.conditions(func.coalesce(reminder.completed_at, reminder.created_at)),
@@ -80,7 +80,7 @@ def read(
         ):
             events.append(schemas.VehicleServiceEvent(
                 id=row.id, kind="reminder", occurred_at=row.completed_at or row.created_at,
-                title=row.title, status=row.status,
+                title=row.title, status=row.status, mileage=row.completed_mileage,
             ))
 
         invoice = models.Invoice

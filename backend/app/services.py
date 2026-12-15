@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session, selectinload
 from app import ml, models, schemas
 
 DTC_PATTERN = re.compile(r"\b[PBCU][0-3][0-9A-F]{3}\b", re.IGNORECASE)
-THOUSAND_MILEAGE_PATTERN = re.compile(r"\b(\d{1,3})\s*bin\b", re.IGNORECASE)
 KM_MILEAGE_PATTERN = re.compile(
-    r"\b(\d{1,3}(?:[.\s]\d{3})+|\d{4,7})\s*(?:km|kilometre)\b",
+    r"\b(?:(?P<thousands>\d{1,4})\s+bin(?:\s+(?P<remainder>\d{1,3}))?"
+    r"|(?P<digits>\d{1,3}(?:[.\s]\d{3})+|\d{1,7}))"
+    r"\s*(?:km(?:['’]?(?:de|ye|den))?|kilometre(?:de|ye|den|si|sinde)?)\b",
     re.IGNORECASE,
 )
 
@@ -95,18 +96,16 @@ def dtc_description(code: str) -> str | None:
     return DTC_DESCRIPTIONS.get(code.strip().upper())
 
 
-def _extract_mileage(text: str) -> int | None:
-    thousand_match = THOUSAND_MILEAGE_PATTERN.search(text)
-    if thousand_match:
-        return int(thousand_match.group(1)) * 1000
-
-    km_match = KM_MILEAGE_PATTERN.search(text)
-    if not km_match:
+def extract_mileage(text: str) -> int | None:
+    match = KM_MILEAGE_PATTERN.search(text)
+    if not match:
         return None
-    return int(re.sub(r"[.\s]", "", km_match.group(1)))
+    if thousands := match.group("thousands"):
+        return int(thousands) * 1000 + int(match.group("remainder") or 0)
+    return int(re.sub(r"[.\s]", "", match.group("digits")))
 
 
-def _extract_symptoms(text: str) -> list[str]:
+def extract_symptoms(text: str) -> list[str]:
     normalized = text.casefold()
     return [
         label
@@ -126,8 +125,8 @@ def _extract_actions(text: str) -> list[str]:
 
 def extract_preview(text: str) -> schemas.ExtractionPreview:
     dtc_codes = sorted({match.upper() for match in DTC_PATTERN.findall(text)})
-    mileage = _extract_mileage(text)
-    symptoms = _extract_symptoms(text)
+    mileage = extract_mileage(text)
+    symptoms = extract_symptoms(text)
     actions = _extract_actions(text)
     dtc_details = [
         schemas.DtcCodeCreate(code=code, description=dtc_description(code)) for code in dtc_codes

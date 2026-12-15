@@ -260,6 +260,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .speech-fields { min-width: 0; border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 12px; align-items: end; }
 .speech-results { display: grid; gap: 10px; margin-top: 14px; }
 .speech-results p, .speech-results h4 { margin: 0; }
+.speech-comparison table { min-width: 680px; }
 .order-review-panel, .obd-history-panel { display: grid; gap: 10px; margin: 12px 0 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .order-review-panel h4, .order-review-panel p, .obd-history-panel h4, .obd-history-panel p { margin: 0; }
 .customer-progress-editor .settings-form { grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; }
@@ -1025,6 +1026,22 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .reminder-targets dt { color: var(--muted); font-size: .68rem; }
 .reminder-targets dd { margin: 0; font-size: .75rem; font-weight: 700; }
 .reminder-overdue-reason { margin: 3px 0 0; color: light-dark(#a93f35, #f2a39a); font-size: .72rem; font-weight: 700; }
+.reminder-linked-form { scroll-margin-top: 108px; }
+.reminder-actions { flex-wrap: wrap; }
+.reminder-completion { grid-column: 2 / -1; display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
+.reminder-next-fields, .procurement-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); align-items: end; gap: 9px; }
+.reminder-next-fields > p, .procurement-form .procurement-actions { grid-column: 1 / -1; }
+.reminder-completion > label { max-width: 260px; }
+.reminder-completion > button { justify-self: start; }
+.work-order-part-orders { display: grid; gap: 9px; margin: 12px 0; padding: 12px 0; border-block: 1px solid var(--border); }
+.procurement-heading, .procurement-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.procurement-heading { justify-content: space-between; }
+.work-order-part-orders h4, .work-order-part-orders p { margin: 0; }
+.work-order-part-orders p, .work-order-part-orders small { color: var(--muted); font-size: .74rem; }
+.work-order-part-orders ul { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.work-order-part-orders li { display: grid; gap: 7px; padding: 9px; border: 1px solid var(--border); border-radius: 9px; font-size: .78rem; overflow-wrap: anywhere; }
+.work-order-part-orders li small { display: block; margin-top: 3px; }
+.procurement-heading button, .procurement-actions button { min-height: 34px; }
 .due-state { padding: 4px 7px; border-radius: 999px; font-size: .6rem; font-weight: 850; }
 .due-overdue { color: #a93f35; background: #fff0ed; }
 .due-due_soon { color: #8a6813; background: #fff8dc; }

@@ -13,6 +13,7 @@ SHARED = {
     "get_work_order_review", "inspection_template", "list_inspection_reports", "get_work_order_inspection",
     "preview_repeat_faults", "get_repeat_fault",
     "list_work_order_photos", "get_work_order_photo",
+    "list_part_orders",
 }
 MECHANIC = {
     "save_repeat_fault_review",
@@ -23,7 +24,7 @@ MECHANIC = {
 }
 ADVISOR = {
     "create_vehicle", "update_vehicle", "set_vehicle_archived", "deliver_work_order", "update_customer_progress", "technician_summary",
-    "list_workshop_queue",
+    "list_workshop_queue", "create_part_order", "update_part_order",
     "create_appointment", "list_appointments", "update_appointment", "list_appointment_history", "create_maintenance_reminder",
     "list_maintenance_reminders", "update_maintenance_reminder", "schedule_summary",
     "create_estimate", "list_estimates", "update_estimate", "send_estimate_for_approval",

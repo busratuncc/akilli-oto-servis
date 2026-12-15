@@ -134,6 +134,7 @@ def render(data: schemas.VehicleHistoryRead, workshop: str, language: schemas.La
         event_meta = " · ".join(filter(None, (
             timestamp(event.occurred_at),
             label(event.status) if event.status else None,
+            mileage(event.mileage) if event.mileage is not None else None,
             order_code(event.work_order_id) if event.work_order_id else None,
         )))
         story.extend([

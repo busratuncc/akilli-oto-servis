@@ -6,6 +6,7 @@ from app import services
 
 def normalize(text: str) -> str:
     turkish = unicodedata.normalize("NFC", text).translate(str.maketrans("Iİ", "ıi")).lower()
+    turkish = re.sub(r"\b\d{1,3}(?:\.\d{3})+\b", lambda match: match.group().replace(".", ""), turkish)
     return " ".join(re.findall(r"[^\W_]+", turkish))
 
 
@@ -17,6 +18,16 @@ def edit_distance(reference, generated) -> int:
             current.append(min(current[-1] + 1, previous[column] + 1, previous[column - 1] + (expected != actual)))
         previous = current
     return previous[-1]
+
+
+def compare_symptoms(reference: str, transcript: str) -> dict[str, list[str]]:
+    expected = set(services.extract_symptoms(reference))
+    actual = set(services.extract_symptoms(transcript))
+    return {
+        "matched_symptoms": sorted(expected & actual),
+        "missing_symptoms": sorted(expected - actual),
+        "extra_symptoms": sorted(actual - expected),
+    }
 
 
 def measure(reference: str, transcript: str) -> dict:
@@ -39,4 +50,7 @@ def measure(reference: str, transcript: str) -> dict:
         "matched_codes": sorted(expected_codes & actual_codes),
         "missing_codes": sorted(expected_codes - actual_codes),
         "extra_codes": sorted(actual_codes - expected_codes),
+        "reference_mileage": services.extract_mileage(reference),
+        "extracted_mileage": services.extract_mileage(transcript),
+        **compare_symptoms(reference, transcript),
     }

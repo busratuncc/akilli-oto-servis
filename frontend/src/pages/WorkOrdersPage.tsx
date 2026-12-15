@@ -23,6 +23,7 @@ import { parseDtcInput, WorkOrderComparison } from "../components/WorkOrderCompa
 import { WorkOrderPhotos } from "../components/WorkOrderPhotos";
 import { WorkOrderReviewPanel } from "../components/WorkOrderReviewPanel";
 import { WorkOrderReservedParts } from "../components/WorkOrderReservedParts";
+import { WorkOrderPartOrders } from "../components/WorkOrderPartOrders";
 import { useI18n } from "../i18n";
 import type { Technician, Vehicle, WorkOrder, WorkOrderReviewFields, WorkOrderStatus, WorkshopRole } from "../types";
 import { formatDate, formatNumber, orderCode, WORK_ORDER_STATUSES } from "../utils";
@@ -335,11 +336,13 @@ export function WorkOrdersPage({
                       ))}</ul>)}
                   </section>}
                 </div>
-                <WorkOrderReservedParts key={`${selectedOrder.id}:${selectedOrder.updated_at}`}
+                <WorkOrderReservedParts key={`reservations:${selectedOrder.id}:${selectedOrder.updated_at}`}
                   orderId={selectedOrder.id} canOpenStock={canOpenPage(role, "/inventory")} />
-                <RepeatFaultPanel key={`${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} readOnly={!technical} />
+                <WorkOrderPartOrders key={`part-orders:${selectedOrder.id}:${role}`} orderId={selectedOrder.id}
+                  canManage={intake} canCreate={intake && !selectedOrder.delivered_at && !["completed", "cancelled"].includes(selectedOrder.status)} />
+                <RepeatFaultPanel key={`repeat-fault:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} readOnly={!technical} />
                 <WorkOrderPhotos key={`${selectedOrder.id}:${role}`} orderId={selectedOrder.id} role={role} />
-                <WorkOrderReviewPanel readOnly={!technical} key={`${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} onSaved={async () => {
+                <WorkOrderReviewPanel readOnly={!technical} key={`review:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} onSaved={async () => {
                   notify(t("orders.reviewSaved"));
                   await onChanged();
                 }} />

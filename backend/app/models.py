@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, LargeBinary, Numeric, String, Text, UniqueConstraint, func, select, true
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, Text, UniqueConstraint, func, select, text, true
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
@@ -307,6 +307,13 @@ class Technician(Base):
 
 class Appointment(Base):
     __tablename__ = "appointments"
+    __table_args__ = (
+        Index(
+            "uq_appointments_open_reminder", "maintenance_reminder_id", unique=True,
+            postgresql_where=text("status NOT IN ('cancelled', 'no_show')"),
+            sqlite_where=text("status NOT IN ('cancelled', 'no_show')"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     owner_id: Mapped[uuid.UUID] = mapped_column(
@@ -322,6 +329,9 @@ class Appointment(Base):
         UUID(as_uuid=True), ForeignKey("technicians.id", ondelete="SET NULL"), nullable=True, index=True
     )
     scheduled_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    maintenance_reminder_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("maintenance_reminders.id", ondelete="SET NULL"), index=True
+    )
     scheduled_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     service_type: Mapped[str] = mapped_column(String(120))
     customer_complaint: Mapped[str] = mapped_column(Text)
@@ -353,6 +363,7 @@ class MaintenanceReminder(Base):
     status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_mileage: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -690,6 +701,26 @@ class InventoryPart(Base):
     @property
     def is_low_stock(self) -> bool:
         return self.available_quantity <= self.low_stock_threshold
+
+
+class PartOrder(Base):
+    __tablename__ = "part_orders"
+    __table_args__ = (CheckConstraint("quantity > 0", name="ck_part_orders_positive"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    work_order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="CASCADE"), index=True
+    )
+    part_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("inventory_parts.id", ondelete="CASCADE"), index=True
+    )
+    supplier: Mapped[str] = mapped_column(String(120))
+    expected_on: Mapped[date] = mapped_column(Date)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    unit: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(16), default="ordered")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class StockMovement(Base):

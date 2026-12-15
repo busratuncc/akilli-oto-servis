@@ -21,6 +21,7 @@ export type VehicleHistory = {
     work_order_id: string | null;
     title: string | null;
     status: string | null;
+    mileage: number | null;
   }[];
   work_orders: Pick<WorkOrder, "id" | "status" | "customer_complaint" | "diagnosis" | "actions" | "result"
     | "mileage" | "created_at" | "completed_at" | "delivered_at" | "dtc_codes">[];
@@ -89,7 +90,7 @@ export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "c
 };
 
 export type WorkshopAction = "send_estimate" | "renew_estimate" | "await_approval" | "await_deposit"
-  | "renew_deposit" | "await_extra_approval" | "waiting_parts" | "create_invoice" | "await_balance"
+  | "renew_deposit" | "await_extra_approval" | "waiting_parts" | "parts_received" | "create_invoice" | "await_balance"
   | "ready_for_pickup" | "in_workshop";
 
 export type WorkshopQueueItem = {
@@ -103,6 +104,23 @@ export type WorkshopQueueItem = {
   invoice_id: string | null;
   has_estimate: boolean;
   balance_due: string | null;
+  ordered_parts_count: number;
+  parts_expected_on: string | null;
+};
+
+export type PartOrder = {
+  id: string;
+  work_order_id: string;
+  part_id: string;
+  sku: string;
+  part_name: string;
+  unit: string;
+  supplier: string;
+  quantity: string;
+  expected_on: string;
+  status: "ordered" | "received" | "cancelled";
+  created_at: string;
+  received_at: string | null;
 };
 
 export type WorkshopQueue = {
@@ -140,6 +158,11 @@ export type SpeechEvaluation = SpeechEvaluationInput & {
     matched_codes: string[];
     missing_codes: string[];
     extra_codes: string[];
+    reference_mileage: number | null;
+    extracted_mileage: number | null;
+    matched_symptoms: string[];
+    missing_symptoms: string[];
+    extra_symptoms: string[];
   };
 };
 
@@ -572,6 +595,7 @@ export type Appointment = {
   id: string;
   vehicle_id: string;
   work_order_id: string | null;
+  maintenance_reminder_id: string | null;
   scheduled_start: string;
   scheduled_end: string;
   service_type: string;
@@ -639,6 +663,8 @@ export type MaintenanceReminder = {
   overdue_reason: "date" | "mileage" | "both" | null;
   notes: string | null;
   completed_at: string | null;
+  completed_mileage: number | null;
+  appointment: Appointment | null;
   created_at: string;
   updated_at: string;
 };

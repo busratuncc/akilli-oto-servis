@@ -34,7 +34,8 @@ class StockHistoryFilter:
 
     def query(self, owner_id: UUID):
         movement, part, invoice, record = models.StockMovement, models.InventoryPart, models.Invoice, models.Estimate
-        order_id = func.coalesce(invoice.work_order_id, record.work_order_id)
+        purchase = models.PartOrder
+        order_id = func.coalesce(invoice.work_order_id, record.work_order_id, purchase.work_order_id)
         query = (
             select(movement, order_id, func.coalesce(invoice.invoice_number, record.estimate_number), part.sku, part.name, part.unit)
             .join(movement.part)
@@ -45,6 +46,10 @@ class StockHistoryFilter:
             .outerjoin(record, and_(
                 movement.reference_type == "estimate",
                 movement.reference_id == record.id, record.owner_id == owner_id,
+            ))
+            .outerjoin(purchase, and_(
+                movement.reference_type == "part_order", movement.reference_id == purchase.id,
+                movement.part_id == purchase.part_id,
             ))
             .where(part.owner_id == owner_id, *self.date_range.conditions(movement.created_at))
             .order_by(movement.created_at.desc(), movement.id.desc())
