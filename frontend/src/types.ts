@@ -689,6 +689,7 @@ export type Estimate = EstimatePaymentSummary & {
   id: string;
   work_order_id: string;
   converted_invoice_id: string | null;
+  invoice_summary: Pick<Invoice, "status" | "total_amount" | "paid_amount" | "balance_due"> | null;
   estimate_number: string;
   version: number;
   status: EstimateStatus;

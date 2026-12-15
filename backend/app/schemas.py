@@ -967,12 +967,20 @@ class EstimatePaymentSummary(BaseModel):
     refund: DepositRefundRead | None
 
 
+class EstimateInvoiceSummary(BaseModel):
+    status: InvoiceStatus
+    total_amount: Decimal
+    paid_amount: Decimal
+    balance_due: Decimal
+
+
 class EstimateRead(EstimatePaymentSummary):
     can_request_extra: bool
     can_refund_deposit: bool
     id: uuid.UUID
     work_order_id: uuid.UUID
     converted_invoice_id: uuid.UUID | None
+    invoice_summary: EstimateInvoiceSummary | None = None
     estimate_number: str
     version: int
     status: EstimateStatus

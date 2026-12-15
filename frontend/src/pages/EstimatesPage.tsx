@@ -1,7 +1,9 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArrowUpRight,
   CheckCircle2,
   ClipboardCopy,
+  Clock3,
   FileCheck2,
   Link2,
   Plus,
@@ -52,6 +54,10 @@ function defaultValidUntil() {
   const date = new Date();
   date.setDate(date.getDate() + 7);
   return date.toISOString().slice(0, 10);
+}
+
+function estimatePaymentStatus(invoice: NonNullable<Estimate["invoice_summary"]>) {
+  return invoice.status !== "cancelled" && Number(invoice.balance_due) === 0 ? "paid" : invoice.status;
 }
 
 export function EstimatesPage({ canCollect, vehicles, orders, notify, reportError }: Props) {
@@ -106,9 +112,25 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
 
   const vehicleMap = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);
   const orderMap = useMemo(() => new Map(orders.map((order) => [order.id, order])), [orders]);
-  const visibleEstimates = trackedOrderId ? estimates.filter((item) => item.work_order_id === trackedOrderId) : estimates;
+  const visibleEstimates = useMemo(
+    () => trackedOrderId ? estimates.filter((item) => item.work_order_id === trackedOrderId) : estimates,
+    [estimates, trackedOrderId],
+  );
   const selected = visibleEstimates.find((item) => item.id === selectedId) ?? null;
+  const selectedOrder = selected ? orderMap.get(selected.work_order_id) : undefined;
+  const invoice = selected?.invoice_summary;
+  const paymentStatus = invoice && estimatePaymentStatus(invoice);
+  const invoicePaid = paymentStatus === "paid";
+  const PaymentIcon = invoicePaid ? CheckCircle2 : paymentStatus === "cancelled" ? XCircle : Clock3;
+  const nextPaymentStep = selected && invoice && invoice.status !== "cancelled" && (
+    selected.extras.some((item) => item.status === "pending") ? "extra.paymentHold"
+      : selectedOrder?.delivered_at ? "orders.delivered"
+      : invoicePaid && selectedOrder ? selectedOrder.status === "completed" ? "estimate.readyToDeliver" : "estimate.finishRepair"
+      : selected.balance_payment_available ? "estimate.balanceReady"
+      : selectedOrder && selectedOrder.status !== "completed" ? "estimate.balanceAfterRepair" : null
+  );
   const shareLink = sharedEstimate?.id === selected?.id ? sharedEstimate?.url ?? "" : "";
+  const canOpenCustomerPage = selected && ["sent", "approved", "converted"].includes(selected.status);
   const convertedOrders = useMemo(
     () => new Set(estimates.filter((item) => item.status === "converted").map((item) => item.work_order_id)),
     [estimates],
@@ -116,11 +138,11 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
   const availableOrders = orders.filter((order) => order.status !== "cancelled" && !convertedOrders.has(order.id)
     && (!trackedOrderId || order.id === trackedOrderId));
   const metrics = useMemo(() => ({
-    draft: estimates.filter((item) => item.status === "draft").length,
-    sent: estimates.filter((item) => item.status === "sent").length,
-    approved: estimates.filter((item) => item.status === "approved").length,
-    rejected: estimates.filter((item) => item.status === "rejected").length,
-  }), [estimates]);
+    draft: visibleEstimates.filter((item) => item.status === "draft").length,
+    sent: visibleEstimates.filter((item) => item.status === "sent").length,
+    approved: visibleEstimates.filter((item) => item.status === "approved" || item.status === "converted").length,
+    rejected: visibleEstimates.filter((item) => item.status === "rejected").length,
+  }), [visibleEstimates]);
   const preview = useMemo(() => invoicePreview(lines, discount), [lines, discount]);
 
   function updateLine(index: number, field: keyof DraftLine, value: string | null) {
@@ -167,19 +189,32 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
     }
   }
 
-  async function sendEstimate() {
-    if (!selected) return;
+  async function sendEstimate(id: string, customerTab?: Window | null) {
     setSaving(true);
     try {
-      const result = await api.sendEstimate(selected.id);
+      const result = await api.sendEstimate(id);
       setSharedEstimate({ id: result.estimate.id, url: result.approval_url });
       setEstimates((current) => current.map((item) => item.id === result.estimate.id ? result.estimate : item));
+      if (customerTab === null) {
+        window.location.assign(result.approval_url);
+      } else if (customerTab && !customerTab.closed) {
+        customerTab.location.replace(result.approval_url);
+      }
       notify(t("estimate.sent"));
     } catch (error) {
+      customerTab?.close();
       reportError(error instanceof Error ? error.message : t("estimate.sendError"));
     } finally {
       setSaving(false);
     }
+  }
+
+  function openCustomerPage() {
+    if (!selected || saving) return;
+    // Open during the click so browsers allow navigation after the request.
+    const customerTab = window.open("about:blank", "_blank");
+    if (customerTab) customerTab.opener = null;
+    void sendEstimate(selected.id, customerTab);
   }
 
   async function copyLink() {
@@ -273,20 +308,67 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
       </form>
     </section>}
 
-    <section className="estimate-layout"><div className="panel"><div className="list-toolbar"><div><span className="section-kicker">{t("estimate.records", { count: visibleEstimates.length })}</span><h3>{t("estimate.listTitle")}</h3></div></div>{loading ? <div className="empty-state"><p>{t("estimate.loading")}</p></div> : <div className="estimate-list">{visibleEstimates.map((item) => { const order = orderMap.get(item.work_order_id); const vehicle = order ? vehicleMap.get(order.vehicle_id) : null; return <button className={`estimate-row ${selectedId === item.id ? "selected" : ""}`} key={item.id} onClick={() => { setSelectedId(item.id); setSharedEstimate(null); }}><span className="estimate-row-icon"><FileCheck2 size={18} /></span><span><strong>{item.estimate_number}</strong><small>{vehicle?.anonymous_code ?? orderCode(item.work_order_id)} · {formatDateOnly(item.valid_until, language)}</small></span><i className={`estimate-status estimate-status-${item.status}`}>{t(`estimate.status.${item.status}`)}</i><strong>{formatCurrency(item.total_amount, language)}</strong></button>; })}{visibleEstimates.length === 0 && <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.empty")}</p><small>{t("estimate.emptyHelp")}</small></div>}</div>}</div>
+    <section className="estimate-layout"><div className="panel"><div className="list-toolbar"><div><span className="section-kicker">{t("estimate.records", { count: visibleEstimates.length })}</span><h3>{t("estimate.listTitle")}</h3></div></div>{loading ? <div className="empty-state"><p>{t("estimate.loading")}</p></div> : <div className="estimate-list">{visibleEstimates.map((item) => {
+      const order = orderMap.get(item.work_order_id);
+      const vehicle = order ? vehicleMap.get(order.vehicle_id) : null;
+      const itemInvoice = item.invoice_summary;
+      const itemPayment = itemInvoice && estimatePaymentStatus(itemInvoice);
+      return <button className={`estimate-row ${selectedId === item.id ? "selected" : ""}`} key={item.id} onClick={() => setSelectedId(item.id)}>
+        <span className="estimate-row-icon"><FileCheck2 size={18} /></span>
+        <span className="estimate-row-copy"><strong>{item.estimate_number}</strong><small>{vehicle?.anonymous_code ?? orderCode(item.work_order_id)} · {formatDateOnly(item.valid_until, language)}</small></span>
+        <span className="estimate-row-total">
+          <strong>{formatCurrency(itemInvoice?.total_amount ?? item.revised_total, language, item.currency)}</strong>
+          {itemPayment ? <span className={`estimate-row-payment payment-${itemPayment}`}>
+            {itemPayment === "paid" ? <CheckCircle2 size={13} aria-hidden="true" /> : <span className="estimate-status-dot" aria-hidden="true" />}
+            {t(`finance.status.${itemPayment}`)}
+          </span> : <span className={`estimate-status estimate-status-${item.status}`}>{t(`estimate.status.${item.status}`)}</span>}
+        </span>
+      </button>;
+    })}{visibleEstimates.length === 0 && <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.empty")}</p><small>{t("estimate.emptyHelp")}</small></div>}</div>}</div>
 
       <aside className="panel estimate-detail">{!selected ? <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.select")}</p></div> : <>
-        <div className="detail-head"><div><span className="section-kicker">{selected.estimate_number}</span><h3>{formatCurrency(selected.total_amount, language)}</h3></div><span className={`estimate-status estimate-status-${selected.status}`}>{t(`estimate.status.${selected.status}`)}</span></div>
+        <div className="detail-head">
+          <div><span className="section-kicker">{selected.estimate_number}</span><h3>{formatCurrency(invoice?.total_amount ?? selected.revised_total, language, selected.currency)}</h3></div>
+          {invoice ? <span className="estimate-invoice-label"><ReceiptText size={15} aria-hidden="true" />{t(`estimate.status.${selected.status}`)}</span>
+            : <span className={`estimate-status estimate-status-${selected.status}`}>{t(`estimate.status.${selected.status}`)}</span>}
+        </div>
+        {invoice && <section className={`estimate-payment-summary payment-${paymentStatus}`} aria-label={t("estimate.paymentTitle")}>
+          <div className="estimate-payment-heading">
+            <span className="estimate-payment-icon"><PaymentIcon size={20} aria-hidden="true" /></span>
+            <div><small>{t("estimate.paymentTitle")}</small>
+              <strong>{t(invoicePaid ? "estimate.paymentComplete" : `finance.status.${paymentStatus}`)}</strong>
+            </div>
+          </div>
+          <dl className="estimate-payment-figures">
+            <div><dt>{t("finance.paid")}</dt><dd>{formatCurrency(invoice.paid_amount, language, selected.currency)}</dd></div>
+            <div><dt>{t("finance.balance")}</dt><dd>{formatCurrency(invoice.balance_due, language, selected.currency)}</dd></div>
+          </dl>
+          <div className="estimate-payment-footer">
+            {nextPaymentStep && <p>{t(nextPaymentStep)}</p>}
+            <div className="estimate-payment-links">
+              <Link to={`/work-orders?order=${selected.work_order_id}`}>{t("queue.openOrder")}<ArrowUpRight size={14} aria-hidden="true" /></Link>
+              <Link to={`/finance?invoice=${selected.converted_invoice_id}`}>{t("estimate.viewInvoice")}<ArrowUpRight size={14} aria-hidden="true" /></Link>
+            </div>
+          </div>
+        </section>}
         <div className="estimate-validity"><span>{t("estimate.version")} <strong>v{selected.version}</strong></span><span>{t("estimate.validUntil")} <strong>{formatDateOnly(selected.valid_until, language)}</strong></span></div>
         <div className="invoice-detail-lines">{selected.line_items.map((item) => <div key={item.id}>
           <span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)} · {item.quantity} × {formatCurrency(item.unit_price, language)} · {t("finance.vatAtRate", { rate: Number(item.tax_rate ?? selected.tax_rate) })}</small></span>
           <strong>{formatCurrency(item.line_total, language)}</strong>
         </div>)}</div>
         <div className="invoice-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(selected.subtotal, language)}</strong></span><span>{t("finance.discount")}<strong>-{formatCurrency(selected.discount_amount, language)}</strong></span><VatBreakdown groups={selected.tax_breakdown} /><span>{t("finance.tax")}<strong>{formatCurrency(selected.tax_amount, language)}</strong></span></div>
+        {canOpenCustomerPage && <div className="estimate-customer-action">
+          {shareLink ? <a className="primary-link full-button" href={shareLink} target="_blank" rel="noopener noreferrer">
+            <ArrowUpRight size={17} /> {t("estimate.openCustomerPage")}
+          </a> : <button className="primary-button full-button" type="button" disabled={saving} onClick={openCustomerPage}>
+            <ArrowUpRight size={17} /> {t("estimate.openCustomerPage")}
+          </button>}
+          {!shareLink && <small>{t("estimate.openCustomerPageHelp")}</small>}
+        </div>}
         <PdfDownloadButton key={selected.id} loadPdf={(language) => api.financialPdf("estimates", selected.id, language)} fullWidth />
         {selected.notes && <div className="estimate-note">{selected.notes}</div>}{selected.response_note && <div className="estimate-response"><strong>{t("estimate.customerNote")}</strong><p>{selected.response_note}</p></div>}
         {shareLink && <div className="share-link-box"><span><Link2 size={16} /> {t("estimate.oneTimeLink")}</span><input readOnly value={shareLink} /><button className="secondary-button" onClick={() => void copyLink()}><ClipboardCopy size={16} /> {t("estimate.copy")}</button><small>{t("estimate.linkSecurity")}</small></div>}
-        {["draft", "sent", "rejected", "expired"].includes(selected.status) && <button className="primary-button full-button" disabled={saving} onClick={() => void sendEstimate()}><Send size={16} /> {selected.status === "sent" ? t("estimate.renewLink") : t("estimate.sendApproval")}</button>}
+        {["draft", "sent", "rejected", "expired"].includes(selected.status) && <button className="primary-button full-button" disabled={saving} onClick={() => void sendEstimate(selected.id)}><Send size={16} /> {selected.status === "sent" ? t("estimate.renewLink") : t("estimate.sendApproval")}</button>}
         {Number(selected.deposit_required) > 0 && <section className="estimate-convert">
           <div className="quality-note">{t(`estimate.depositState.${selected.deposit_state}`)}</div>
           <div className="invoice-totals">
@@ -300,9 +382,8 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
           <label>{t("estimate.cashNote")}<input value={cashNote} minLength={3} maxLength={1000} required onChange={(event) => setCashNote(event.target.value)} /></label>
           <button className="secondary-button" disabled={saving || cashNote.trim().length < 3}>{t("estimate.recordCash")}</button>
         </form>}
-        {["approved", "converted"].includes(selected.status) && <button className="secondary-button full-button" disabled={saving} onClick={() => void sendEstimate()}><Link2 size={16} /> {t("estimate.renewCustomerLink")}</button>}
+        {["approved", "converted"].includes(selected.status) && <button className="secondary-button full-button" disabled={saving} onClick={() => void sendEstimate(selected.id)}><Link2 size={16} /> {t("estimate.renewCustomerLink")}</button>}
         {selected.status === "approved" && ["not_required", "paid"].includes(selected.deposit_state) && !selected.extras.some((item) => item.status === "pending") && <div className="estimate-convert"><div className="quality-note"><CheckCircle2 size={17} /> {t("estimate.approvedHelp")}</div><label>{t("finance.dueDate")}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label><button className="primary-button full-button" disabled={saving} onClick={() => void convertToInvoice()}><ReceiptText size={16} /> {t("estimate.convert")}</button></div>}
-        {selected.status === "converted" && <button className="secondary-button full-button" onClick={() => navigate(`/finance?invoice=${selected.converted_invoice_id}`)}><ReceiptText size={16} /> {t("estimate.openInvoice")}</button>}
         {selected.revised_total !== selected.total_amount && <div className="invoice-totals">
           <VatBreakdown groups={selected.revised_tax_breakdown} />
           <span>{t("extra.revisedTotal")}<strong>{formatCurrency(selected.revised_total, language)}</strong></span>

@@ -566,10 +566,17 @@ def estimate_payment_summary(record: models.Estimate) -> dict:
 
 
 def estimate_read(estimate_record: models.Estimate) -> schemas.EstimateRead:
+    invoice = estimate_record.converted_invoice
+    payment = estimate_payment_summary(estimate_record)
     return schemas.EstimateRead(
         id=estimate_record.id,
         work_order_id=estimate_record.work_order_id,
         converted_invoice_id=estimate_record.converted_invoice_id,
+        invoice_summary=schemas.EstimateInvoiceSummary(
+            status=invoice.status, total_amount=invoice.total_amount,
+            paid_amount=finance.paid_amount(invoice),
+            balance_due=Decimal("0.00") if invoice.status == "cancelled" else payment["balance_due"],
+        ) if invoice is not None else None,
         estimate_number=estimate_record.estimate_number,
         version=estimate_record.version,
         status=estimate_display_status(estimate_record),
@@ -591,7 +598,7 @@ def estimate_read(estimate_record: models.Estimate) -> schemas.EstimateRead:
         line_items=[
             schemas.EstimateLineRead.model_validate(item) for item in estimate_record.line_items
         ],
-        **estimate_payment_summary(estimate_record),
+        **payment,
     )
 
 
@@ -3769,7 +3776,10 @@ def list_estimates(
     records = list(
         db.scalars(
             select(models.Estimate)
-            .options(selectinload(models.Estimate.line_items))
+            .options(
+                selectinload(models.Estimate.line_items),
+                selectinload(models.Estimate.converted_invoice).selectinload(models.Invoice.payments).selectinload(models.Payment.refund),
+            )
             .where(models.Estimate.owner_id == request.state.owner_id)
             .order_by(models.Estimate.created_at.desc())
         ).all()

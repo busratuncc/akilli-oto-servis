@@ -151,6 +151,11 @@ def test_extras_before_after_invoice_preserve_deposit_and_pending_gate(clients):
     invoice = checked(shop.get(invoice_url))
     assert (Decimal(invoice["total_amount"]), Decimal(invoice["balance_due"])) == (7860, 6860)
     assert len(invoice["line_items"]) == 3
+    listed = checked(shop.get("/api/estimates"))[0]
+    assert listed["status"] == "converted"
+    assert listed["invoice_summary"] == {
+        field: invoice[field] for field in ("status", "total_amount", "paid_amount", "balance_due")
+    }
     third = extra(shop, url)
     checked(customer.post(f"{public}/extras/{third}/decision", json={**access, "decision": "rejected"}))
     assert Decimal(checked(shop.get(invoice_url))["total_amount"]) == 7860
@@ -168,6 +173,7 @@ def test_extras_before_after_invoice_preserve_deposit_and_pending_gate(clients):
     assert retry["refund"]["reference"] == refund["refund"]["reference"]
     cancelled = checked(shop.get(invoice_url))
     assert cancelled["status"] == "cancelled"
+    assert refund["invoice_summary"]["status"] == "cancelled"
     assert Decimal(cancelled["balance_due"]) == Decimal(cancelled["paid_amount"]) == 0
     assert cancelled["payments"][0]["refund"]["reference"] == refund["refund"]["reference"]
     assert checked(shop.get(f"/api/work-orders/{order['id']}"))["status"] == "cancelled"
