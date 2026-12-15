@@ -20,7 +20,7 @@ import { api } from "../api";
 import { COUNTRY_CODES } from "../countryCodes";
 import { useI18n } from "../i18n";
 import { useTheme } from "../theme";
-import type { AuthUser, RegistrationPayload } from "../types";
+import type { AuthMessage, AuthUser, RegistrationPayload } from "../types";
 
 type Props = {
   onAuthenticated: (user: AuthUser) => void;
@@ -46,7 +46,8 @@ export function LoginPage({ onAuthenticated }: Props) {
   const [registration, setRegistration] = useState(emptyRegistration);
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [localCode, setLocalCode] = useState("111111");
+  const [delivery, setDelivery] = useState<AuthMessage | null>(null);
+  const localCode = delivery?.local_code;
   const [registeredNow, setRegisteredNow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -101,7 +102,7 @@ export function LoginPage({ onAuthenticated }: Props) {
       await api.register(payload);
       const result = await api.requestOtp(payload.email, language);
       setEmail(payload.email);
-      setLocalCode(result.local_code ?? "111111");
+      setDelivery(result);
       setRegisteredNow(true);
       setStep("code");
     } catch (requestError) {
@@ -117,7 +118,7 @@ export function LoginPage({ onAuthenticated }: Props) {
     setError("");
     try {
       const result = await api.requestOtp(email, language);
-      setLocalCode(result.local_code ?? "111111");
+      setDelivery(result);
       setStep("code");
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : t("common.connectionError"));
@@ -222,11 +223,14 @@ export function LoginPage({ onAuthenticated }: Props) {
 
           {step === "code" && (
             <>
-              <span className="section-kicker">{t("auth.localCodeTitle")}</span>
+              <span className="section-kicker">{t(localCode ? "auth.localCodeTitle" : "login.kicker")}</span>
               <h2>{t("auth.enterCode")}</h2>
               <form className="login-form" onSubmit={verifyCode}>
                 {registeredNow && <div className="login-sent"><CheckCircle2 size={18} /><span>{t("auth.registered")}</span></div>}
-                <div className="local-code-box"><span>{t("auth.localCodeHelp")}</span><strong>{localCode}</strong></div>
+                {localCode ? <div className="local-code-box"><span>{t("auth.localCodeHelp")}</span><strong>{localCode}</strong></div>
+                  : <div><p className="auth-subtitle" role="status">{t("login.sent", { email })}</p>
+                    {delivery?.mailpit_url && <a className="text-button" href={delivery.mailpit_url} target="_blank" rel="noreferrer">{t("login.localInbox")}</a>}
+                  </div>}
                 <label>{t("login.code")}<input className="otp-input" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="000000" autoFocus /></label>
                 <button className="primary-button full-button" disabled={busy || code.length !== 6}>{busy ? t("login.verifying") : t("login.verify")}</button>
                 <button className="text-button" type="button" onClick={() => switchStep("login")}><ArrowLeft size={15} /> {t("login.back")}</button>

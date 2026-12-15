@@ -1,10 +1,13 @@
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import select
 
-from app import auth
+from app import auth, main, models
 from app.schemas import OTPVerify, RegistrationRequest, UserProfileUpdate
+from test_work_order_review import clients  # noqa: F401
 
 
 def test_email_normalization_and_otp_hashing() -> None:
@@ -60,3 +63,34 @@ def test_profile_update_rejects_non_numeric_phone() -> None:
             phone_country_code="+90",
             phone_number="555-ABC",
         )
+
+
+def test_email_login_uses_only_the_newest_code(clients, monkeypatch) -> None:
+    client, _ = clients
+    email = "shop1@example.com"
+    monkeypatch.setattr(auth.settings, "local_auth_enabled", False)
+    monkeypatch.setattr(auth.settings, "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(auth.settings, "otp_request_interval_seconds", 60)
+    delivered = []
+    codes = iter([123456, 789012])
+    monkeypatch.setattr(auth.secrets, "randbelow", lambda _: next(codes))
+    monkeypatch.setattr(auth, "_send_otp_email", lambda address, code, lang: delivered.append(code))
+
+    request_code = "/api/auth/request-otp"
+    payload = {"email": email, "language": "tr"}
+    response = client.post(request_code, json=payload)
+    assert response.status_code == 202
+    assert response.json()["local_code"] is None
+    assert response.json()["mailpit_url"] is None
+    assert client.post(request_code, json=payload).status_code == 429
+    with main.SessionLocal.begin() as db:
+        challenge = db.scalar(select(models.OTPChallenge).where(models.OTPChallenge.email == email))
+        challenge.created_at = datetime.now(timezone.utc) - timedelta(seconds=90)
+    assert client.post(request_code, json=payload).status_code == 202
+    assert delivered == ["123456", "789012"]
+
+    verify = "/api/auth/verify"
+    assert client.post(verify, json={**payload, "code": delivered[0]}).status_code == 401
+    assert client.post(verify, json={**payload, "code": delivered[1]}).status_code == 200
+    assert client.post(verify, json={**payload, "code": delivered[0]}).status_code == 401
+    assert client.post(verify, json={**payload, "code": delivered[1]}).status_code == 401

@@ -1040,7 +1040,7 @@ def request_login_otp(
         )
     return schemas.AuthMessage(
         message=message,
-        mailpit_url=None if settings.local_auth_enabled else settings.mailpit_public_url,
+        mailpit_url=(settings.mailpit_public_url if not settings.local_auth_enabled and settings.smtp_host == "mailpit" else None),
         local_code=settings.local_login_code if settings.local_auth_enabled else None,
     )
 

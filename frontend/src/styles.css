@@ -1503,8 +1503,11 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 }
 
 @media (max-width: 680px) {
-  .topbar { height: auto; min-height: 64px; padding: 12px 15px; }
-  .breadcrumb, .topbar .server-pill, .topbar-actions .icon-button:last-child { display: none; }
+  .topbar { height: auto; min-height: 64px; gap: 10px; padding: 12px 15px; }
+  .topbar > div:first-child { min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+  .topbar .workshop-role { margin-left: 0; }
+  .topbar-actions { flex-shrink: 0; gap: 6px; }
+  .breadcrumb, .topbar .server-pill { display: none; }
   .page-content { padding: 22px 14px 45px; }
   .page-title-row { align-items: start; flex-direction: column; }
   .page-title-row .primary-button { width: 100%; }

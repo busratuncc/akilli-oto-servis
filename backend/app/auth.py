@@ -3,6 +3,7 @@ import hmac
 import math
 import secrets
 import smtplib
+import ssl
 import uuid
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -184,7 +185,7 @@ def _send_otp_email(email: str, code: str, language: str) -> None:
 
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
         if settings.smtp_starttls:
-            smtp.starttls()
+            smtp.starttls(context=ssl.create_default_context())
         if settings.smtp_username and settings.smtp_password:
             smtp.login(settings.smtp_username, settings.smtp_password)
         smtp.send_message(message)
@@ -192,7 +193,10 @@ def _send_otp_email(email: str, code: str, language: str) -> None:
 
 def request_otp(db: Session, email: str, language: str) -> None:
     normalized = normalize_email(email)
-    user = db.scalar(select(models.User).where(models.User.email == normalized))
+    user_query = select(models.User).where(models.User.email == normalized)
+    if not settings.local_auth_enabled:
+        user_query = user_query.with_for_update(key_share=True)
+    user = db.scalar(user_query)
     if not is_registered(user):
         raise UserNotRegisteredError("Önce kayıt olmalısınız")
     assert user is not None
@@ -208,7 +212,7 @@ def request_otp(db: Session, email: str, language: str) -> None:
         .limit(1)
     )
     if latest and latest.created_at:
-        elapsed = (now - latest.created_at).total_seconds()
+        elapsed = (now - schemas.to_utc(latest.created_at)).total_seconds()
         if elapsed < settings.otp_request_interval_seconds:
             raise OTPRateLimitError(
                 math.ceil(settings.otp_request_interval_seconds - elapsed)
@@ -236,8 +240,11 @@ def request_otp(db: Session, email: str, language: str) -> None:
 
 def verify_otp(db: Session, email: str, code: str, language: str) -> tuple[models.User, str]:
     normalized = normalize_email(email)
+    user_query = select(models.User).where(models.User.email == normalized)
+    if not settings.local_auth_enabled:
+        user_query = user_query.with_for_update(key_share=True)
+    user = db.scalar(user_query)
     now = datetime.now(timezone.utc)
-    user = db.scalar(select(models.User).where(models.User.email == normalized))
     if not is_registered(user):
         raise UserNotRegisteredError("Önce kayıt olmalısınız")
     assert user is not None
@@ -249,15 +256,15 @@ def verify_otp(db: Session, email: str, code: str, language: str) -> tuple[model
 
     challenge = db.scalar(
         select(models.OTPChallenge)
-        .where(
-            models.OTPChallenge.email == normalized,
-            models.OTPChallenge.consumed_at.is_(None),
-            models.OTPChallenge.expires_at > now,
-        )
+        .where(models.OTPChallenge.email == normalized)
         .order_by(models.OTPChallenge.created_at.desc())
         .limit(1)
     )
-    if challenge is None or challenge.attempts >= settings.otp_max_attempts:
+    if (
+        challenge is None or challenge.consumed_at is not None
+        or schemas.to_utc(challenge.expires_at) <= now
+        or challenge.attempts >= settings.otp_max_attempts
+    ):
         raise OTPInvalidError("Kod geçersiz veya süresi dolmuş")
 
     if not hmac.compare_digest(challenge.code_hash, _otp_hash(challenge.id, normalized, code)):
