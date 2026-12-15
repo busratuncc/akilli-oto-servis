@@ -8,7 +8,6 @@ import {
   Settings,
   Wrench,
   Warehouse,
-  FlaskConical,
   CalendarDays,
   ClipboardCheck,
   FileCheck2,
@@ -33,8 +32,6 @@ const links = [
   { to: "/inventory", label: "nav.inventory", icon: Warehouse },
   { to: "/finance", label: "nav.finance", icon: ReceiptText },
   { to: "/assistant", label: "nav.assistant", icon: Bot },
-  { to: "/evaluation", label: "nav.evaluation", icon: FlaskConical },
-  { to: "/speech-evaluation", label: "speech.title", icon: FlaskConical },
   { to: "/settings", label: "nav.settings", icon: Settings },
   { to: "/team", label: "team.title", icon: UsersRound },
 ];

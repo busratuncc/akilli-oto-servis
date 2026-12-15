@@ -137,35 +137,6 @@ export type WorkOrderReviewFields = {
   result: string | null;
 };
 
-export type SpeechEvaluationInput = {
-  sample_label: string;
-  environment: "quiet" | "noisy";
-  provider: string;
-  reference: string;
-  transcript: string;
-  work_order_id: string | null;
-};
-
-export type SpeechEvaluation = SpeechEvaluationInput & {
-  id: string;
-  created_at: string;
-  corrected_fields: string[] | null;
-  metrics: {
-    word_errors: number;
-    reference_words: number;
-    character_errors: number;
-    reference_characters: number;
-    matched_codes: string[];
-    missing_codes: string[];
-    extra_codes: string[];
-    reference_mileage: number | null;
-    extracted_mileage: number | null;
-    matched_symptoms: string[];
-    missing_symptoms: string[];
-    extra_symptoms: string[];
-  };
-};
-
 export type WorkOrderReview = {
   draft: WorkOrderReviewFields | null;
   revisions: { id: string; created_at: string; verified_fields: WorkOrderReviewFields }[];
@@ -206,12 +177,6 @@ export type TranscriptionResult = {
   provider: string;
   audio_retained: boolean;
   obd_candidates: TranscriptionObdCandidate[];
-};
-
-export type SpeechObdCorrectionFilters = {
-  startDate: string;
-  endDate: string;
-  confirmedCode: string;
 };
 
 export type SpeechObdCorrection = {
@@ -544,60 +509,6 @@ export type CardChallengeVerifyResult = {
 };
 
 export type EvaluationMode = "keyword" | "semantic" | "hybrid";
-export type EvaluationQueryKind = "general" | "colloquial" | "typo";
-
-export type EvaluationQuery = {
-  id: string;
-  name: string;
-  query_text: string;
-  query_kind: EvaluationQueryKind;
-  dtc_code: string | null;
-  expected_work_order_id: string;
-  notes: string | null;
-  created_at: string;
-};
-
-export type EvaluationModeMetrics = {
-  mode: EvaluationMode;
-  hit_rate: number;
-  mrr: number;
-  avg_latency_ms: number;
-  hits: number;
-  query_count: number;
-};
-
-export type EvaluationDetail = {
-  query_id: string;
-  query_name: string;
-  query_text: string | null;
-  query_kind: EvaluationQueryKind | null;
-  dtc_code: string | null;
-  expected_work_order_id: string;
-  mode: EvaluationMode;
-  rank: number | null;
-  reciprocal_rank: number;
-  latency_ms: number;
-  result_work_order_ids: string[];
-};
-
-export type EvaluationRun = {
-  id: string;
-  modes: EvaluationMode[];
-  top_k: number;
-  query_count: number;
-  metrics: EvaluationModeMetrics[];
-  details: EvaluationDetail[];
-  best_mode: EvaluationMode | null;
-  created_at: string;
-};
-
-export type EvaluationSummary = {
-  query_count: number;
-  run_count: number;
-  best_mode: EvaluationMode | null;
-  best_hit_rate: number;
-  latest_run_at: string | null;
-};
 
 export type EvidenceResponse = {
   summary: string;

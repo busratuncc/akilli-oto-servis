@@ -1,5 +1,4 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import {
   ArrowRight,
   AudioLines,
@@ -45,7 +44,6 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
   const [obdCandidates, setObdCandidates] = useState<TranscriptionObdCandidate[]>([]);
   const [obdCorrection, setObdCorrection] = useState("");
   const [savingObd, setSavingObd] = useState(false);
-  const [hasSavedObd, setHasSavedObd] = useState(false);
   const [clipPlayback, setClipPlayback] = useState<"loading" | "playing" | null>(null);
   const obdOffset = useRef(0);
   const audioPlayer = useRef<HTMLAudioElement>(null);
@@ -112,7 +110,6 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
     setTranscription(null);
     setObdCandidates([]);
     setObdCorrection("");
-    setHasSavedObd(false);
     setPreview(null);
   }
 
@@ -205,7 +202,6 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
       setPreview(null);
       setObdCandidates(candidates);
       setObdCorrection(candidates[0]?.suffix ?? "");
-      setHasSavedObd(false);
       obdOffset.current = 0;
       notify(t("assistant.transcribed"));
       setRuntime(await api.aiStatus());
@@ -235,7 +231,6 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
         setText(text.slice(0, start) + code + text.slice(end));
         obdOffset.current += code.length - obdCandidate.fragment.length;
         setPreview(null);
-        setHasSavedObd(true);
         notify(t("assistant.obdConfirmed", { code }));
       } catch (error) {
         reportError(error instanceof Error ? error.message : t("assistant.obdSaveError"));
@@ -377,9 +372,6 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
               <button className="ghost-button" type="button" disabled={transcribing || savingObd} onClick={() => void resolveObdCandidate()}>{t("assistant.obdSkip")}</button>
             </div>
           </section>}
-          {hasSavedObd && transcription && <Link className="vehicle-history-link obd-history-link" to={"/speech-evaluation?recording=" + transcription.recording_id}>
-            {t("assistant.obdViewCorrections")} <ArrowRight size={16} />
-          </Link>}
           <form onSubmit={extract}>
             <label>{t("assistant.text")}<textarea rows={9} required minLength={5} readOnly={Boolean(obdCandidate)} value={text} onChange={(event) => setText(event.target.value)} placeholder={t("assistant.textPlaceholder")} /></label>
             {obdCandidate && <p className="panel-copy">{t("assistant.obdReviewPending")}</p>}

@@ -18,7 +18,6 @@ Türkçe servis anlatımlarını iş emirlerine dönüştüren, atölye sürecin
 - Anahtar kelime ve OBD-II koduyla geçmiş vaka arama
 - Yapay zekâ çıktısı ve usta onayı için araştırma izi
 - Tarayıcıdan ses kaydı ve yerel `faster-whisper` ile Türkçe transkripsiyon
-- Sessiz ve gürültülü kayıtlar için kelime/karakter hata oranı, OBD-II eşleşmeleri ve usta düzeltmelerini inceleme
 - `multilingual-e5-small` ve pgvector ile Türkçe anlamsal/hibrit vaka araması
 - Cosine benzerliği için HNSW vektör indeksi
 - Ad-soyad, işletme, e-posta, ülke kodu ve telefonla kullanıcı kaydı
@@ -38,9 +37,6 @@ Türkçe servis anlatımlarını iş emirlerine dönüştüren, atölye sürecin
 - Test kartı formu, rastgele temalı yerel test bankası ve 3D Secure doğrulama akışı
 - `123456` başarılı kodu, hatalı kod/deneme sınırı, süre aşımı ve çift tahsilat koruması
 - Tam kart numarası, son kullanma tarihi ve CVV'yi backend'e göndermeyen güvenli demo mimarisi
-- Usta onaylı vakalardan bağımsız test sorguları oluşturulan AI değerlendirme veri seti
-- Anahtar kelime, semantik ve hibrit arama için Hit@K, MRR ve gecikme karşılaştırması
-- Deney geçmişi, sorgu bazlı beklenen sıra ve en iyi yöntem özeti
 - Yalnızca onaylı vakalardan kanıt, güven düzeyi ve sınırlama gösteren karar desteği
 - Hesaba özel parça kartları, stok kodu, kategori, marka, birim ve fiyat yönetimi
 - Manuel stok giriş/çıkışı, hareket geçmişi ve kritik stok uyarıları
@@ -93,7 +89,7 @@ Türkçe servis anlatımlarını iş emirlerine dönüştüren, atölye sürecin
 - Alembic veritabanı migration'ları
 - Docker Compose ile tek komut kurulum
 
-LLM tabanlı şema çıkarımı, deney/evaluasyon ekranı ve kanıta dayalı RAG sonraki iterasyonlarda mevcut servis arayüzlerinin arkasına eklenecektir. Arayüzdeki kural motoru ve benzerlik araması kesin teşhis üretmez; kayıt usta tarafından doğrulanmalıdır.
+LLM tabanlı şema çıkarımı ve kanıta dayalı RAG sonraki iterasyonlarda mevcut servis arayüzlerinin arkasına eklenecektir. Arayüzdeki kural motoru ve benzerlik araması kesin teşhis üretmez; kayıt usta tarafından doğrulanmalıdır.
 
 ## Çalıştırma
 
@@ -115,7 +111,7 @@ Windows için aynı işlemi yapan yardımcı komut:
 5. Sağlık kontrolü: http://localhost:8000/api/health
 6. Geliştirme e-posta kutusu (Mailpit): http://localhost:8026
 
-Uygulama menüsü on üç bölümden oluşur: **Gösterge paneli**, **Araçlar**, **İş emirleri**, **Randevu & bakım**, **Usta & kapasite**, **Analitik**, **Araç kontrolü**, **Teklifler**, **Stok**, **Finans**, **Akıllı asistan**, **AI deneyleri** ve **Hesap ayarları**.
+Kullanıcı rolüne göre menüde **Gösterge paneli**, **Araçlar**, **İş emirleri**, **Atölye takip panosu**, **Randevu & bakım**, **Usta & kapasite**, **Analitik**, **Araç kontrolü**, **Teklifler**, **Stok**, **Finans**, **Akıllı asistan**, **Hesap ayarları** ve **Ekip ve yetkiler** bölümleri görünür.
 
 ### Usta ve kapasite yönetimi
 
@@ -163,17 +159,9 @@ Aynı usta kimliğine birbiriyle kesişen iki aktif zaman aralığı girilirse A
 
 Bakım hatırlatmaları bir hedef tarih, hedef kilometre veya ikisi birlikte kullanılarak oluşturulur. Sistem aracın kayıtlı güncel kilometresini hedefle karşılaştırır; hedefe 500 km veya 7 gün kaldığında “yaklaşıyor”, hedef geçildiğinde “gecikti” durumunu üretir. Randevu ve hatırlatma değişiklikleri hesap bazında izole edilir ve denetim geçmişine yazılır. Gizlilik yaklaşımı gereği bu modülde müşteri adı, telefon veya açık plaka tutulmaz.
 
-### AI deney ve değerlendirme laboratuvarı
+### Akıllı asistan
 
-Önce tamamlanmış iş emri usta onaylı vaka olarak işaretlenir. **AI deneyleri** ekranında bu vaka beklenen doğru cevap seçilir ve aynı arızayı anlatan bağımsız bir müşteri sorgusu yazılır. Beklenen vakanın kayıt metnini doğrudan sorguya kopyalamak veri sızıntısı oluşturacağı için arayüz bunu özellikle uyarır.
-
-Deney çalıştırıldığında aynı veri seti anahtar kelime, semantik ve hibrit aramayla değerlendirilir:
-
-- **Hit@K:** Beklenen doğru vakanın ilk K sonuç içinde bulunma oranı.
-- **MRR:** Doğru vakanın sonuç listesindeki sırasını ödüllendiren ortalama ters sıra değeri.
-- **Ortalama gecikme:** Bir sorgunun sonuçlanma süresi.
-
-Sonuçlar yöntem ve sorgu bazında veritabanında saklanır. Akıllı asistandaki **Kanıtlı öneri oluştur** seçeneği yalnızca usta onaylı vakaları getirir; en güçlü vakanın doğrulanmış arıza, işlem ve sonuç bilgisini kaynak olarak gösterir. Güven düzeyi vaka sayısı ve benzerlik puanına göre hesaplanır. Çıktı kesin teşhis değildir ve fiziksel kontrol gerektirir.
+Akıllı asistandaki **Kanıtlı öneri oluştur** seçeneği yalnızca usta onaylı vakaları getirir; en güçlü vakanın doğrulanmış arıza, işlem ve sonuç bilgisini kaynak olarak gösterir. Güven düzeyi vaka sayısı ve benzerlik puanına göre hesaplanır. Çıktı kesin teşhis değildir ve fiziksel kontrol gerektirir.
 
 ### Stok ve parça yönetimi
 

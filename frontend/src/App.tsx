@@ -13,7 +13,6 @@ import { FinancePage } from "./pages/FinancePage";
 import { CardPaymentPage } from "./pages/CardPaymentPage";
 import { InventoryPage } from "./pages/InventoryPage";
 import { TestBank3DPage } from "./pages/TestBank3DPage";
-import { EvaluationPage } from "./pages/EvaluationPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TeamJoinPage, TeamPage } from "./pages/TeamPage";
 import type { IntakeDraft } from "./pages/WorkOrdersPage";
@@ -30,7 +29,6 @@ const TechniciansPage = lazy(() => import("./pages/TechniciansPage").then((modul
 const InspectionsPage = lazy(() => import("./pages/InspectionsPage").then((module) => ({ default: module.InspectionsPage })));
 const EstimatesPage = lazy(() => import("./pages/EstimatesPage").then((module) => ({ default: module.EstimatesPage })));
 const EstimateApprovalPage = lazy(() => import("./pages/EstimateApprovalPage").then((module) => ({ default: module.EstimateApprovalPage })));
-const SpeechEvaluationPage = lazy(() => import("./pages/SpeechEvaluationPage").then((module) => ({ default: module.SpeechEvaluationPage })));
 
 const PAGE_TITLE_KEYS: Record<string, string> = {
   "/": "nav.dashboard",
@@ -45,8 +43,6 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
   "/inventory": "nav.inventory",
   "/finance": "nav.finance",
   "/assistant": "nav.assistant",
-  "/evaluation": "nav.evaluation",
-  "/speech-evaluation": "speech.title",
   "/settings": "nav.settings",
   "/team": "team.title",
   "/team/join": "team.join",
@@ -211,8 +207,6 @@ function App() {
             <Route path="/finance" element={<FinancePage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
             <Route path="/finance/card-payment/:invoiceId" element={<CardPaymentPage reportError={setError} />} />
             <Route path="/assistant" element={<AssistantPage onUseDraft={useAssistantDraft} notify={setNotice} reportError={setError} />} />
-            <Route path="/evaluation" element={<EvaluationPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
-            <Route path="/speech-evaluation" element={<SpeechEvaluationPage orders={orders} />} />
             <Route path="/settings" element={<SettingsPage user={user} onUserUpdated={setUser} notify={setNotice} reportError={setError} />} />
             <Route path="/team" element={<TeamPage />} />
             <Route path="/team/join" element={<TeamJoinPage user={user} onJoined={(member) => {

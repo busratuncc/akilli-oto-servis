@@ -17,10 +17,7 @@ import type {
   RepeatFault,
   RepeatFaultCandidate,
   RepeatFaultReview,
-  SpeechEvaluation,
-  SpeechEvaluationInput,
   SpeechObdCorrection,
-  SpeechObdCorrectionFilters,
   TranscriptionResult,
   AuthMessage,
   AuthResponse,
@@ -42,10 +39,6 @@ import type {
   CardChallenge,
   CardChallengeVerifyResult,
   EvaluationMode,
-  EvaluationQuery,
-  EvaluationQueryKind,
-  EvaluationRun,
-  EvaluationSummary,
   EvidenceResponse,
   Appointment,
   AppointmentScheduleChange,
@@ -115,13 +108,6 @@ function vehicleHistoryQuery(startDate: string, endDate: string) {
   const query = new URLSearchParams();
   if (startDate) query.set("start_date", startDate);
   if (endDate) query.set("end_date", endDate);
-  return query;
-}
-
-function speechObdCorrectionQuery(recordingId: string | null, filters: SpeechObdCorrectionFilters) {
-  const query = vehicleHistoryQuery(filters.startDate, filters.endDate);
-  if (recordingId) query.set("recording_id", recordingId);
-  if (filters.confirmedCode) query.set("confirmed_code", filters.confirmedCode);
   return query;
 }
 
@@ -217,17 +203,6 @@ export const api = {
     (await apiResponse(`/public/estimates/${id}/photos/${photoId}`, {
       method: "POST", body: JSON.stringify({ token }),
     })).blob(),
-  listSpeechEvaluations: () => request<SpeechEvaluation[]>("/speech-evaluations"),
-  saveSpeechEvaluation: (payload: SpeechEvaluationInput) =>
-    request<SpeechEvaluation>("/speech-evaluations", { method: "POST", body: JSON.stringify(payload) }),
-  listSpeechObdCorrections: (recordingId: string | null, filters: SpeechObdCorrectionFilters, offset: number, limit: number, signal: AbortSignal) => {
-    const query = speechObdCorrectionQuery(recordingId, filters);
-    query.set("offset", String(offset));
-    query.set("limit", String(limit));
-    return request<SpeechObdCorrection[]>("/speech-evaluations/obd-corrections?" + query, { signal });
-  },
-  speechObdCorrectionsCsvUrl: (recordingId: string | null, filters: SpeechObdCorrectionFilters) =>
-    API_URL + "/speech-evaluations/obd-corrections/export.csv?" + speechObdCorrectionQuery(recordingId, filters),
   saveSpeechObdCorrection: (payload: Omit<SpeechObdCorrection, "id" | "created_at"> & { confirmation_token: string }) =>
     request<SpeechObdCorrection>("/speech-evaluations/obd-corrections", { method: "POST", body: JSON.stringify(payload) }),
   getWorkOrderReview: (id: string) => request<WorkOrderReview>(`/work-orders/${id}/review`),
@@ -360,28 +335,6 @@ export const api = {
       search_mode: searchMode,
     }),
   }),
-  listEvaluationQueries: () => request<EvaluationQuery[]>("/evaluation/queries"),
-  createEvaluationQuery: (payload: {
-    name: string;
-    query_text: string;
-    query_kind: EvaluationQueryKind;
-    dtc_code: string | null;
-    expected_work_order_id: string;
-    notes: string | null;
-  }) => request<EvaluationQuery>("/evaluation/queries", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  }),
-  deleteEvaluationQuery: (id: string) =>
-    request<void>(`/evaluation/queries/${id}`, { method: "DELETE" }),
-  listEvaluationRuns: () => request<EvaluationRun[]>("/evaluation/runs"),
-  evaluationRunCsvUrl: (id: string) => `${API_URL}/evaluation/runs/${id}/export.csv`,
-  runEvaluation: (modes: EvaluationMode[], topK: number) =>
-    request<EvaluationRun>("/evaluation/runs", {
-      method: "POST",
-      body: JSON.stringify({ modes, top_k: topK }),
-    }),
-  evaluationSummary: () => request<EvaluationSummary>("/evaluation/summary"),
   listAppointments: () => request<Appointment[]>("/appointments"),
   listAppointmentHistory: (id: string, signal?: AbortSignal) =>
     request<AppointmentScheduleChange[]>(`/appointments/${id}/history`, { signal }),
