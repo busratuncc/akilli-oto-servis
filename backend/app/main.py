@@ -2942,6 +2942,17 @@ async def transcribe_audio(
         result = await run_in_threadpool(ml.transcribe_audio, target)
         if not result.text:
             raise HTTPException(status_code=422, detail="Ses kaydında konuşma algılanamadı")
+        candidates = []
+        for item in obd.unresolved_codes(result.text, isolated=True):
+            audio_range = None
+            if times := result.obd_audio_ranges.get(item.start):
+                start, end = times
+                end = min(end, result.duration_seconds)
+                if end > start:
+                    audio_range = schemas.TranscriptionAudioRange(start_seconds=start, end_seconds=end)
+            candidates.append(schemas.TranscriptionObdCandidate(
+                start=item.start, fragment=result.text[item.start:item.end], suffix=item.suffix, audio_range=audio_range,
+            ))
         return schemas.TranscriptionResponse(
             transcript=result.text,
             language=result.language,
@@ -2949,12 +2960,7 @@ async def transcribe_audio(
             duration_seconds=result.duration_seconds,
             provider=result.provider,
             audio_retained=retain_audio,
-            obd_candidates=[
-                schemas.TranscriptionObdCandidate(
-                    start=item.start, fragment=result.text[item.start:item.end], suffix=item.suffix,
-                )
-                for item in obd.unresolved_codes(result.text, isolated=True)
-            ],
+            obd_candidates=candidates,
         )
     except ml.TranscriptionUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

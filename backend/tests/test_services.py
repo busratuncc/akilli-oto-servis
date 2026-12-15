@@ -97,14 +97,17 @@ def test_transcription_response_marks_only_unresolved_codes(clients, monkeypatch
     transcript = "🚗 Arıza kodları bu 0-1-0-0 ve 0-4-2-0. Motor arıza kodu P0299."
     monkeypatch.setattr(main.ml, "transcribe_audio", lambda _: ml.TranscriptionResult(
         text=transcript, language="tr", language_probability=1, duration_seconds=4, provider="test",
+        obd_audio_ranges={transcript.index("bu 0"): (0.3, 1.5), transcript.index("0-4"): (2.2, 4.1)},
     ))
     client, _ = clients
     response = client.post("/api/audio/transcribe", files={"audio": ("test.wav", b"fixture", "audio/wav")})
 
     assert response.status_code == 200, response.text
     assert response.json()["obd_candidates"] == [
-        {"start": transcript.index("bu 0"), "fragment": "bu 0-1-0-0", "suffix": "0100"},
-        {"start": transcript.index("0-4"), "fragment": "0-4-2-0", "suffix": "0420"},
+        {"start": transcript.index("bu 0"), "fragment": "bu 0-1-0-0", "suffix": "0100",
+         "audio_range": {"start_seconds": 0.3, "end_seconds": 1.5}},
+        {"start": transcript.index("0-4"), "fragment": "0-4-2-0", "suffix": "0420",
+         "audio_range": {"start_seconds": 2.2, "end_seconds": 4.0}},
     ]
     assert extract_preview(transcript).dtc_codes == ["P0299"]
 
@@ -132,7 +135,33 @@ def test_code_list_continues_across_whisper_segments(monkeypatch) -> None:
     model = SimpleNamespace(transcribe=lambda *_args, **_kwargs: ([SimpleNamespace(text="U 0 1 0 0")], None))
     first = SimpleNamespace(text="Arıza kodları P,0,2,9,9 ve", start=0, end=2, words=[])
     second = SimpleNamespace(text="bu 0, 1, 0, 0.", start=2, end=4, words=[])
-    assert ml._transcript_with_obd_codes(Path("recording.wav"), model, [first, second]) == "Arıza kodları P0299 ve U0100."
+    assert ml._transcript_with_obd_codes(Path("recording.wav"), model, [first, second]) == (
+        "Arıza kodları P0299 ve U0100.", {},
+    )
+
+
+def test_audio_ranges_follow_each_candidate_after_normalization(monkeypatch) -> None:
+    from faster_whisper import audio
+
+    monkeypatch.setattr(audio, "decode_audio", lambda *_args, **_kwargs: [0] * 160000)
+    model = SimpleNamespace(transcribe=lambda *_args, **_kwargs: ([], None))
+
+    def segment(intervals):
+        words = [SimpleNamespace(word=word, start=start, end=end) for word, start, end in intervals]
+        return SimpleNamespace(text="".join(word.word for word in words), start=words[0].start, end=words[-1].end, words=words)
+
+    first = segment([
+        (" Arıza kodları", 0, 0.55), (" P,0,2,9,9", 0.6, 1.3), (" ve", 1.4, 1.55),
+        (" bu", 1.7, 1.9), (" 0-1", 2.0, 2.45),
+    ])
+    second = segment([(" 0-0", 2.5, 3.0), (" ve", 3.1, 3.25), (" bu 0-1-0-0.", 4.0, 5.3)])
+    transcript, ranges = ml._transcript_with_obd_codes(Path("recording.wav"), model, [first, second])
+
+    assert transcript == "Arıza kodları P0299 ve bu 0-1 0-0 ve bu 0-1-0-0."
+    candidates = obd.unresolved_codes(transcript, isolated=True)
+    assert [item.suffix for item in candidates] == ["0100", "0100"]
+    assert ranges[candidates[0].start] == pytest.approx((1.58, 3.12))
+    assert ranges[candidates[1].start] == pytest.approx((3.88, 5.42))
 
 
 @pytest.mark.parametrize(("retry_text", "expected"), [
@@ -150,7 +179,8 @@ def test_obd_retry_requires_an_unambiguous_prefix_with_the_same_digits(monkeypat
              for index, part in enumerate([" Araç", " sesi,", " 0-2-9-9", " arıza", " kodu", " var."])]
     segment = SimpleNamespace(text="".join(item.word for item in words), start=0, end=3, words=words)
 
-    assert ml._transcript_with_obd_codes(Path("recording.wav"), model, [segment]) == f"Araç sesi, {expected} arıza kodu var."
+    transcript, _ = ml._transcript_with_obd_codes(Path("recording.wav"), model, [segment])
+    assert transcript == f"Araç sesi, {expected} arıza kodu var."
 
 
 @pytest.mark.parametrize(("text", "expected"), [
@@ -186,7 +216,7 @@ def test_obd_retry_can_recover_a_spoken_u_without_guessing_a_missing_letter(monk
     words = [SimpleNamespace(word=part, start=index * 0.2, end=(index + 1) * 0.2)
              for index, part in enumerate(parts)]
     segment = SimpleNamespace(text="".join(item.word for item in words), start=0, end=2, words=words)
-    transcript = ml._transcript_with_obd_codes(Path("recording.wav"), model, [segment])
+    transcript, _ = ml._transcript_with_obd_codes(Path("recording.wav"), model, [segment])
     assert transcript == f"Arıza kodu {expected}."
     assert len(checked) == bool(prefix)
     if checked:

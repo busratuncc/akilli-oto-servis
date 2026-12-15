@@ -5,6 +5,7 @@ import {
   Bot,
   BrainCircuit,
   Mic,
+  Play,
   Search,
   ShieldAlert,
   Sparkles,
@@ -42,7 +43,12 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
   const [transcription, setTranscription] = useState<TranscriptionResult | null>(null);
   const [obdCandidates, setObdCandidates] = useState<TranscriptionObdCandidate[]>([]);
   const [obdCorrection, setObdCorrection] = useState("");
+  const [clipPlayback, setClipPlayback] = useState<"loading" | "playing" | null>(null);
   const obdOffset = useRef(0);
+  const audioPlayer = useRef<HTMLAudioElement>(null);
+  const clipAudio = useRef<{ context: AudioContext; buffer: Promise<AudioBuffer> } | null>(null);
+  const clipSource = useRef<AudioBufferSourceNode | null>(null);
+  const clipRequest = useRef(0);
   const [runtime, setRuntime] = useState<AIRuntimeStatus | null>(null);
   const [query, setQuery] = useState("");
   const [dtcCode, setDtcCode] = useState("");
@@ -68,10 +74,85 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
     }
     const nextUrl = URL.createObjectURL(audioBlob);
     setAudioUrl(nextUrl);
-    return () => URL.revokeObjectURL(nextUrl);
+    return () => {
+      URL.revokeObjectURL(nextUrl);
+      clipRequest.current += 1;
+      const current = clipAudio.current;
+      clipAudio.current = null;
+      if (clipSource.current) {
+        clipSource.current.onended = null;
+        clipSource.current = null;
+      }
+      if (current) void current.context.close().catch(() => undefined);
+    };
   }, [audioBlob]);
 
   useEffect(() => () => mediaStreamRef.current?.getTracks().forEach((track) => track.stop()), []);
+
+  function stopClip() {
+    clipRequest.current += 1;
+    const source = clipSource.current;
+    clipSource.current = null;
+    if (source) {
+      source.onended = null;
+      source.stop();
+      source.disconnect();
+    }
+    setClipPlayback(null);
+  }
+
+  function changeRecording(blob: Blob | null) {
+    stopClip();
+    audioPlayer.current?.pause();
+    if (obdCandidates.length) setText("");
+    setAudioBlob(blob);
+    setTranscription(null);
+    setObdCandidates([]);
+    setObdCorrection("");
+    setPreview(null);
+  }
+
+  async function playObdClip() {
+    const range = obdCandidate?.audio_range;
+    if (!audioBlob || !range) return;
+    if (clipPlayback) {
+      stopClip();
+      return;
+    }
+    audioPlayer.current?.pause();
+    const request = ++clipRequest.current;
+    setClipPlayback("loading");
+    try {
+      if (!clipAudio.current) {
+        const context = new AudioContext();
+        clipAudio.current = { context, buffer: audioBlob.arrayBuffer().then((data) => context.decodeAudioData(data)) };
+      }
+      const { context, buffer } = clipAudio.current;
+      const [decoded] = await Promise.all([buffer, context.resume()]);
+      if (request !== clipRequest.current) return;
+      const start = Math.max(0, range.start_seconds);
+      const end = Math.min(decoded.duration, range.end_seconds);
+      if (!(end > start)) throw new Error("Invalid audio range");
+      const source = context.createBufferSource();
+      source.buffer = decoded;
+      source.connect(context.destination);
+      source.onended = () => {
+        source.disconnect();
+        if (clipSource.current === source) {
+          clipSource.current = null;
+          setClipPlayback(null);
+        }
+      };
+      source.start(0, start, end - start);
+      clipSource.current = source;
+      setClipPlayback("playing");
+    } catch {
+      if (request === clipRequest.current) {
+        setClipPlayback(null);
+        reportError(t("assistant.obdReplayError"));
+      }
+    }
+  }
 
   async function startRecording() {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -86,8 +167,7 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       mediaRecorderRef.current = recorder;
       chunksRef.current = [];
-      setAudioBlob(null);
-      setTranscription(null);
+      changeRecording(null);
       recorder.ondataavailable = (event) => {
         if (event.data.size) chunksRef.current.push(event.data);
       };
@@ -111,6 +191,7 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
 
   async function transcribeRecording() {
     if (!audioBlob) return;
+    stopClip();
     setTranscribing(true);
     try {
       const result = await api.transcribeAudio(audioBlob);
@@ -135,6 +216,7 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
 
   function resolveObdCandidate(code?: string) {
     if (!obdCandidate || (code && !obdCodePattern.test(code))) return;
+    stopClip();
     if (code) {
       const start = obdCandidate.start + obdOffset.current;
       const end = start + obdCandidate.fragment.length;
@@ -238,9 +320,9 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
             </div>
             <div className="recorder-actions">
               {!recording ? <button type="button" className="record-button" disabled={transcribing || extracting} onClick={() => void startRecording()}><Mic size={17} /> {t("assistant.start")}</button> : <button type="button" className="stop-button" onClick={stopRecording}><Square size={15} /> {t("assistant.stop")}</button>}
-              {!recording && <label className="ghost-button upload-button"><UploadCloud size={16} /> {t("assistant.chooseFile")}<input hidden type="file" disabled={transcribing || extracting} accept="audio/webm,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/flac" onChange={(event) => { const file = event.target.files?.[0]; if (file) { setAudioBlob(file); setTranscription(null); } }} /></label>}
+              {!recording && <label className="ghost-button upload-button"><UploadCloud size={16} /> {t("assistant.chooseFile")}<input hidden type="file" disabled={transcribing || extracting} accept="audio/webm,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/flac" onChange={(event) => { const file = event.target.files?.[0]; if (file) changeRecording(file); }} /></label>}
             </div>
-            {audioUrl && <audio className="audio-player" controls src={audioUrl} />}
+            {audioUrl && <audio ref={audioPlayer} className="audio-player" controls src={audioUrl} onPlay={stopClip} />}
             {audioBlob && <button type="button" className="secondary-button full-button" disabled={transcribing || extracting} onClick={() => void transcribeRecording()}><AudioLines size={17} /> {transcribing ? t("assistant.transcribing") : t("assistant.transcribe")}</button>}
             {transcription && <div className="transcription-meta">
               <span>{transcription.provider}</span>
@@ -256,6 +338,12 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
             })}</p>}
             <p className="panel-copy">{t("assistant.obdReviewHelp")}</p>
             <p className="voice-obd-candidate"><strong>{t("assistant.obdCandidate", { code: "?" + obdCandidate.suffix })}</strong> <span>{obdCandidate.fragment}</span></p>
+            {obdCandidate.audio_range && audioBlob ? <div className="voice-obd-actions">
+              <button className="ghost-button" type="button" disabled={transcribing} onClick={() => void playObdClip()}>
+                {clipPlayback ? <Square size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
+                {t(clipPlayback ? "assistant.obdStopReplay" : "assistant.obdReplay")}
+              </button>
+            </div> : <p className="panel-copy">{t("assistant.obdReplayUnavailable")}</p>}
             <div className="voice-obd-fields">
               <label><span id="voice-obd-prefix">{t("assistant.obdPrefix")}</span>
                 <select aria-labelledby="voice-obd-prefix" value={/^[PBCU]/.test(obdCorrection) ? obdCorrection[0] : ""} disabled={transcribing} onChange={(event) => setObdCorrection(event.target.value + obdCorrection.replace(/^[PBCU]/, ""))}>

@@ -833,10 +833,16 @@ class EvaluationSummary(BaseModel):
     latest_run_at: datetime | None
 
 
+class TranscriptionAudioRange(BaseModel):
+    start_seconds: float = Field(ge=0)
+    end_seconds: float = Field(gt=0)
+
+
 class TranscriptionObdCandidate(BaseModel):
     start: int = Field(ge=0)
     fragment: str
     suffix: str = Field(pattern=r"^[0-3][0-9A-F]{3}$")
+    audio_range: TranscriptionAudioRange | None = None
 
 
 class TranscriptionResponse(BaseModel):

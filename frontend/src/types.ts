@@ -193,6 +193,7 @@ export type TranscriptionObdCandidate = {
   start: number;
   fragment: string;
   suffix: string;
+  audio_range?: { start_seconds: number; end_seconds: number } | null;
 };
 
 export type TranscriptionResult = {

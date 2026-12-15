@@ -3,7 +3,7 @@ import logging
 import math
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from app import obd
@@ -38,6 +38,7 @@ class TranscriptionResult:
     language_probability: float
     duration_seconds: float
     provider: str
+    obd_audio_ranges: dict[int, tuple[float, float]] = field(default_factory=dict)
 
 
 def _cache_directory(name: str) -> Path:
@@ -215,7 +216,7 @@ def _retry_obd_code(model, audio, first, last, candidate, *, lead, tail) -> set[
     return {code for code in obd.extract_codes(" ".join(item.text for item in segments)) if code[1:] == candidate.suffix}
 
 
-def _transcript_with_obd_codes(path: Path, model, segments) -> str:
+def _transcript_with_obd_codes(path: Path, model, segments) -> tuple[str, dict[int, tuple[float, float]]]:
     from faster_whisper.audio import decode_audio
 
     audio = None
@@ -232,19 +233,29 @@ def _transcript_with_obd_codes(path: Path, model, segments) -> str:
     transcript = " ".join(original for _, _, _, original in ranges)
     segment_index = len(ranges) - 1
 
-    for candidate in reversed(obd.unresolved_codes(transcript, isolated=True)):
-        if audio_unavailable or retries >= OBD_RETRY_MAX_CLIPS:
-            break
-        # Each fragment has its own audio window. Cross-segment fragments stay available for review.
+    candidates = obd.unresolved_codes(transcript, isolated=True)
+    audio_ranges = {}
+    corrections = {}
+    for candidate in reversed(candidates):
         while candidate.start < ranges[segment_index][0]:
             segment_index -= 1
         start, end, segment, original = ranges[segment_index]
-        if candidate.end > end:
-            continue
-        local = obd.UnresolvedCode(
-            candidate.start - start, candidate.end - start, candidate.suffix, candidate.has_unclear_prefix,
-        )
+        local = replace(candidate, start=candidate.start - start, end=min(candidate.end, end) - start)
         first, last, first_word_end = _obd_clip_bounds(segment, original, local)
+        # A code can start in one segment and finish in the next.
+        end_word_found = first_word_end is not None
+        if candidate.end > end:
+            end_index = segment_index + 1
+            while candidate.end > ranges[end_index][1]:
+                end_index += 1
+            next_start, _, next_segment, next_text = ranges[end_index]
+            tail = replace(candidate, start=0, end=candidate.end - next_start)
+            _, last, tail_word_end = _obd_clip_bounds(next_segment, next_text, tail)
+            end_word_found = tail_word_end is not None
+        if first_word_end is not None and end_word_found and 0 <= first < last:
+            audio_ranges[candidate.start] = (first, last)
+        if candidate.end > end or audio_unavailable or retries >= OBD_RETRY_MAX_CLIPS:
+            continue
         if not 0 < last - first <= OBD_RETRY_MAX_SECONDS:
             continue
         retries += 1
@@ -265,12 +276,39 @@ def _transcript_with_obd_codes(path: Path, model, segments) -> str:
             ):
                 matching.add("U" + candidate.suffix)
             if len(matching) == 1:
-                code = matching.pop()
-                transcript = transcript[:candidate.start] + code + transcript[candidate.end:]
+                corrections[candidate.start] = matching.pop()
         except Exception:
             audio_unavailable = audio is None
             logger.warning("Arıza kodu için kısa ses bölümü çözümlenemedi", exc_info=True)
-    return obd.normalize_codes(transcript)
+    # Normalize the text around the candidates while retaining their final character offsets.
+    parts = []
+    final_ranges = {}
+    offset = 0
+    final_offset = 0
+    previous_end = 0.0
+    following_ranges = iter(reversed(audio_ranges.items()))
+    next_range = next(following_ranges, None)
+    for candidate in candidates:
+        prefix = obd.normalize_codes(transcript[offset:candidate.start])
+        final_offset += len(prefix)
+        correction = corrections.get(candidate.start)
+        fragment = correction or transcript[candidate.start:candidate.end]
+        if next_range is not None and next_range[0] == candidate.start:
+            first, last = next_range[1]
+            next_range = next(following_ranges, None)
+            end = last + 0.12
+            if next_range is not None:
+                end = min(end, max(last, next_range[1][0]))
+            if correction is None:
+                lead = 0.12 if candidate.has_unclear_prefix else 0.3
+                start = max(min(previous_end, first), first - lead)
+                final_ranges[final_offset] = (start, end)
+            previous_end = end
+        parts.extend((prefix, fragment))
+        offset = candidate.end
+        final_offset += len(fragment)
+    parts.append(obd.normalize_codes(transcript[offset:]))
+    return "".join(parts), final_ranges
 
 
 def transcribe_audio(path: Path) -> TranscriptionResult:
@@ -290,7 +328,7 @@ def transcribe_audio(path: Path) -> TranscriptionResult:
         _whisper_error = str(exc)
         raise TranscriptionUnavailableError("Ses dosyası çözümlenemedi.") from exc
 
-    transcript = _transcript_with_obd_codes(path, model, completed_segments)
+    transcript, obd_audio_ranges = _transcript_with_obd_codes(path, model, completed_segments)
     duration = float(
         getattr(info, "duration", 0.0)
         or (completed_segments[-1].end if completed_segments else 0.0)
@@ -301,6 +339,7 @@ def transcribe_audio(path: Path) -> TranscriptionResult:
         language_probability=float(getattr(info, "language_probability", 0.0)),
         duration_seconds=duration,
         provider=f"faster-whisper/{settings.whisper_model}",
+        obd_audio_ranges=obd_audio_ranges,
     )
 
 
