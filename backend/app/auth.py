@@ -58,6 +58,7 @@ def add_audit_event(
     entity_type: str | None = None,
     entity_id: uuid.UUID | None = None,
     event_data: dict | None = None,
+    created_at: datetime | None = None,
 ) -> None:
     db.add(
         models.AuditEvent(
@@ -67,6 +68,7 @@ def add_audit_event(
             entity_type=entity_type,
             entity_id=entity_id,
             event_data=event_data or {},
+            created_at=created_at,
         )
     )
 

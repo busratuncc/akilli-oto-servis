@@ -50,6 +50,7 @@ const EVENT_LABEL_KEYS: Record<string, string> = {
   "evaluation.run_completed": "settings.eventEvaluationRunCompleted",
   "appointment.created": "settings.eventAppointmentCreated",
   "appointment.updated": "settings.eventAppointmentUpdated",
+  "appointment.rescheduled": "settings.eventAppointmentRescheduled",
   "technician.created": "settings.eventTechnicianCreated",
   "technician.updated": "settings.eventTechnicianUpdated",
   "maintenance_reminder.created": "settings.eventReminderCreated",

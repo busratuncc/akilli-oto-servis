@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   BellRing,
@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Pencil,
   Plus,
   ShieldCheck,
   UserCog,
@@ -24,7 +25,8 @@ import type {
   Vehicle,
   WorkOrder,
 } from "../types";
-import { orderCode } from "../utils";
+import { localDateTimeInputValue, orderCode } from "../utils";
+import { AppointmentScheduleDialog } from "./AppointmentScheduleDialog";
 
 type Props = {
   vehicles: Vehicle[];
@@ -41,16 +43,12 @@ function pad(value: number) {
   return String(value).padStart(2, "0");
 }
 
-function localInputValue(date: Date) {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 function initialTimes() {
   const start = new Date();
   start.setMinutes(0, 0, 0);
   start.setHours(start.getHours() + 1);
   const end = new Date(start.getTime() + 60 * 60 * 1000);
-  return { start: localInputValue(start), end: localInputValue(end) };
+  return { start: localDateTimeInputValue(start), end: localDateTimeInputValue(end) };
 }
 
 function mondayOf(date: Date) {
@@ -65,6 +63,12 @@ function dateKey(date: Date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+function calendarDays(start: Date, count: number) {
+  return Array.from({ length: count }, (_, index) =>
+    new Date(start.getFullYear(), start.getMonth(), start.getDate() + index),
+  );
+}
+
 export function AppointmentsPage({ vehicles, orders, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const locale = language === "tr" ? "tr-TR" : "en-US";
@@ -73,7 +77,11 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
   const [reminders, setReminders] = useState<MaintenanceReminder[]>([]);
   const [summary, setSummary] = useState<ScheduleSummary | null>(null);
   const [technicians, setTechnicians] = useState<Technician[]>([]);
-  const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()));
+  const [calendarView, setCalendarView] = useState<"week" | "month">("week");
+  const [calendarDate, setCalendarDate] = useState(() => new Date());
+  const [editingAppointment, setEditingAppointment] = useState<Appointment | null>(null);
+  const selectedDayRef = useRef<HTMLDivElement>(null);
+  const focusSelectedDay = useRef(false);
   const [showAppointmentForm, setShowAppointmentForm] = useState(false);
   const [showReminderForm, setShowReminderForm] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -130,14 +138,27 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
     () => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])),
     [vehicles],
   );
-  const weekDays = useMemo(
-    () => Array.from({ length: 7 }, (_, index) => {
-      const day = new Date(weekStart);
-      day.setDate(day.getDate() + index);
-      return day;
-    }),
-    [weekStart],
-  );
+  const monthView = calendarView === "month";
+  const selectedDateKey = dateKey(calendarDate);
+  const todayKey = dateKey(new Date());
+  const month = calendarDate.getMonth();
+  const year = calendarDate.getFullYear();
+  const weekDays = calendarDays(mondayOf(calendarDate), 7);
+  const monthDays = useMemo(() => {
+    const first = new Date(year, month, 1);
+    const last = new Date(year, month + 1, 0);
+    const leadingDays = (first.getDay() + 6) % 7;
+    const gridLength = Math.ceil((leadingDays + last.getDate()) / 7) * 7;
+    return calendarDays(mondayOf(first), gridLength);
+  }, [year, month]);
+
+  useEffect(() => {
+    if (calendarView === "week" && focusSelectedDay.current) {
+      focusSelectedDay.current = false;
+      selectedDayRef.current?.focus({ preventScroll: true });
+      selectedDayRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [calendarView, calendarDate]);
   const groupedAppointments = useMemo(() => {
     const groups = new Map<string, Appointment[]>();
     appointments.forEach((appointment) => {
@@ -204,6 +225,14 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
     }
   }
 
+  function finishRescheduling(updated: Appointment) {
+    setAppointments((items) => items.map((item) => item.id === updated.id ? updated : item));
+    setEditingAppointment(null);
+    openWeek(new Date(updated.scheduled_start));
+    notify(t("schedule.appointmentRescheduled"));
+    void loadSchedule();
+  }
+
   async function createReminder(event: FormEvent) {
     event.preventDefault();
     if (!reminderForm.due_date && !reminderForm.due_mileage) {
@@ -240,12 +269,16 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
     }
   }
 
-  function moveWeek(days: number) {
-    setWeekStart((current) => {
-      const next = new Date(current);
-      next.setDate(next.getDate() + days);
-      return next;
-    });
+  function moveCalendar(direction: -1 | 1) {
+    setCalendarDate((current) => monthView
+      ? new Date(current.getFullYear(), current.getMonth() + direction, 1)
+      : new Date(current.getFullYear(), current.getMonth(), current.getDate() + direction * 7));
+  }
+
+  function openWeek(day: Date) {
+    focusSelectedDay.current = true;
+    setCalendarDate(day);
+    setCalendarView("week");
   }
 
   if (loading) return <div className="loading-card">{t("schedule.loading")}</div>;
@@ -291,25 +324,91 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
 
       <section className="panel calendar-panel">
         <div className="panel-heading calendar-toolbar">
-          <div><span className="section-kicker">{t("schedule.weeklyPlan")}</span><h3>{weekDays[0].toLocaleDateString(locale, { day: "numeric", month: "long" })} — {weekDays[6].toLocaleDateString(locale, { day: "numeric", month: "long", year: "numeric" })}</h3></div>
-          <div className="calendar-actions"><button className="icon-button" title={t("schedule.previousWeek")} onClick={() => moveWeek(-7)}><ChevronLeft size={18} /></button><button className="ghost-button" onClick={() => setWeekStart(mondayOf(new Date()))}>{t("schedule.thisWeek")}</button><button className="icon-button" title={t("schedule.nextWeek")} onClick={() => moveWeek(7)}><ChevronRight size={18} /></button></div>
+          <div className="calendar-title">
+            <span className="calendar-title-icon" aria-hidden="true"><CalendarDays size={23} /></span>
+            <h3 aria-live="polite">{monthView
+              ? calendarDate.toLocaleDateString(locale, { month: "long", year: "numeric" })
+              : `${weekDays[0].toLocaleDateString(locale, { day: "numeric", month: "long" })} — ${weekDays[6].toLocaleDateString(locale, { day: "numeric", month: "long", year: "numeric" })}`}</h3>
+          </div>
+          <div className="calendar-controls">
+            <div className="calendar-view-switch" role="group" aria-label={t("schedule.calendarView")}>
+              <button type="button" aria-pressed={!monthView} onClick={() => setCalendarView("week")}>{t("schedule.weekView")}</button>
+              <button type="button" aria-pressed={monthView} onClick={() => setCalendarView("month")}>{t("schedule.monthView")}</button>
+            </div>
+            <div className="calendar-actions">
+              <button type="button" className="icon-button" title={t(monthView ? "schedule.previousMonth" : "schedule.previousWeek")} onClick={() => moveCalendar(-1)}><ChevronLeft size={18} /></button>
+              <button type="button" className="ghost-button" onClick={() => setCalendarDate(new Date())}>{t(monthView ? "schedule.thisMonth" : "schedule.thisWeek")}</button>
+              <button type="button" className="icon-button" title={t(monthView ? "schedule.nextMonth" : "schedule.nextWeek")} onClick={() => moveCalendar(1)}><ChevronRight size={18} /></button>
+            </div>
+          </div>
         </div>
-        <div className="schedule-calendar">
+        {monthView ? <div className="schedule-month">
+          {monthDays.slice(0, 7).map((day) => (
+            <div className="calendar-month-weekday" key={dateKey(day)}>{day.toLocaleDateString(locale, { weekday: "short" })}</div>
+          ))}
+          {monthDays.map((day) => {
+            const key = dateKey(day);
+            const count = groupedAppointments.get(key)?.length ?? 0;
+            const formattedCount = count.toLocaleString(locale);
+            const countLabel = t(count === 1 ? "schedule.appointmentCountSingle" : "schedule.appointmentCount", { count: formattedCount });
+            const today = key === todayKey;
+            const label = t("schedule.openWeekForDay", {
+              date: day.toLocaleDateString(locale, { dateStyle: "full" }),
+              appointments: countLabel,
+            });
+            return <button
+              type="button"
+              className={`calendar-month-day${day.getMonth() === month ? "" : " outside-month"}${count > 0 ? " has-appointments" : ""}${today ? " today" : ""}`}
+              key={key}
+              aria-label={label}
+              aria-current={today ? "date" : undefined}
+              onClick={() => openWeek(day)}
+            >
+              <strong className="calendar-month-date">{day.getDate()}</strong>
+              {count > 0 && <span className="calendar-month-count" aria-hidden="true">
+                <span className="calendar-count-compact">{formattedCount}</span>
+                <span className="calendar-count-full">{countLabel}</span>
+              </span>}
+            </button>;
+          })}
+        </div> : <div className="schedule-week"><div className="schedule-calendar">
           {weekDays.map((day) => {
-            const items = groupedAppointments.get(dateKey(day)) ?? [];
-            const today = dateKey(day) === dateKey(new Date());
-            return <div className={`calendar-day ${today ? "today" : ""}`} key={dateKey(day)}>
+            const key = dateKey(day);
+            const items = groupedAppointments.get(key) ?? [];
+            const today = key === todayKey;
+            const selected = key === selectedDateKey;
+            return <div
+              className={`calendar-day${today ? " today" : ""}`}
+              key={key}
+              role="group"
+              aria-label={day.toLocaleDateString(locale, { dateStyle: "full" })}
+              aria-current={today ? "date" : undefined}
+              ref={selected ? selectedDayRef : undefined}
+              tabIndex={selected ? -1 : undefined}
+            >
               <div className="calendar-day-head"><span>{day.toLocaleDateString(locale, { weekday: "short" })}</span><strong>{day.getDate()}</strong><small>{items.length}</small></div>
               <div className="calendar-day-body">{items.length === 0 ? <span className="day-empty">{t("schedule.noAppointment")}</span> : items.map((item) => <article className={`appointment-card appointment-${item.status}`} key={item.id}>
                 <div className="appointment-time"><Clock3 size={13} /> {new Date(item.scheduled_start).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}–{new Date(item.scheduled_end).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}</div>
-                <strong>{item.service_type}</strong><span>{vehicleLabel(item.vehicle_id)}</span>
+                <button type="button" className="appointment-edit-link" aria-label={t("schedule.editAppointment", { service: item.service_type })} onClick={() => setEditingAppointment(item)}>
+                  <strong>{item.service_type}</strong><Pencil size={13} aria-hidden="true" />
+                </button>
+                <span>{vehicleLabel(item.vehicle_id)}</span>
                 {item.assigned_technician && <small><UserCog size={12} /> {item.assigned_technician}</small>}
                 <select aria-label={t("schedule.status")} value={item.status} onChange={(event) => void updateAppointmentStatus(item.id, event.target.value as AppointmentStatus)}>{appointmentStatuses.map((status) => <option key={status} value={status}>{t(`schedule.status.${status}`)}</option>)}</select>
               </article>)}</div>
             </div>;
           })}
-        </div>
+        </div></div>}
       </section>
+
+      {editingAppointment && <AppointmentScheduleDialog
+        appointment={editingAppointment}
+        vehicleLabel={vehicleLabel(editingAppointment.vehicle_id)}
+        technicians={technicians}
+        onClose={() => setEditingAppointment(null)}
+        onSaved={finishRescheduling}
+        onStale={() => { void loadSchedule(); }}
+      />}
 
       <section className="panel reminder-panel">
         <div className="panel-heading"><div><span className="section-kicker">{t("schedule.maintenanceKicker")}</span><h3>{t("schedule.maintenanceTitle")}</h3><p className="panel-copy">{t("schedule.maintenanceHelp")}</p></div><button className="secondary-button" disabled={activeVehicles.length === 0} onClick={() => setShowReminderForm((value) => !value)}><Plus size={16} /> {t("schedule.newReminder")}</button></div>

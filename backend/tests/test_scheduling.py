@@ -1,8 +1,10 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
 from app import scheduling
+from test_team_and_photos import checked, create_invite
+from test_work_order_review import clients, create_vehicle  # noqa: F401
 
 
 def test_normalizes_valid_interval_to_utc():
@@ -69,3 +71,75 @@ def test_terminal_reminder_status_has_priority():
         current_mileage=99_999,
         today=date(2026, 11, 14),
     ) == "completed"
+
+
+def test_nearby_slots_keep_duration_and_avoid_past_and_overlapping_bookings():
+    start = datetime(2026, 11, 14, 12, tzinfo=timezone.utc)
+    end = start + timedelta(hours=1)
+    occupied = [
+        (start - timedelta(minutes=30), start + timedelta(minutes=30)),
+        (start, start + timedelta(hours=1)),
+        (start + timedelta(hours=2), start + timedelta(hours=3)),
+    ]
+    slots = scheduling.nearby_appointment_slots(start, end, occupied, now=start - timedelta(minutes=30))
+
+    assert [slot[0] for slot in slots] == [start + timedelta(hours=hours) for hours in (1, 3, 3.25)]
+    assert all(slot_end - slot_start == timedelta(hours=1) for slot_start, slot_end in slots)
+    assert scheduling.nearby_appointment_slots(
+        start, end, [(start - timedelta(days=7), end + timedelta(days=7))], now=start,
+    ) == []
+
+
+def test_reschedule_suggestions_history_and_permissions(clients):
+    owner, advisor = clients
+    vehicle = create_vehicle(owner, "APPOINTMENT-01")
+    primary = checked(owner.post("/api/technicians", json={"full_name": "Birinci Usta"}), 201)
+    secondary = checked(owner.post("/api/technicians", json={"full_name": "Ikinci Usta"}), 201)
+    day = (datetime.now(timezone.utc) + timedelta(days=2)).date().isoformat()
+
+    def appointment(start, end, **fields):
+        return checked(owner.post("/api/appointments", json={
+            "vehicle_id": vehicle,
+            "scheduled_start": f"{day}T{start}:00Z",
+            "scheduled_end": f"{day}T{end}:00Z",
+            "service_type": "Periyodik bakim",
+            "customer_complaint": "Bakim randevusu",
+            **fields,
+        }), 201)
+
+    original = appointment("14:00", "15:00", technician_id=primary["id"])
+    appointment("13:30", "15:30", assigned_technician=secondary["full_name"])
+    appointment("15:30", "16:30", technician_id=secondary["id"], status="cancelled")
+    endpoint = f"/api/appointments/{original['id']}"
+    history_endpoint = f"{endpoint}/history"
+    assert advisor.get(history_endpoint).status_code == 404
+    _, invite = create_invite(owner, "shop2@example.com", "advisor")
+    checked(advisor.post("/api/team/accept", json=invite))
+    assert checked(advisor.get(history_endpoint)) == []
+
+    conflict = checked(advisor.patch(endpoint, json={"technician_id": secondary["id"]}), 409)["detail"]
+    assert conflict["code"] == "technician_conflict"
+    assert conflict["suggestions"][0] == {
+        "scheduled_start": f"{day}T15:30:00Z", "scheduled_end": f"{day}T16:30:00Z",
+    }
+    assert checked(owner.get(history_endpoint)) == []
+    assert next(row for row in checked(owner.get("/api/appointments")) if row["id"] == original["id"]) == original
+    moved = checked(advisor.patch(endpoint, json={
+        **conflict["suggestions"][0], "technician_id": secondary["id"],
+        "expected_updated_at": original["updated_at"],
+    }))
+    assert moved["updated_at"] != original["updated_at"]
+    stale = checked(owner.patch(endpoint, json={
+        "technician_id": primary["id"], "expected_updated_at": original["updated_at"],
+    }), 409)
+    assert stale["detail"]["code"] == "appointment_changed"
+    checked(owner.patch(endpoint, json={"status": "confirmed"}))
+    [entry] = checked(advisor.get(history_endpoint))
+    assert entry["actor_name"] == "Test Workshop"
+    assert entry["previous"] == {field: original[field] for field in entry["previous"]}
+    assert entry["current"] == {field: moved[field] for field in entry["current"]}
+    assert entry["changed_at"] == moved["updated_at"]
+
+    [member] = checked(owner.get("/api/team/members"))
+    checked(owner.patch(f"/api/team/members/{member['id']}", json={"role": "mechanic"}), 204)
+    assert advisor.get(history_endpoint).status_code == 403

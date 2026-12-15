@@ -21,6 +21,13 @@ export function formatDate(value: string, language: "tr" | "en" = "tr", timeZone
   }).format(new Date(value));
 }
 
+export function localDateTimeInputValue(date: Date) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${day}T${time}`;
+}
+
 export function formatNumber(value: number | null | undefined, language: "tr" | "en" = "tr") {
   return value == null ? "—" : new Intl.NumberFormat(language === "tr" ? "tr-TR" : "en-GB").format(value);
 }

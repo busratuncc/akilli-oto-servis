@@ -45,6 +45,7 @@ import type {
   EvaluationSummary,
   EvidenceResponse,
   Appointment,
+  AppointmentScheduleChange,
   AppointmentStatus,
   Technician,
   TechnicianSummary,
@@ -65,7 +66,7 @@ import type {
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api";
 
 export class ApiError extends Error {
-  constructor(message: string, public status: number) {
+  constructor(message: string, public status: number, public detail?: unknown) {
     super(message);
     this.name = "ApiError";
   }
@@ -84,7 +85,11 @@ async function apiResponse(path: string, init?: RequestInit): Promise<Response> 
 
   if (!response.ok) {
     const payload = await response.json().catch(() => ({ detail: "İstek başarısız" }));
-    throw new ApiError(payload.detail ?? "İstek başarısız", response.status);
+    const detail: unknown = payload.detail;
+    const message = typeof detail === "string" ? detail
+      : detail && typeof detail === "object" && "message" in detail && typeof detail.message === "string"
+        ? detail.message : "İstek başarısız";
+    throw new ApiError(message, response.status, detail);
   }
 
   return response;
@@ -352,6 +357,8 @@ export const api = {
     }),
   evaluationSummary: () => request<EvaluationSummary>("/evaluation/summary"),
   listAppointments: () => request<Appointment[]>("/appointments"),
+  listAppointmentHistory: (id: string, signal?: AbortSignal) =>
+    request<AppointmentScheduleChange[]>(`/appointments/${id}/history`, { signal }),
   listTechnicians: () => request<Technician[]>("/technicians"),
   technicianSummary: () => request<TechnicianSummary>("/technicians/summary"),
   createTechnician: (payload: {
@@ -390,6 +397,7 @@ export const api = {
     body: JSON.stringify(payload),
   }),
   updateAppointment: (id: string, payload: Partial<{
+    expected_updated_at: string;
     vehicle_id: string;
     scheduled_start: string;
     scheduled_end: string;

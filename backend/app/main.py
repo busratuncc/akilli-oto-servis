@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
@@ -144,16 +144,24 @@ def get_appointment_or_404(
     appointment_id: uuid.UUID,
     user_id: uuid.UUID,
     db: Session,
+    *,
+    lock_for_update: bool = False,
 ) -> models.Appointment:
-    appointment = db.scalar(
-        select(models.Appointment).where(
-            models.Appointment.id == appointment_id,
-            models.Appointment.owner_id == user_id,
-        )
+    query = select(models.Appointment).where(
+        models.Appointment.id == appointment_id,
+        models.Appointment.owner_id == user_id,
     )
+    if lock_for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    appointment = db.scalar(query)
     if appointment is None:
         raise HTTPException(status_code=404, detail="Randevu bulunamadı")
     return appointment
+
+
+def lock_workshop_schedule(owner_id: uuid.UUID, db: Session) -> None:
+    # Serialize changes that claim a slot, while allowing foreign-key checks on the owner.
+    db.scalar(select(models.User.id).where(models.User.id == owner_id).with_for_update(key_share=True))
 
 
 def get_reminder_or_404(
@@ -251,30 +259,51 @@ def ensure_technician_available(
     appointment_status: str,
     db: Session,
     exclude_id: uuid.UUID | None = None,
+    suggest_slots: bool = False,
 ) -> None:
-    if (technician_id is None and not technician_name) or appointment_status in {
-        "completed", "cancelled", "no_show"
-    }:
+    if (technician_id is None and not technician_name) or appointment_status in scheduling.NON_BLOCKING_APPOINTMENT_STATUSES:
         return
-    assignment_filter = (
-        models.Appointment.technician_id == technician_id
-        if technician_id is not None
-        else func.lower(models.Appointment.assigned_technician) == technician_name.strip().lower()
+    appointment = models.Appointment
+    same_name = func.lower(appointment.assigned_technician) == (technician_name or "").strip().lower()
+    assignment_filter = same_name if technician_id is None else or_(
+        appointment.technician_id == technician_id,
+        and_(appointment.technician_id.is_(None), same_name),
     )
-    query = select(models.Appointment.id).where(
-        models.Appointment.owner_id == user_id,
+    busy = select(appointment.scheduled_start, appointment.scheduled_end).where(
+        appointment.owner_id == user_id,
         assignment_filter,
-        models.Appointment.status.notin_(["completed", "cancelled", "no_show"]),
-        models.Appointment.scheduled_start < scheduled_end,
-        models.Appointment.scheduled_end > scheduled_start,
+        appointment.status.not_in(scheduling.NON_BLOCKING_APPOINTMENT_STATUSES),
     )
     if exclude_id is not None:
-        query = query.where(models.Appointment.id != exclude_id)
-    if db.scalar(query) is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="Bu usta için seçilen saat aralığında başka bir randevu var",
-        )
+        busy = busy.where(appointment.id != exclude_id)
+    conflict = db.execute(busy.where(
+        appointment.scheduled_start < scheduled_end,
+        appointment.scheduled_end > scheduled_start,
+    ).limit(1)).first()
+    if conflict is None:
+        return
+    message = "Bu usta için seçilen saat aralığında başka bir randevu var"
+    if not suggest_slots:
+        raise HTTPException(status_code=409, detail=message)
+    horizon = scheduling.SUGGESTION_HORIZON
+    occupied = [
+        (schemas.to_utc(start), schemas.to_utc(end))
+        for start, end in db.execute(busy.where(
+            appointment.scheduled_start < scheduled_end + horizon,
+            appointment.scheduled_end > scheduled_start - horizon,
+        ))
+    ]
+    slots = scheduling.nearby_appointment_slots(
+        scheduled_start, scheduled_end, occupied, now=datetime.now(timezone.utc),
+    )
+    raise HTTPException(status_code=409, detail={
+        "code": "technician_conflict",
+        "message": message,
+        "suggestions": [
+            schemas.AppointmentSlot(scheduled_start=start, scheduled_end=end).model_dump(mode="json")
+            for start, end in slots
+        ],
+    })
 
 
 def technician_reads(user_id: uuid.UUID, db: Session) -> list[schemas.TechnicianRead]:
@@ -476,14 +505,12 @@ def require_repair_clearance(record: models.Estimate | None) -> None:
 
 
 def check_repair_appointment(
-    work_order_id: uuid.UUID,
+    order: models.WorkOrder,
     vehicle_id: uuid.UUID,
-    user_id: uuid.UUID,
     db: Session,
     *,
     requires_clearance: bool,
 ) -> None:
-    order = get_work_order_or_404(work_order_id, user_id, db, lock_for_update=True)
     if order.vehicle_id != vehicle_id:
         raise HTTPException(status_code=422, detail="Randevu ve iş emri aynı araca ait olmalıdır")
     if requires_clearance:
@@ -3238,6 +3265,7 @@ def update_technician(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.TechnicianRead:
+    lock_workshop_schedule(request.state.owner_id, db)
     record = get_technician_or_404(technician_id, request.state.owner_id, db)
     changes = payload.model_dump(exclude_unset=True)
     if "full_name" in changes:
@@ -3285,22 +3313,25 @@ def create_appointment(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.Appointment:
-    ensure_owned_vehicle(payload.vehicle_id, request.state.owner_id, db, require_active=True)
+    owner_id = request.state.owner_id
+    ensure_owned_vehicle(payload.vehicle_id, owner_id, db, require_active=True)
     try:
         scheduled_start, scheduled_end = scheduling.normalize_interval(
             payload.scheduled_start, payload.scheduled_end
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    order = get_work_order_or_404(payload.work_order_id, owner_id, db, lock_for_update=True) if payload.work_order_id else None
+    lock_workshop_schedule(owner_id, db)
     technician_id, technician_name = resolve_technician_assignment(
-        user_id=request.state.owner_id,
+        user_id=owner_id,
         technician_id=payload.technician_id,
         legacy_name=payload.assigned_technician,
         db=db,
     )
-    if payload.work_order_id:
+    if order:
         check_repair_appointment(
-            payload.work_order_id, payload.vehicle_id, request.state.owner_id, db,
+            order, payload.vehicle_id, db,
             requires_clearance=(
                 technician_name is not None
                 or payload.status in {"confirmed", "in_service", "completed"}
@@ -3355,6 +3386,31 @@ def list_appointments(request: Request, db: Session = Depends(get_db)) -> list[m
     )
 
 
+@app.get(
+    f"{settings.api_prefix}/appointments/{{appointment_id}}/history",
+    response_model=list[schemas.AppointmentScheduleChange],
+)
+def list_appointment_history(
+    appointment_id: uuid.UUID, request: Request, db: Session = Depends(get_db),
+) -> list[schemas.AppointmentScheduleChange]:
+    owner_id = request.state.owner_id
+    get_appointment_or_404(appointment_id, owner_id, db)
+    event = models.AuditEvent
+    records = db.scalars(select(event).where(
+        event.user_id == owner_id,
+        event.entity_type == "appointment",
+        event.entity_id == appointment_id,
+        event.event_type == "appointment.rescheduled",
+    ).order_by(event.created_at.desc(), event.id.desc()))
+    return [schemas.AppointmentScheduleChange(
+        id=record.id,
+        changed_at=record.created_at,
+        actor_name=record.event_data.get("actor_name"),
+        previous=record.event_data["previous"],
+        current=record.event_data["current"],
+    ) for record in records]
+
+
 @app.patch(
     f"{settings.api_prefix}/appointments/{{appointment_id}}",
     response_model=schemas.AppointmentRead,
@@ -3365,8 +3421,14 @@ def update_appointment(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.Appointment:
-    appointment = get_appointment_or_404(appointment_id, request.state.owner_id, db)
-    changes = payload.model_dump(exclude_unset=True)
+    owner_id = request.state.owner_id
+    appointment = get_appointment_or_404(appointment_id, owner_id, db)
+    order = get_work_order_or_404(appointment.work_order_id, owner_id, db, lock_for_update=True) if appointment.work_order_id else None
+    lock_workshop_schedule(owner_id, db)
+    appointment = get_appointment_or_404(appointment_id, owner_id, db, lock_for_update=True)
+    if payload.expected_updated_at is not None and payload.expected_updated_at != schemas.to_utc(appointment.updated_at):
+        raise HTTPException(status_code=409, detail={"code": "appointment_changed", "message": "Randevu başka bir işlemde güncellendi"})
+    changes = payload.model_dump(exclude_unset=True, exclude={"expected_updated_at"})
     required_fields = {
         "vehicle_id", "scheduled_start", "scheduled_end", "service_type", "customer_complaint", "status"
     }
@@ -3375,8 +3437,12 @@ def update_appointment(
     vehicle_id = changes.get("vehicle_id", appointment.vehicle_id)
     if vehicle_id != appointment.vehicle_id:
         ensure_owned_vehicle(vehicle_id, request.state.owner_id, db, require_active=True)
-    raw_start = changes.get("scheduled_start", appointment.scheduled_start)
-    raw_end = changes.get("scheduled_end", appointment.scheduled_end)
+    previous = schemas.AppointmentSchedule(
+        scheduled_start=appointment.scheduled_start, scheduled_end=appointment.scheduled_end,
+        technician_id=appointment.technician_id, assigned_technician=appointment.assigned_technician,
+    )
+    raw_start = changes.get("scheduled_start", previous.scheduled_start)
+    raw_end = changes.get("scheduled_end", previous.scheduled_end)
     try:
         scheduled_start, scheduled_end = scheduling.normalize_interval(raw_start, raw_end)
     except ValueError as exc:
@@ -3387,7 +3453,7 @@ def update_appointment(
         technician_name = changes.get("assigned_technician")
     elif "assigned_technician" in changes and "technician_id" not in changes:
         technician_id = None
-    assignment_changed = bool({"technician_id", "assigned_technician"} & changes.keys())
+    assignment_changed = technician_id != appointment.technician_id or technician_name != appointment.assigned_technician
     technician_id, technician_name = resolve_technician_assignment(
         user_id=request.state.owner_id,
         technician_id=technician_id,
@@ -3396,9 +3462,9 @@ def update_appointment(
         require_active=assignment_changed,
     )
     appointment_status = changes.get("status", appointment.status)
-    if appointment.work_order_id:
+    if order:
         check_repair_appointment(
-            appointment.work_order_id, vehicle_id, request.state.owner_id, db,
+            order, vehicle_id, db,
             requires_clearance=(
                 appointment_status in {"confirmed", "in_service", "completed"}
                 or (assignment_changed and technician_name is not None)
@@ -3413,20 +3479,38 @@ def update_appointment(
         appointment_status=appointment_status,
         db=db,
         exclude_id=appointment.id,
+        suggest_slots=bool({"scheduled_start", "scheduled_end", "technician_id", "assigned_technician"} & changes.keys()),
     )
+    current = schemas.AppointmentSchedule(
+        scheduled_start=scheduled_start, scheduled_end=scheduled_end,
+        technician_id=technician_id, assigned_technician=technician_name,
+    )
+    event_type = "appointment.updated"
+    event_data = {"fields": sorted(changes), "status": appointment_status}
+    if current != previous:
+        event_type = "appointment.rescheduled"
+        event_data.update(
+            previous=previous.model_dump(mode="json"),
+            current=current.model_dump(mode="json"),
+            actor_name=request.state.user.full_name,
+        )
     changes["scheduled_start"] = scheduled_start
     changes["scheduled_end"] = scheduled_end
     changes["technician_id"] = technician_id
     changes["assigned_technician"] = technician_name
+    changed_at = datetime.now(timezone.utc)
+    if any(getattr(appointment, field) != value for field, value in changes.items()):
+        appointment.updated_at = changed_at
     for field, value in changes.items():
         setattr(appointment, field, value)
     auth.add_audit_event(
         db,
         request.state.owner_id,
-        "appointment.updated",
+        event_type,
         entity_type="appointment",
         entity_id=appointment.id,
-        event_data={"fields": sorted(payload.model_fields_set), "status": appointment.status},
+        event_data=event_data,
+        created_at=changed_at,
     )
     db.commit()
     db.refresh(appointment)

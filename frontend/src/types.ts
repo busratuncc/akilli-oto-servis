@@ -584,6 +584,18 @@ export type Appointment = {
   updated_at: string;
 };
 
+export type AppointmentSlot = Pick<Appointment, "scheduled_start" | "scheduled_end">;
+
+export type AppointmentSchedule = AppointmentSlot & Pick<Appointment, "technician_id" | "assigned_technician">;
+
+export type AppointmentScheduleChange = {
+  id: string;
+  changed_at: string;
+  actor_name: string | null;
+  previous: AppointmentSchedule;
+  current: AppointmentSchedule;
+};
+
 export type TechnicianWorkloadState = "available" | "busy" | "overloaded";
 
 export type Technician = {

@@ -477,6 +477,7 @@ class AppointmentCreate(BaseModel):
 
 
 class AppointmentUpdate(BaseModel):
+    expected_updated_at: UtcTimestamp | None = None
     vehicle_id: uuid.UUID | None = None
     scheduled_start: datetime | None = None
     scheduled_end: datetime | None = None
@@ -494,16 +495,34 @@ class AppointmentRead(BaseModel):
     id: uuid.UUID
     vehicle_id: uuid.UUID
     work_order_id: uuid.UUID | None
-    scheduled_start: datetime
-    scheduled_end: datetime
+    scheduled_start: UtcTimestamp
+    scheduled_end: UtcTimestamp
     service_type: str
     customer_complaint: str
     status: AppointmentStatus
     technician_id: uuid.UUID | None
     assigned_technician: str | None
     notes: str | None
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcTimestamp
+    updated_at: UtcTimestamp
+
+
+class AppointmentSlot(BaseModel):
+    scheduled_start: UtcTimestamp
+    scheduled_end: UtcTimestamp
+
+
+class AppointmentSchedule(AppointmentSlot):
+    technician_id: uuid.UUID | None
+    assigned_technician: str | None
+
+
+class AppointmentScheduleChange(BaseModel):
+    id: uuid.UUID
+    changed_at: UtcTimestamp
+    actor_name: str | None
+    previous: AppointmentSchedule
+    current: AppointmentSchedule
 
 
 class MaintenanceReminderCreate(BaseModel):

@@ -4,6 +4,9 @@ from zoneinfo import ZoneInfo
 
 
 WORKSHOP_TIMEZONE = ZoneInfo("Europe/Istanbul")
+NON_BLOCKING_APPOINTMENT_STATUSES = ("completed", "cancelled", "no_show")
+SUGGESTION_HORIZON = timedelta(days=7)
+SUGGESTION_STEP = timedelta(minutes=15)
 ReminderState = Literal["overdue", "due_soon", "upcoming", "completed", "dismissed"]
 
 
@@ -18,6 +21,37 @@ def normalize_interval(start: datetime, end: datetime) -> tuple[datetime, dateti
     if normalized_end - normalized_start > timedelta(hours=24):
         raise ValueError("Tek bir randevu 24 saatten uzun olamaz")
     return normalized_start, normalized_end
+
+
+def nearby_appointment_slots(
+    start: datetime,
+    end: datetime,
+    occupied: list[tuple[datetime, datetime]],
+    *,
+    now: datetime,
+) -> list[tuple[datetime, datetime]]:
+    """Rank free quarter-hour starts by distance, preferring later starts on ties."""
+    duration = end - start
+    earliest = start - SUGGESTION_HORIZON
+    if start >= now:
+        earliest = max(earliest, now)
+    candidate = earliest.replace(second=0, microsecond=0)
+    candidate -= timedelta(minutes=candidate.minute % 15)
+    if candidate < earliest:
+        candidate += SUGGESTION_STEP
+    latest = start + SUGGESTION_HORIZON
+    busy = iter(sorted(occupied))
+    current = next(busy, None)
+    free = []
+    while candidate <= latest:
+        candidate_end = candidate + duration
+        while current and current[1] <= candidate:
+            current = next(busy, None)
+        if current is None or candidate_end <= current[0]:
+            free.append((candidate, candidate_end))
+        candidate += SUGGESTION_STEP
+    free.sort(key=lambda slot: (abs(slot[0] - start), slot[0] < start))
+    return free[:3]
 
 
 def local_day_start(day: date) -> datetime:
