@@ -14,7 +14,7 @@ import {
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { InventoryPart, InventorySummary, StockMovement } from "../types";
-import { formatCurrency, formatDate } from "../utils";
+import { formatCurrency, formatDate, formatNumber } from "../utils";
 
 type Props = {
   readOnly: boolean;
@@ -211,7 +211,15 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
         <div className="panel">
           <div className="list-toolbar inventory-toolbar"><div><span className="section-kicker">{t("inventory.records", { count: parts.length })}</span><h3>{t("inventory.parts")}</h3></div><div className="inventory-filters"><label className="search-input"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("inventory.search")} /></label><label className="low-filter"><input type="checkbox" checked={lowOnly} onChange={(event) => setLowOnly(event.target.checked)} /> {t("inventory.lowOnly")}</label></div></div>
           {loading ? <div className="empty-state"><p>{t("inventory.loading")}</p></div> : <div className="parts-table">
-            {filtered.map((part) => <button key={part.id} className={`part-row ${selectedId === part.id ? "selected" : ""} ${!part.active ? "inactive" : ""}`} onClick={() => selectPart(part)}><span className={`stock-indicator ${part.is_low_stock ? "low" : "ok"}`}><PackageCheck size={19} /></span><span className="part-main"><strong>{part.name}</strong><small>{part.sku} · {[part.brand, part.category].filter(Boolean).join(" · ") || "—"}</small></span><span className="part-stock"><strong>{part.stock_quantity} {t(`inventory.unit.${part.unit}`)}</strong><small>{part.is_low_stock ? t("inventory.lowBadge") : t("inventory.stockOk")}</small></span><span className="part-price">{formatCurrency(part.sale_price, language)}</span></button>)}
+            {filtered.map((part) => <button key={part.id} className={`part-row ${selectedId === part.id ? "selected" : ""} ${!part.active ? "inactive" : ""}`} onClick={() => selectPart(part)}>
+              <span className={`stock-indicator ${part.is_low_stock ? "low" : "ok"}`}><PackageCheck size={19} /></span>
+              <span className="part-main"><strong>{part.name}</strong><small>{part.sku} · {[part.brand, part.category].filter(Boolean).join(" · ") || "—"}</small></span>
+              <span className="part-stock">
+                <strong>{formatNumber(Number(part.available_quantity), language)} {t(`inventory.unit.${part.unit}`)}</strong>
+                <small>{Number(part.available_quantity) === 0 ? t("inventory.outOfStock") : t(part.is_low_stock ? "inventory.lowBadge" : "inventory.stockOk")}</small>
+              </span>
+              <span className="part-price">{formatCurrency(part.sale_price, language)}</span>
+            </button>)}
             {filtered.length === 0 && <div className="empty-state tall-empty"><Boxes size={32} /><p>{t("inventory.noParts")}</p></div>}
           </div>}
         </div>
@@ -219,7 +227,15 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
         <aside className="panel inventory-detail">
           {!selected || !edit ? <div className="empty-state tall-empty"><Boxes size={32} /><p>{t("inventory.selectPart")}</p></div> : <>
             <div className="detail-head"><div><span className="section-kicker">{selected.sku}</span><h3>{selected.name}</h3></div><span className={`inventory-status ${selected.is_low_stock ? "low" : "ok"}`}>{selected.is_low_stock ? t("inventory.lowBadge") : t("inventory.stockOk")}</span></div>
-            <div className="stock-hero"><small>{t("inventory.currentStock")}</small><strong>{selected.stock_quantity} {t(`inventory.unit.${selected.unit}`)}</strong><span>{t("inventory.threshold")}: {selected.low_stock_threshold}</span></div>
+            <div className="stock-hero">
+              <small>{t("inventory.availableStock")}</small>
+              <strong>{formatNumber(Number(selected.available_quantity), language)} {t(`inventory.unit.${selected.unit}`)}</strong>
+              <dl className="stock-quantities">
+                <div><dt>{t("inventory.currentStock")}</dt><dd>{formatNumber(Number(selected.stock_quantity), language)}</dd></div>
+                <div><dt>{t("inventory.reservedStock")}</dt><dd>{formatNumber(Number(selected.reserved_quantity), language)}</dd></div>
+                <div><dt>{t("inventory.threshold")}</dt><dd>{formatNumber(Number(selected.low_stock_threshold), language)}</dd></div>
+              </dl>
+            </div>
 
             {!readOnly && <form className="movement-form" onSubmit={saveMovement}><div className="movement-toggle"><button type="button" className={movement.movement_type === "stock_in" ? "active" : ""} onClick={() => setMovement({ ...movement, movement_type: "stock_in" })}><ArrowDownToLine size={17} /> {t("inventory.stockIn")}</button><button type="button" className={movement.movement_type === "stock_out" ? "active danger" : ""} onClick={() => setMovement({ ...movement, movement_type: "stock_out" })}><ArrowUpFromLine size={17} /> {t("inventory.stockOut")}</button></div><label>{t("inventory.quantity")}<input required type="number" min="0.01" step="0.01" value={movement.quantity} onChange={(event) => setMovement({ ...movement, quantity: event.target.value })} /></label><label>{t("inventory.movementNote")}<input value={movement.notes} onChange={(event) => setMovement({ ...movement, notes: event.target.value })} placeholder={t("inventory.movementPlaceholder")} /></label><button className="primary-button full-button" disabled={saving}>{t("inventory.saveMovement")}</button></form>}
 

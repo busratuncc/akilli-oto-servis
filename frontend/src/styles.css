@@ -580,7 +580,9 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .stock-hero { display: grid; gap: 4px; margin: 17px 0; padding: 16px; border-radius: 13px; color: #fff; background: linear-gradient(130deg, #20364a, #2c506d); }
 .stock-hero small { color: #b7c9d8; font-size: .68rem; }
 .stock-hero strong { font-size: 1.55rem; }
-.stock-hero span { color: #c9d5df; font-size: .68rem; }
+.stock-quantities { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 8px 0 0; padding-top: 9px; border-top: 1px solid #ffffff35; }
+.stock-quantities dt { color: #c9d5df; font-size: .68rem; }
+.stock-quantities dd { margin: 3px 0 0; font-size: .84rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 .movement-form { display: grid; gap: 11px; padding: 15px 0; border-bottom: 1px solid var(--border); }
 .movement-toggle { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
 .movement-toggle button { min-height: 39px; display: flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--border); border-radius: 10px; color: var(--muted); background: #fff; font-size: .72rem; font-weight: 800; }

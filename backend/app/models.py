@@ -3,9 +3,9 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, LargeBinary, Numeric, String, Text, UniqueConstraint, func, true
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, JSON, LargeBinary, Numeric, String, Text, UniqueConstraint, func, select, true
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from app.database import Base
 
@@ -634,6 +634,19 @@ class CardPaymentChallenge(Base):
     invoice: Mapped[Invoice | None] = relationship(back_populates="card_challenges")
 
 
+class StockReservation(Base):
+    __tablename__ = "stock_reservations"
+    __table_args__ = (CheckConstraint("quantity > 0", name="ck_stock_reservations_positive"),)
+
+    estimate_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("estimates.id", ondelete="CASCADE"), primary_key=True,
+    )
+    part_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("inventory_parts.id", ondelete="CASCADE"), primary_key=True, index=True,
+    )
+    quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+
+
 class InventoryPart(Base):
     __tablename__ = "inventory_parts"
     __table_args__ = (
@@ -650,6 +663,12 @@ class InventoryPart(Base):
     category: Mapped[str | None] = mapped_column(String(80), nullable=True)
     unit: Mapped[str] = mapped_column(String(20), default="piece")
     stock_quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
+    reserved_quantity: Mapped[Decimal] = column_property(
+        select(func.coalesce(func.sum(StockReservation.quantity), 0))
+        .where(StockReservation.part_id == id)
+        .correlate_except(StockReservation)
+        .scalar_subquery()
+    )
     low_stock_threshold: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=1)
     purchase_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
     sale_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
@@ -665,8 +684,12 @@ class InventoryPart(Base):
     invoice_lines: Mapped[list[InvoiceLineItem]] = relationship(back_populates="inventory_part")
 
     @property
+    def available_quantity(self) -> Decimal:
+        return self.stock_quantity - self.reserved_quantity
+
+    @property
     def is_low_stock(self) -> bool:
-        return self.stock_quantity <= self.low_stock_threshold
+        return self.available_quantity <= self.low_stock_threshold
 
 
 class StockMovement(Base):

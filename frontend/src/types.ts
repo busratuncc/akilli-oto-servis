@@ -395,6 +395,8 @@ export type InventoryPart = {
   category: string | null;
   unit: string;
   stock_quantity: string;
+  reserved_quantity: string;
+  available_quantity: string;
   low_stock_threshold: string;
   purchase_price: string;
   sale_price: string;

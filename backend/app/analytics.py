@@ -218,7 +218,7 @@ def build_overview(db: Session, user_id, days: int) -> schemas.AnalyticsOverview
         .where(
             models.InventoryPart.owner_id == user_id,
             models.InventoryPart.active.is_(True),
-            models.InventoryPart.stock_quantity <= models.InventoryPart.low_stock_threshold,
+            models.InventoryPart.stock_quantity - models.InventoryPart.reserved_quantity <= models.InventoryPart.low_stock_threshold,
         )
     ) or 0
 

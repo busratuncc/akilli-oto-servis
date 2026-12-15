@@ -1307,6 +1307,8 @@ class InventoryPartRead(BaseModel):
     category: str | None
     unit: str
     stock_quantity: Decimal
+    reserved_quantity: Decimal
+    available_quantity: Decimal
     low_stock_threshold: Decimal
     purchase_price: Decimal
     sale_price: Decimal

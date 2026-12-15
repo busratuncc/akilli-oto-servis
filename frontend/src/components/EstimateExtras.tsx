@@ -89,7 +89,7 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
       {extra.item_type === "part" && <label>{t("extra.stockPart")}<select value={extra.inventory_part_id ?? ""} onChange={(event) => {
         const part = parts.find((item) => item.id === event.target.value);
         setExtra({ ...extra, inventory_part_id: part?.id ?? null, description: part?.name ?? extra.description, unit_price: part?.sale_price ?? extra.unit_price });
-      }}><option value="">{t("finance.manualPart")}</option>{parts.map((part) => <option key={part.id} value={part.id}>{part.name} · {part.stock_quantity}</option>)}</select></label>}
+      }}><option value="">{t("finance.manualPart")}</option>{parts.map((part) => <option key={part.id} value={part.id}>{part.name} · {part.available_quantity}</option>)}</select></label>}
       <label>{t("finance.description")}<input required minLength={2} maxLength={240} value={extra.description} onChange={(event) => setExtra({ ...extra, description: event.target.value })} /></label>
       <label>{t("extra.reason")}<textarea required minLength={3} maxLength={1000} value={extra.reason} onChange={(event) => setExtra({ ...extra, reason: event.target.value })} /></label>
       <div className="estimate-form-top">

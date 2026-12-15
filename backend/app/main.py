@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import access, financial_pdf, photo_processing, repeat_faults, speech_evaluation, vehicle_history, vehicle_history_pdf, work_order_review
+from app import access, financial_pdf, photo_processing, repeat_faults, speech_evaluation, stock_allocation, vehicle_history, vehicle_history_pdf, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 
@@ -756,41 +756,20 @@ def require_no_pending_extra(db: Session, invoice_id: uuid.UUID) -> None:
 
 
 def apply_invoice_stock(
-    db: Session, invoice: models.Invoice, items: list[schemas.InvoiceLineCreate]
+    db: Session, invoice: models.Invoice, items: list[schemas.InvoiceLineCreate], *, estimate_id: uuid.UUID | None = None,
 ) -> int:
-    part_requirements: dict[uuid.UUID, Decimal] = {}
-    for item in items:
-        if item.inventory_part_id is None:
-            continue
-        if item.item_type != "part":
-            raise HTTPException(status_code=422, detail="Stok parçası yalnızca parça kalemine bağlanabilir")
-        part_id = item.inventory_part_id
-        part_requirements[part_id] = part_requirements.get(part_id, Decimal("0")) + item.quantity
-    if not part_requirements:
-        return 0
-    parts = db.scalars(
-        select(models.InventoryPart)
-        .where(
-            models.InventoryPart.owner_id == invoice.owner_id,
-            models.InventoryPart.active.is_(True),
-            models.InventoryPart.id.in_(part_requirements),
-        )
-        .order_by(models.InventoryPart.id)
-        .with_for_update()
-    ).all()
-    if len(parts) != len(part_requirements):
-        raise HTTPException(status_code=404, detail="Faturadaki stok parçalarından biri bulunamadı")
+    part_requirements = stock_allocation.requirements(items)
+    parts = stock_allocation.available_parts(db, invoice.owner_id, part_requirements, estimate_id=estimate_id)
     for part in parts:
-        try:
-            delta, balance = inventory.apply_movement(part.stock_quantity, "invoice_sale", part_requirements[part.id])
-        except inventory.InsufficientStockError as exc:
-            raise HTTPException(status_code=409, detail=f"{part.name} için stok yetersiz") from exc
+        delta, balance = inventory.apply_movement(part.stock_quantity, "invoice_sale", part_requirements[part.id])
         part.stock_quantity = balance
         db.add(models.StockMovement(
             part_id=part.id, created_by_id=invoice.owner_id, movement_type="invoice_sale",
             quantity_delta=delta, balance_after=balance, reference_type="invoice",
             reference_id=invoice.id, notes=invoice.invoice_number,
         ))
+    if estimate_id is not None:
+        stock_allocation.release(db, [estimate_id])
     return len(parts)
 
 
@@ -801,6 +780,7 @@ def build_invoice_record(
     user_id: uuid.UUID,
     db: Session,
     base_line_count: int | None = None,
+    estimate_id: uuid.UUID | None = None,
 ) -> tuple[models.Invoice, int]:
     if db.scalar(select(models.Invoice.id).where(models.Invoice.work_order_id == work_order.id)):
         raise HTTPException(status_code=409, detail="Bu iş emri için zaten fatura oluşturulmuş")
@@ -843,7 +823,7 @@ def build_invoice_record(
         ],
     )
     db.add(invoice)
-    return invoice, apply_invoice_stock(db, invoice, payload.line_items)
+    return invoice, apply_invoice_stock(db, invoice, payload.line_items, estimate_id=estimate_id)
 
 
 def validate_estimate_payload(
@@ -1729,6 +1709,8 @@ def update_work_order(
         previous_estimate = work_order_estimate(work_order.id, db)
         if previous_estimate and previous_estimate.deposit and previous_estimate.deposit.refund:
             raise HTTPException(status_code=409, detail="Kapora iadesiyle iptal edilen iş emri yeniden açılamaz")
+        if previous_estimate and previous_estimate.status == "approved":
+            stock_allocation.reserve(db, previous_estimate)
     starts_work = new_status != work_order.status and new_status in {"repairing", "waiting_parts", "completed"}
     assigns_technician = (
         update_data.get("technician_id") is not None
@@ -1740,6 +1722,7 @@ def update_work_order(
         record = work_order_estimate(work_order.id, db)
         if record and record.deposit is not None:
             raise HTTPException(status_code=409, detail="Kapora tahsil edilmiş iş emri iptal edilemez")
+        stock_allocation.release(db, select(models.Estimate.id).where(models.Estimate.work_order_id == work_order.id))
     if "technician_id" in update_data and update_data["technician_id"] is not None:
         get_technician_or_404(
             update_data["technician_id"], request.state.owner_id, db, require_active=True
@@ -2085,13 +2068,16 @@ def update_inventory_part(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.InventoryPart:
-    part = get_inventory_part_or_404(part_id, request.state.owner_id, db)
+    part = get_inventory_part_or_404(part_id, request.state.owner_id, db, lock_for_update=True)
     update_data = payload.model_dump(exclude_unset=True)
     required_fields = {
         "sku", "name", "unit", "low_stock_threshold", "purchase_price", "sale_price", "active"
     }
     if any(field in update_data and update_data[field] is None for field in required_fields):
         raise HTTPException(status_code=422, detail="Zorunlu parça alanları boş bırakılamaz")
+    reserved = stock_allocation.reserved_amounts(db, [part.id]).get(part.id, Decimal("0"))
+    if reserved and (update_data.get("active") is False or update_data.get("unit", part.unit) != part.unit):
+        raise HTTPException(status_code=409, detail="Parça için ayrılan stok varken kart pasife alınamaz veya birimi değiştirilemez")
     for field, value in update_data.items():
         setattr(part, field, value)
     try:
@@ -2128,6 +2114,10 @@ def record_stock_movement(
         db,
         lock_for_update=True,
     )
+    reserved = stock_allocation.reserved_amounts(db, [part.id]).get(part.id, Decimal("0"))
+    available = part.stock_quantity - reserved
+    if payload.movement_type == "stock_out" and payload.quantity > available:
+        raise HTTPException(status_code=409, detail=f"Yetersiz stok. Kullanılabilir miktar: {available} {part.unit}")
     try:
         delta, balance = inventory.apply_movement(
             part.stock_quantity,
@@ -2208,7 +2198,7 @@ def inventory_summary(
     return schemas.InventorySummary(
         total_parts=len(parts),
         low_stock_parts=sum(part.is_low_stock for part in parts),
-        out_of_stock_parts=sum(part.stock_quantity == Decimal("0") for part in parts),
+        out_of_stock_parts=sum(part.available_quantity == Decimal("0") for part in parts),
         inventory_cost_value=cost_value,
         inventory_sale_value=sale_value,
     )
@@ -3886,6 +3876,8 @@ def send_estimate_for_approval(
                 raise HTTPException(status_code=409, detail="Bu iş emrine ait geçerli bir onaylı teklif var")
             other.status = "expired"
             other.approval_token_hash = None
+        if other_active:
+            stock_allocation.release(db, [other.id for other in other_active])
         estimate_record.status = "sent"
         estimate_record.responded_at = None
         estimate_record.response_note = None
@@ -3893,6 +3885,7 @@ def send_estimate_for_approval(
     elif estimate_record.status == "approved" and deposit_state(estimate_record) == "expired":
         if estimate.is_expired(expires_at):
             raise HTTPException(status_code=409, detail="Teklifin geçerlilik tarihi geçti. Yeni teklif oluşturun")
+        stock_allocation.reserve(db, estimate_record)
         estimate_record.deposit_due_at = min(datetime.now(timezone.utc) + timedelta(hours=24), expires_at)
 
     raw_token = estimate.new_approval_token()
@@ -3963,6 +3956,8 @@ def public_estimate_decision(
     elif estimate_record.status != "sent":
         raise HTTPException(status_code=409, detail="Bu teklif artık yanıtlanamaz")
     else:
+        if payload.decision == "approved":
+            stock_allocation.reserve(db, estimate_record)
         estimate_record.status = payload.decision
         estimate_record.responded_at = datetime.now(timezone.utc)
         estimate_record.response_note = payload.note.strip() if payload.note else None
@@ -4318,7 +4313,9 @@ def decide_estimate_extra(
             or deposit_state(record) != "paid"
         ):
             raise HTTPException(status_code=409, detail="Bu ek masraf artık yanıtlanamaz")
-        if payload.decision == "approved" and record.converted_invoice_id:
+        if payload.decision == "approved" and not record.converted_invoice_id:
+            stock_allocation.reserve(db, record, extra=extra)
+        elif payload.decision == "approved":
             invoice = get_invoice_or_404(record.converted_invoice_id, record.owner_id, db, lock_for_update=True)
             if invoice.status == "cancelled":
                 raise HTTPException(status_code=409, detail="İptal edilmiş fatura güncellenemez")
@@ -4403,6 +4400,7 @@ def cancel_and_refund_deposit(
             return_cancelled_invoice_parts(db, invoice, reason)
         invoice.status = "cancelled"
     record.status = "cancelled"
+    stock_allocation.release(db, [record.id])
     record.work_order.status = "cancelled"
     record.work_order.completed_at = None
     db.execute(
@@ -4480,6 +4478,7 @@ def convert_estimate_to_invoice(
         user_id=request.state.owner_id,
         db=db,
         base_line_count=len(estimate_record.line_items),
+        estimate_id=estimate_record.id,
     )
     estimate_record.status = "converted"
     estimate_record.converted_invoice_id = invoice.id

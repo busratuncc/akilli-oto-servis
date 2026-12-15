@@ -1,0 +1,101 @@
+from datetime import timedelta
+from decimal import Decimal
+from urllib.parse import parse_qs, urlsplit
+
+from fastapi.testclient import TestClient
+
+from app import main, scheduling
+from test_speech_and_estimate_changes import checked, deposit, extra
+from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
+
+
+def part(shop, sku, quantity):
+    return checked(shop.post("/api/inventory/parts", json={
+        "sku": sku, "name": f"Parça {sku}", "initial_quantity": quantity,
+    }), 201)
+
+
+def line(item, quantity):
+    return {
+        "item_type": "part", "inventory_part_id": item["id"],
+        "description": item["name"], "quantity": quantity, "unit_price": "100",
+    }
+
+
+def offer(shop, order, lines, deposit_value="0"):
+    record = checked(shop.post(f"/api/work-orders/{order['id']}/estimates", json={
+        "valid_until": str(scheduling.workshop_today() + timedelta(days=5)),
+        "deposit_mode": "fixed" if deposit_value != "0" else "full",
+        "deposit_value": deposit_value, "line_items": lines,
+    }), 201)
+    path = f"/api/estimates/{record['id']}"
+    share = checked(shop.post(f"{path}/send"))
+    access = {"token": parse_qs(urlsplit(share["approval_url"]).fragment)["token"][0]}
+    return path, f"/api/public/estimates/{record['id']}", access
+
+
+def quantity(shop, item):
+    current = next(row for row in checked(shop.get("/api/inventory/parts")) if row["id"] == item["id"])
+    return tuple(Decimal(current[field]) for field in ("stock_quantity", "reserved_quantity", "available_quantity"))
+
+
+def test_approval_reserves_once_blocks_other_stock_uses_and_cancel_releases(clients):
+    shop, other = clients
+    vehicle = create_vehicle(shop, "RSV-01")
+    first = create_order(shop, vehicle, "P0300")
+    second = create_order(shop, vehicle, "P0300")
+    standalone = create_order(shop, vehicle, "P0300")
+    oil_filter = part(shop, "RSV-FILTER", "3.5")
+    independent = part(shop, "RSV-BOLTS", "5")
+    second_path, second_public, second_access = offer(shop, second, [line(oil_filter, 2), line(independent, 1)], deposit_value="50")
+    first_path, first_public, first_access = offer(shop, first, [line(oil_filter, 1), line(oil_filter, 1)])
+    assert quantity(shop, oil_filter) == (Decimal("3.5"), 0, Decimal("3.5"))
+    assert checked(other.get("/api/inventory/parts")) == []
+
+    with TestClient(main.app) as customer:
+        for _ in range(2):
+            checked(customer.post(f"{first_public}/decision", json={**first_access, "decision": "approved"}))
+        assert quantity(shop, oil_filter) == (Decimal("3.5"), 2, Decimal("1.5"))
+        assert shop.patch(f"/api/inventory/parts/{oil_filter['id']}", json={"active": False}).status_code == 409
+        assert shop.post(f"/api/inventory/parts/{oil_filter['id']}/movements", json={
+            "movement_type": "stock_out", "quantity": 2,
+        }).status_code == 409
+        assert shop.post(f"/api/work-orders/{standalone['id']}/invoice", json={
+            "line_items": [line(oil_filter, 2)],
+        }).status_code == 409
+        assert customer.post(f"{second_public}/decision", json={**second_access, "decision": "approved"}).status_code == 409
+        assert checked(customer.post(f"{second_public}/details", json=second_access))["status"] == "sent"
+        assert quantity(shop, independent) == (5, 0, 5)
+
+        for _ in range(2):
+            checked(shop.patch(f"/api/work-orders/{first['id']}", json={"status": "cancelled"}))
+        assert quantity(shop, oil_filter) == (Decimal("3.5"), 0, Decimal("3.5"))
+        checked(customer.post(f"{second_public}/decision", json={**second_access, "decision": "approved"}))
+        assert shop.patch(f"/api/work-orders/{first['id']}", json={"status": "inspection"}).status_code == 409
+        assert shop.post(f"{first_path}/invoice", json={}).status_code == 409
+        deposit(customer, second_public, second_access)
+        checked(shop.post(f"{second_path}/invoice", json={}), 201)
+        assert quantity(shop, oil_filter) == (Decimal("1.5"), 0, Decimal("1.5"))
+        assert quantity(shop, independent) == (4, 0, 4)
+        assert shop.post(f"{second_path}/invoice", json={}).status_code == 409
+        assert quantity(shop, oil_filter) == (Decimal("1.5"), 0, Decimal("1.5"))
+
+
+def test_approved_extra_reserves_until_refund_cancels_unbilled_job(clients):
+    shop, _ = clients
+    order = create_order(shop, create_vehicle(shop, "RSV-02"), "P0300")
+    filter_part = part(shop, "RSV-AIR", 2)
+    path, public, access = offer(shop, order, [line(filter_part, 1)], deposit_value="50")
+    with TestClient(main.app) as customer:
+        checked(customer.post(f"{public}/decision", json={**access, "decision": "approved"}))
+        deposit(customer, public, access)
+        extra_id = extra(shop, path, **line(filter_part, 1))
+        assert quantity(shop, filter_part) == (2, 1, 1)
+        for _ in range(2):
+            checked(customer.post(f"{public}/extras/{extra_id}/decision", json={**access, "decision": "approved"}))
+        assert quantity(shop, filter_part) == (2, 2, 0)
+        assert checked(shop.get("/api/inventory/summary"))["out_of_stock_parts"] == 1
+        checked(shop.post(f"{path}/cancel-and-refund", json={
+            "reason": "Müşteri iptali", "return_unused_parts": False,
+        }))
+        assert quantity(shop, filter_part) == (2, 0, 2)
