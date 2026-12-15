@@ -33,6 +33,7 @@ import type {
   InventorySummary,
   StockMovement,
   StockReservation,
+  ReservedWorkOrderPart,
   CardPaymentStartResult,
   CardChallenge,
   CardChallengeVerifyResult,
@@ -167,6 +168,8 @@ export const api = {
     request<Vehicle>(`/vehicles/${id}/archive`, { method: "PATCH", body: JSON.stringify({ archived }) }),
   deleteVehicle: (id: string) => request<void>(`/vehicles/${id}`, { method: "DELETE" }),
   listWorkOrders: () => request<WorkOrder[]>("/work-orders"),
+  listWorkOrderReservedParts: (id: string, signal?: AbortSignal) =>
+    request<ReservedWorkOrderPart[]>(`/work-orders/${id}/reserved-parts`, { signal }),
   workOrderPhotos: (id: string) => request<WorkOrderPhoto[]>(`/work-orders/${id}/photos`),
   workOrderPhotoUrl: (id: string, photoId: string) => `${API_URL}/work-orders/${id}/photos/${photoId}`,
   uploadWorkOrderPhoto: (id: string, body: FormData) =>

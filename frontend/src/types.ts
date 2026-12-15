@@ -416,6 +416,11 @@ export type StockReservation = {
   quantity: string;
 };
 
+export type ReservedWorkOrderPart = Pick<InventoryPart, "sku" | "name" | "unit"> & {
+  part_id: string;
+  quantity: string;
+};
+
 export type StockMovementType = "initial" | "stock_in" | "stock_out" | "invoice_sale";
 
 export type StockMovement = {

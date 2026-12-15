@@ -11,7 +11,7 @@ import {
   Plus,
   Search,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
@@ -108,6 +108,8 @@ function PartReservations({ part, revision }: { part: InventoryPart; revision: n
 
 export function InventoryPage({ readOnly, notify, reportError }: Props) {
   const { language, t } = useI18n();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedPartId = searchParams.get("part");
   const [parts, setParts] = useState<InventoryPart[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [summary, setSummary] = useState<InventorySummary | null>(null);
@@ -135,11 +137,12 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
       setSummary(summaryData);
       setInventoryRevision((value) => value + 1);
       setSelectedId((current) => {
-        const next = current && partData.some((part) => part.id === current)
-          ? current
-          : partData[0]?.id ?? "";
+        const next = linkedPartId ?? (
+          current && partData.some((part) => part.id === current) ? current : partData[0]?.id ?? ""
+        );
         const selectedPart = partData.find((part) => part.id === next);
         if (selectedPart && (!preserveEdit || next !== current)) setEdit(editFromPart(selectedPart));
+        if (!selectedPart) setEdit(null);
         return next;
       });
     } catch (error) {
@@ -147,7 +150,7 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [reportError, t]);
+  }, [linkedPartId, reportError, t]);
 
   useEffect(() => {
     let pending: AbortController | undefined;
@@ -165,7 +168,8 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
     };
   }, [loadInventory]);
 
-  const selected = parts.find((part) => part.id === selectedId) ?? null;
+  const selectionMatchesLink = !linkedPartId || selectedId === linkedPartId;
+  const selected = selectionMatchesLink ? parts.find((part) => part.id === selectedId) ?? null : null;
   const selectedMovements = movements.filter((item) => item.part_id === selectedId).slice(0, 12);
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase(language === "tr" ? "tr-TR" : "en-US");
@@ -181,6 +185,7 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
   function selectPart(part: InventoryPart) {
     setSelectedId(part.id);
     setEdit(editFromPart(part));
+    if (linkedPartId && linkedPartId !== part.id) setSearchParams({ part: part.id }, { replace: true });
   }
 
   async function createPart(event: FormEvent) {
@@ -194,10 +199,9 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
       });
       setForm(emptyPart);
       setShowForm(false);
-      setSelectedId(created.id);
-      setEdit(editFromPart(created));
+      selectPart(created);
       notify(t("inventory.created"));
-      await loadInventory();
+      if (!linkedPartId) await loadInventory();
     } catch (error) {
       reportError(error instanceof Error ? error.message : t("inventory.createError"));
     } finally {
@@ -289,7 +293,9 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
         </div>
 
         <aside className="panel inventory-detail">
-          {!selected || !edit ? <div className="empty-state tall-empty"><Boxes size={32} /><p>{t("inventory.selectPart")}</p></div> : <>
+          {!selected || !edit ? <div className="empty-state tall-empty"><Boxes size={32} />
+            <p>{t(loading || !selectionMatchesLink ? "inventory.loading" : linkedPartId ? "inventory.linkedPartMissing" : "inventory.selectPart")}</p>
+          </div> : <>
             <div className="detail-head"><div><span className="section-kicker">{selected.sku}</span><h3>{selected.name}</h3></div><span className={`inventory-status ${selected.is_low_stock ? "low" : "ok"}`}>{selected.is_low_stock ? t("inventory.lowBadge") : t("inventory.stockOk")}</span></div>
             <div className="stock-hero">
               <small>{t("inventory.availableStock")}</small>

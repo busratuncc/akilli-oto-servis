@@ -1328,6 +1328,14 @@ class StockReservationRead(BaseModel):
     quantity: Decimal
 
 
+class ReservedWorkOrderPart(BaseModel):
+    part_id: uuid.UUID
+    sku: str
+    name: str
+    unit: str
+    quantity: Decimal
+
+
 class StockMovementCreate(BaseModel):
     movement_type: Literal["stock_in", "stock_out"]
     quantity: Decimal = Field(gt=0, le=100_000_000, decimal_places=2)

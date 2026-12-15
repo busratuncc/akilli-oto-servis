@@ -1598,6 +1598,19 @@ def get_work_order(
     return get_work_order_or_404(work_order_id, request.state.owner_id, db)
 
 
+@app.get(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/reserved-parts",
+    response_model=list[schemas.ReservedWorkOrderPart],
+)
+def list_work_order_reserved_parts(
+    work_order_id: uuid.UUID, request: Request, response: Response, db: Session = Depends(get_db),
+) -> list[schemas.ReservedWorkOrderPart]:
+    owner_id = request.state.owner_id
+    get_work_order_or_404(work_order_id, owner_id, db)
+    response.headers["Cache-Control"] = "private, no-store"
+    return stock_allocation.list_for_work_order(db, work_order_id, owner_id)
+
+
 @app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/repeat-faults", response_model=list[schemas.RepeatFaultCandidate])
 def preview_repeat_faults(
     vehicle_id: uuid.UUID, request: Request, codes: list[str] = Query(max_length=50), db: Session = Depends(get_db),

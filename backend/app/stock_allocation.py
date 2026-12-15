@@ -28,6 +28,22 @@ def list_for_part(db: Session, part_id: UUID, owner_id: UUID) -> list[schemas.St
     return [schemas.StockReservationRead.model_validate(row) for row in rows]
 
 
+def list_for_work_order(db: Session, work_order_id: UUID, owner_id: UUID) -> list[schemas.ReservedWorkOrderPart]:
+    reservation, estimate, part = models.StockReservation, models.Estimate, models.InventoryPart
+    rows = db.execute(
+        select(
+            reservation.part_id, part.sku, part.name, part.unit,
+            func.sum(reservation.quantity).label("quantity"),
+        )
+        .join(estimate, reservation.estimate_id == estimate.id)
+        .join(part, reservation.part_id == part.id)
+        .where(estimate.work_order_id == work_order_id, estimate.owner_id == owner_id, part.owner_id == owner_id)
+        .group_by(reservation.part_id, part.sku, part.name, part.unit)
+        .order_by(part.name, part.sku)
+    ).mappings()
+    return [schemas.ReservedWorkOrderPart.model_validate(row) for row in rows]
+
+
 def requirements(items: Iterable[StockItem]) -> dict[UUID, Decimal]:
     quantities: dict[UUID, Decimal] = {}
     for item in items:

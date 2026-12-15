@@ -15,12 +15,14 @@ import {
 import { Link, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
+import { canOpenPage } from "../access";
 import { CustomerProgressEditor } from "../components/CustomerProgress";
 import { RepeatFaultPanel, RepeatFaultPreview } from "../components/RepeatFaultPanel";
 import { StatusBadge } from "../components/StatusBadge";
 import { parseDtcInput, WorkOrderComparison } from "../components/WorkOrderComparison";
 import { WorkOrderPhotos } from "../components/WorkOrderPhotos";
 import { WorkOrderReviewPanel } from "../components/WorkOrderReviewPanel";
+import { WorkOrderReservedParts } from "../components/WorkOrderReservedParts";
 import { useI18n } from "../i18n";
 import type { Technician, Vehicle, WorkOrder, WorkOrderReviewFields, WorkOrderStatus, WorkshopRole } from "../types";
 import { formatDate, formatNumber, orderCode, WORK_ORDER_STATUSES } from "../utils";
@@ -333,6 +335,8 @@ export function WorkOrdersPage({
                       ))}</ul>)}
                   </section>}
                 </div>
+                <WorkOrderReservedParts key={`${selectedOrder.id}:${selectedOrder.updated_at}`}
+                  orderId={selectedOrder.id} canOpenStock={canOpenPage(role, "/inventory")} />
                 <RepeatFaultPanel key={`${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} readOnly={!technical} />
                 <WorkOrderPhotos key={`${selectedOrder.id}:${role}`} orderId={selectedOrder.id} role={role} />
                 <WorkOrderReviewPanel readOnly={!technical} key={`${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} onSaved={async () => {
