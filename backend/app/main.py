@@ -2051,11 +2051,24 @@ def list_inventory_parts(
     db: Session = Depends(get_db),
 ) -> list[models.InventoryPart]:
     query = (
-                select(models.InventoryPart)
+        select(models.InventoryPart)
         .where(models.InventoryPart.owner_id == request.state.owner_id)
         .order_by(models.InventoryPart.active.desc(), models.InventoryPart.name)
     )
     return list(db.scalars(query).all())
+
+
+@app.get(
+    f"{settings.api_prefix}/inventory/parts/{{part_id}}/reservations",
+    response_model=list[schemas.StockReservationRead],
+)
+def list_stock_reservations(
+    part_id: uuid.UUID, request: Request, response: Response, db: Session = Depends(get_db),
+) -> list[schemas.StockReservationRead]:
+    owner_id = request.state.owner_id
+    get_inventory_part_or_404(part_id, owner_id, db)
+    response.headers["Cache-Control"] = "private, no-store"
+    return stock_allocation.list_for_part(db, part_id, owner_id)
 
 
 @app.patch(

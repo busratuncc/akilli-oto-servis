@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownToLine,
+  ArrowUpRight,
   ArrowUpFromLine,
   Boxes,
   Coins,
@@ -10,11 +11,12 @@ import {
   Plus,
   Search,
 } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { InventoryPart, InventorySummary, StockMovement } from "../types";
-import { formatCurrency, formatDate, formatNumber } from "../utils";
+import type { InventoryPart, InventorySummary, StockMovement, StockReservation } from "../types";
+import { formatCurrency, formatDate, formatNumber, orderCode } from "../utils";
 
 type Props = {
   readOnly: boolean;
@@ -57,6 +59,53 @@ function editFromPart(part: InventoryPart): EditForm {
   };
 }
 
+function PartReservations({ part, revision }: { part: InventoryPart; revision: number }) {
+  const { language, t } = useI18n();
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{
+    revision: number;
+    attempt: number;
+    reservations: StockReservation[] | null;
+  }>();
+  const partId = part.id;
+  const current = result?.revision === revision && result.attempt === attempt ? result : undefined;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void api.listStockReservations(partId, controller.signal)
+      .then((reservations) => {
+        if (!controller.signal.aborted) setResult({ revision, attempt, reservations });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setResult({ revision, attempt, reservations: null });
+      });
+    return () => controller.abort();
+  }, [partId, revision, attempt]);
+
+  return <section className="stock-reservations" aria-labelledby="stock-reservations-heading">
+    <h4 id="stock-reservations-heading">{t("inventory.reservations")}</h4>
+    {!current ? <p role="status">{t("common.loading")}</p>
+      : current.reservations === null ? <div className="stock-reservations-error" role="alert">
+        <p>{t("inventory.reservationsError")}</p>
+        <button type="button" className="ghost-button" onClick={() => setAttempt((value) => value + 1)}>{t("common.refresh")}</button>
+      </div>
+      : current.reservations.length === 0 ? <p>{t("inventory.noReservations")}</p>
+      : <ul>{current.reservations.map((item) => <li key={item.estimate_id}>
+        <Link to={`/work-orders?order=${item.work_order_id}`}>
+          <span className="stock-reservation-record">
+            <strong>{item.vehicle_brand} {item.vehicle_model}</strong>
+            <small>{item.vehicle_code} · {orderCode(item.work_order_id)}</small>
+            <small>{item.estimate_number}</small>
+          </span>
+          <span className="stock-reservation-quantity">
+            {formatNumber(Number(item.quantity), language)} {t(`inventory.unit.${part.unit}`)}
+            <ArrowUpRight size={15} aria-hidden="true" />
+          </span>
+        </Link>
+      </li>)}</ul>}
+  </section>;
+}
+
 export function InventoryPage({ readOnly, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const [parts, setParts] = useState<InventoryPart[]>([]);
@@ -71,34 +120,49 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [inventoryRevision, setInventoryRevision] = useState(0);
 
-  const loadInventory = useCallback(async () => {
+  const loadInventory = useCallback(async (signal?: AbortSignal, preserveEdit = false) => {
     try {
       const [partData, movementData, summaryData] = await Promise.all([
         api.listInventoryParts(),
         api.listStockMovements(),
         api.inventorySummary(),
       ]);
+      if (signal?.aborted) return;
       setParts(partData);
       setMovements(movementData);
       setSummary(summaryData);
+      setInventoryRevision((value) => value + 1);
       setSelectedId((current) => {
         const next = current && partData.some((part) => part.id === current)
           ? current
           : partData[0]?.id ?? "";
         const selectedPart = partData.find((part) => part.id === next);
-        if (selectedPart) setEdit(editFromPart(selectedPart));
+        if (selectedPart && (!preserveEdit || next !== current)) setEdit(editFromPart(selectedPart));
         return next;
       });
     } catch (error) {
-      reportError(error instanceof Error ? error.message : t("inventory.loadError"));
+      if (!signal?.aborted) reportError(error instanceof Error ? error.message : t("inventory.loadError"));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [reportError, t]);
 
   useEffect(() => {
-    void loadInventory();
+    let pending: AbortController | undefined;
+    function reload(preserveEdit: boolean) {
+      pending?.abort();
+      pending = new AbortController();
+      void loadInventory(pending.signal, preserveEdit);
+    }
+    const reloadOnFocus = () => reload(true);
+    reload(false);
+    window.addEventListener("focus", reloadOnFocus);
+    return () => {
+      pending?.abort();
+      window.removeEventListener("focus", reloadOnFocus);
+    };
   }, [loadInventory]);
 
   const selected = parts.find((part) => part.id === selectedId) ?? null;
@@ -236,6 +300,7 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
                 <div><dt>{t("inventory.threshold")}</dt><dd>{formatNumber(Number(selected.low_stock_threshold), language)}</dd></div>
               </dl>
             </div>
+            <PartReservations key={selected.id} part={selected} revision={inventoryRevision} />
 
             {!readOnly && <form className="movement-form" onSubmit={saveMovement}><div className="movement-toggle"><button type="button" className={movement.movement_type === "stock_in" ? "active" : ""} onClick={() => setMovement({ ...movement, movement_type: "stock_in" })}><ArrowDownToLine size={17} /> {t("inventory.stockIn")}</button><button type="button" className={movement.movement_type === "stock_out" ? "active danger" : ""} onClick={() => setMovement({ ...movement, movement_type: "stock_out" })}><ArrowUpFromLine size={17} /> {t("inventory.stockOut")}</button></div><label>{t("inventory.quantity")}<input required type="number" min="0.01" step="0.01" value={movement.quantity} onChange={(event) => setMovement({ ...movement, quantity: event.target.value })} /></label><label>{t("inventory.movementNote")}<input value={movement.notes} onChange={(event) => setMovement({ ...movement, notes: event.target.value })} placeholder={t("inventory.movementPlaceholder")} /></label><button className="primary-button full-button" disabled={saving}>{t("inventory.saveMovement")}</button></form>}
 

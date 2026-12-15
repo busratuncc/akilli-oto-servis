@@ -406,6 +406,16 @@ export type InventoryPart = {
   updated_at: string;
 };
 
+export type StockReservation = {
+  estimate_id: string;
+  estimate_number: string;
+  work_order_id: string;
+  vehicle_code: string;
+  vehicle_brand: string;
+  vehicle_model: string;
+  quantity: string;
+};
+
 export type StockMovementType = "initial" | "stock_in" | "stock_out" | "invoice_sale";
 
 export type StockMovement = {

@@ -1318,6 +1318,16 @@ class InventoryPartRead(BaseModel):
     updated_at: datetime
 
 
+class StockReservationRead(BaseModel):
+    estimate_id: uuid.UUID
+    estimate_number: str
+    work_order_id: uuid.UUID
+    vehicle_code: str
+    vehicle_brand: str
+    vehicle_model: str
+    quantity: Decimal
+
+
 class StockMovementCreate(BaseModel):
     movement_type: Literal["stock_in", "stock_out"]
     quantity: Decimal = Field(gt=0, le=100_000_000, decimal_places=2)

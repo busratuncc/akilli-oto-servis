@@ -583,6 +583,18 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .stock-quantities { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 8px 0 0; padding-top: 9px; border-top: 1px solid #ffffff35; }
 .stock-quantities dt { color: #c9d5df; font-size: .68rem; }
 .stock-quantities dd { margin: 3px 0 0; font-size: .84rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.stock-reservations { margin: 0 0 17px; }
+.stock-reservations h4 { margin: 0 0 8px; font-size: .82rem; }
+.stock-reservations p { margin: 0; color: var(--muted); font-size: .75rem; }
+.stock-reservations ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.stock-reservations li a { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+.stock-reservations li a:hover { border-color: var(--orange); }
+.stock-reservation-record { display: grid; min-width: 0; gap: 3px; overflow-wrap: anywhere; }
+.stock-reservation-record strong { font-size: .78rem; }
+.stock-reservation-record small { color: var(--muted); font-size: .7rem; }
+.stock-reservation-quantity { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; font-size: .75rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.stock-reservation-quantity svg { color: var(--muted); }
+.stock-reservations-error { display: grid; justify-items: start; gap: 8px; }
 .movement-form { display: grid; gap: 11px; padding: 15px 0; border-bottom: 1px solid var(--border); }
 .movement-toggle { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
 .movement-toggle button { min-height: 39px; display: flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--border); border-radius: 10px; color: var(--muted); background: #fff; font-size: .72rem; font-weight: 800; }

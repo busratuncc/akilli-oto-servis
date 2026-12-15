@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app import main, scheduling
 from test_speech_and_estimate_changes import checked, deposit, extra
+from test_team_and_photos import create_invite
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
 
 
@@ -50,12 +51,19 @@ def test_approval_reserves_once_blocks_other_stock_uses_and_cancel_releases(clie
     second_path, second_public, second_access = offer(shop, second, [line(oil_filter, 2), line(independent, 1)], deposit_value="50")
     first_path, first_public, first_access = offer(shop, first, [line(oil_filter, 1), line(oil_filter, 1)])
     assert quantity(shop, oil_filter) == (Decimal("3.5"), 0, Decimal("3.5"))
+    reservation_path = f"/api/inventory/parts/{oil_filter['id']}/reservations"
+    assert checked(shop.get(reservation_path)) == []
     assert checked(other.get("/api/inventory/parts")) == []
 
     with TestClient(main.app) as customer:
         for _ in range(2):
             checked(customer.post(f"{first_public}/decision", json={**first_access, "decision": "approved"}))
         assert quantity(shop, oil_filter) == (Decimal("3.5"), 2, Decimal("1.5"))
+        rows = checked(shop.get(reservation_path))
+        assert [row["work_order_id"] for row in rows] == [first["id"]]
+        assert rows[0]["estimate_id"] == first_path.rsplit("/", 1)[-1]
+        assert rows[0]["vehicle_code"] == "RSV-01"
+        assert Decimal(rows[0]["quantity"]) == 2
         assert shop.patch(f"/api/inventory/parts/{oil_filter['id']}", json={"active": False}).status_code == 409
         assert shop.post(f"/api/inventory/parts/{oil_filter['id']}/movements", json={
             "movement_type": "stock_out", "quantity": 2,
@@ -70,12 +78,14 @@ def test_approval_reserves_once_blocks_other_stock_uses_and_cancel_releases(clie
         for _ in range(2):
             checked(shop.patch(f"/api/work-orders/{first['id']}", json={"status": "cancelled"}))
         assert quantity(shop, oil_filter) == (Decimal("3.5"), 0, Decimal("3.5"))
+        assert checked(shop.get(reservation_path)) == []
         checked(customer.post(f"{second_public}/decision", json={**second_access, "decision": "approved"}))
         assert shop.patch(f"/api/work-orders/{first['id']}", json={"status": "inspection"}).status_code == 409
         assert shop.post(f"{first_path}/invoice", json={}).status_code == 409
         deposit(customer, second_public, second_access)
         checked(shop.post(f"{second_path}/invoice", json={}), 201)
         assert quantity(shop, oil_filter) == (Decimal("1.5"), 0, Decimal("1.5"))
+        assert checked(shop.get(reservation_path)) == []
         assert quantity(shop, independent) == (4, 0, 4)
         assert shop.post(f"{second_path}/invoice", json={}).status_code == 409
         assert quantity(shop, oil_filter) == (Decimal("1.5"), 0, Decimal("1.5"))
@@ -99,3 +109,34 @@ def test_approved_extra_reserves_until_refund_cancels_unbilled_job(clients):
             "reason": "Müşteri iptali", "return_unused_parts": False,
         }))
         assert quantity(shop, filter_part) == (2, 0, 2)
+
+
+def test_part_reservation_list_shows_each_job_and_respects_stock_permissions(clients):
+    shop, employee = clients
+    first = create_order(shop, create_vehicle(shop, "RSV-LIST-01"), "P0300")
+    second = create_order(shop, create_vehicle(shop, "RSV-LIST-02"), "P0300")
+    filter_part = part(shop, "RSV-SHARED", "4.5")
+    other_part = part(shop, "RSV-OTHER", 2)
+    _, first_public, first_access = offer(shop, first, [line(filter_part, 1), line(other_part, 1)])
+    _, second_public, second_access = offer(shop, second, [line(filter_part, "2.5")])
+    with TestClient(main.app) as customer:
+        checked(customer.post(f"{first_public}/decision", json={**first_access, "decision": "approved"}))
+        checked(customer.post(f"{second_public}/decision", json={**second_access, "decision": "approved"}))
+        path = f"/api/inventory/parts/{filter_part['id']}/reservations"
+        assert customer.get(path).status_code == 401
+    assert employee.get(path).status_code == 404
+    response = shop.get(path)
+    assert response.headers["cache-control"] == "private, no-store"
+    rows = checked(response)
+    assert len(rows) == 2
+    assert {(row["vehicle_code"], row["work_order_id"], Decimal(row["quantity"])) for row in rows} == {
+        ("RSV-LIST-01", first["id"], Decimal("1")), ("RSV-LIST-02", second["id"], Decimal("2.5")),
+    }
+    assert all(row["estimate_number"].startswith("TKL-") and row["vehicle_brand"] == "Test" for row in rows)
+
+    _, invite = create_invite(shop, "shop2@example.com", "advisor")
+    checked(employee.post("/api/team/accept", json=invite))
+    assert checked(employee.get(path)) == rows
+    member = checked(shop.get("/api/team/members"))[0]
+    assert shop.patch(f"/api/team/members/{member['id']}", json={"role": "mechanic"}).status_code == 204
+    assert employee.get(path).status_code == 403

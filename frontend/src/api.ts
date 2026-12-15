@@ -32,6 +32,7 @@ import type {
   InventoryPart,
   InventorySummary,
   StockMovement,
+  StockReservation,
   CardPaymentStartResult,
   CardChallenge,
   CardChallengeVerifyResult,
@@ -244,6 +245,8 @@ export const api = {
       body: JSON.stringify({ token, code }),
     }),
   listInventoryParts: () => request<InventoryPart[]>("/inventory/parts"),
+  listStockReservations: (partId: string, signal?: AbortSignal) =>
+    request<StockReservation[]>(`/inventory/parts/${partId}/reservations`, { signal }),
   inventorySummary: () => request<InventorySummary>("/inventory/summary"),
   listStockMovements: () => request<StockMovement[]>("/inventory/movements"),
   createInventoryPart: (payload: Record<string, unknown>) =>

@@ -11,6 +11,23 @@ from app import models, schemas
 StockItem = schemas.InvoiceLineCreate | models.EstimateLineItem | models.EstimateExtra
 
 
+def list_for_part(db: Session, part_id: UUID, owner_id: UUID) -> list[schemas.StockReservationRead]:
+    reservation, estimate, order, vehicle = models.StockReservation, models.Estimate, models.WorkOrder, models.Vehicle
+    rows = db.execute(
+        select(
+            reservation.estimate_id, estimate.estimate_number, estimate.work_order_id,
+            vehicle.anonymous_code.label("vehicle_code"), vehicle.brand.label("vehicle_brand"),
+            vehicle.model.label("vehicle_model"), reservation.quantity,
+        )
+        .join(estimate, reservation.estimate_id == estimate.id)
+        .join(order, estimate.work_order_id == order.id)
+        .join(vehicle, order.vehicle_id == vehicle.id)
+        .where(reservation.part_id == part_id, estimate.owner_id == owner_id, vehicle.owner_id == owner_id)
+        .order_by(estimate.responded_at.desc(), estimate.id)
+    ).mappings()
+    return [schemas.StockReservationRead.model_validate(row) for row in rows]
+
+
 def requirements(items: Iterable[StockItem]) -> dict[UUID, Decimal]:
     quantities: dict[UUID, Decimal] = {}
     for item in items:
