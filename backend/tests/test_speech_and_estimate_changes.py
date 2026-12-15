@@ -179,6 +179,11 @@ def test_extras_before_after_invoice_preserve_deposit_and_pending_gate(clients):
     assert checked(shop.get(f"/api/work-orders/{order['id']}"))["status"] == "cancelled"
     assert shop.patch(f"/api/work-orders/{order['id']}", json={"status": "inspection"}).status_code == 409
     assert Decimal(checked(shop.get("/api/inventory/parts"))[0]["stock_quantity"]) == 4
+    movements = checked(shop.get("/api/inventory/movements", params={"part_id": part["id"]}))
+    returned = next(item for item in movements if item["reference_type"] == "invoice_refund")
+    assert (returned["work_order_id"], returned["reference_number"]) == (order["id"], invoice["invoice_number"])
+    assert Decimal(returned["quantity_delta"]) == 1
+    assert Decimal(returned["balance_after"]) == 4
     assert Decimal(checked(shop.get("/api/finance/summary"))["collected_total"]) == 0
     assert checked(customer.post(f"{public}/details", json=access))["refund"]["reference"] == refund["refund"]["reference"]
 

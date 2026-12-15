@@ -251,7 +251,8 @@ export const api = {
   listStockReservations: (partId: string, signal?: AbortSignal) =>
     request<StockReservation[]>(`/inventory/parts/${partId}/reservations`, { signal }),
   inventorySummary: () => request<InventorySummary>("/inventory/summary"),
-  listStockMovements: () => request<StockMovement[]>("/inventory/movements"),
+  listStockMovements: (partId: string, signal?: AbortSignal) =>
+    request<StockMovement[]>(`/inventory/movements?part_id=${encodeURIComponent(partId)}`, { signal }),
   createInventoryPart: (payload: Record<string, unknown>) =>
     request<InventoryPart>("/inventory/parts", {
       method: "POST",

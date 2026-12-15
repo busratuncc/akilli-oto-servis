@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
@@ -38,6 +38,10 @@ def offer(shop, order, lines, deposit_value="0"):
 def quantity(shop, item):
     current = next(row for row in checked(shop.get("/api/inventory/parts")) if row["id"] == item["id"])
     return tuple(Decimal(current[field]) for field in ("stock_quantity", "reserved_quantity", "available_quantity"))
+
+
+def history(shop, item):
+    return checked(shop.get("/api/inventory/movements", params={"part_id": item["id"]}))
 
 
 def test_approval_reserves_once_blocks_other_stock_uses_and_cancel_releases(clients):
@@ -91,13 +95,33 @@ def test_approval_reserves_once_blocks_other_stock_uses_and_cancel_releases(clie
         assert shop.patch(f"/api/work-orders/{first['id']}", json={"status": "inspection"}).status_code == 409
         assert shop.post(f"{first_path}/invoice", json={}).status_code == 409
         deposit(customer, second_public, second_access)
-        checked(shop.post(f"{second_path}/invoice", json={}), 201)
+        invoice = checked(shop.post(f"{second_path}/invoice", json={}), 201)
         assert quantity(shop, oil_filter) == (Decimal("1.5"), 0, Decimal("1.5"))
         assert checked(shop.get(reservation_path)) == []
         assert checked(shop.get(second_parts)) == []
         assert quantity(shop, independent) == (4, 0, 4)
         assert shop.post(f"{second_path}/invoice", json={}).status_code == 409
         assert quantity(shop, oil_filter) == (Decimal("1.5"), 0, Decimal("1.5"))
+        movements = history(shop, oil_filter)
+        assert {row["movement_type"] for row in movements} == {
+            "initial", "reservation_created", "reservation_released", "invoice_sale",
+        }
+        assert len(movements) == 5
+        assert [
+            (row["movement_type"], row["work_order_id"], Decimal(row["quantity_delta"]), Decimal(row["balance_after"]))
+            for row in movements if row["movement_type"] != "initial"
+        ] == [
+            ("invoice_sale", second["id"], Decimal("-2"), Decimal("1.5")),
+            ("reservation_created", second["id"], Decimal("-2"), Decimal("3.5")),
+            ("reservation_released", first["id"], Decimal("2"), Decimal("3.5")),
+            ("reservation_created", first["id"], Decimal("-2"), Decimal("3.5")),
+        ]
+        assert movements[0]["reference_number"] == invoice["invoice_number"]
+        assert all(row["reference_number"].startswith("TKL-") for row in movements[1:4])
+        times = [datetime.fromisoformat(row["created_at"]) for row in movements]
+        assert times == sorted(times, reverse=True)
+        assert all(stamp.utcoffset() == timedelta(0) and stamp <= datetime.now(timezone.utc) for stamp in times)
+        assert history(other, oil_filter) == []
 
 
 def test_approved_extra_reserves_until_refund_cancels_unbilled_job(clients):
@@ -118,6 +142,11 @@ def test_approved_extra_reserves_until_refund_cancels_unbilled_job(clients):
             "reason": "Müşteri iptali", "return_unused_parts": False,
         }))
         assert quantity(shop, filter_part) == (2, 0, 2)
+        movements = history(shop, filter_part)
+        assert [(row["movement_type"], Decimal(row["quantity_delta"])) for row in movements] == [
+            ("reservation_released", Decimal("2")), ("reservation_created", Decimal("-1")),
+            ("reservation_created", Decimal("-1")), ("initial", Decimal("2")),
+        ]
 
 
 def test_part_reservation_list_shows_each_job_and_respects_stock_permissions(clients):

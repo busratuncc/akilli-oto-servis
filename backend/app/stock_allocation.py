@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -92,7 +93,41 @@ def reserved_amounts(
     return dict(db.execute(query).all())
 
 
+def consume(db: Session, estimate_id: UUID) -> None:
+    db.execute(delete(models.StockReservation).where(models.StockReservation.estimate_id == estimate_id))
+
+
+def record_reservation_movement(
+    db: Session, *, part_id: UUID, estimate_id: UUID, change: Decimal, on_hand: Decimal,
+) -> None:
+    db.add(models.StockMovement(
+        part_id=part_id,
+        movement_type="reservation_created" if change > 0 else "reservation_released",
+        quantity_delta=-change,
+        balance_after=on_hand,
+        reference_type="estimate",
+        reference_id=estimate_id,
+        created_at=datetime.now(timezone.utc),
+    ))
+
+
 def release(db: Session, estimate_ids: Iterable[UUID] | Select) -> None:
+    reservations = list(db.scalars(select(models.StockReservation).where(
+        models.StockReservation.estimate_id.in_(estimate_ids),
+    )))
+    if not reservations:
+        return
+    part = models.InventoryPart
+    balances = dict(db.execute(
+        select(part.id, part.stock_quantity)
+        .where(part.id.in_({item.part_id for item in reservations}))
+        .order_by(part.id)
+        .with_for_update(of=part)
+    ).all())
+    for item in reservations:
+        record_reservation_movement(
+            db, part_id=item.part_id, estimate_id=item.estimate_id, change=-item.quantity, on_hand=balances[item.part_id],
+        )
     db.execute(delete(models.StockReservation).where(models.StockReservation.estimate_id.in_(estimate_ids)))
 
 
@@ -101,11 +136,25 @@ def reserve(db: Session, record: models.Estimate, *, extra: models.EstimateExtra
     if extra is not None:
         items.append(extra)
     quantities = requirements(items)
-    if not quantities:
+    previous = {item.part_id: item for item in db.scalars(select(models.StockReservation).where(
+        models.StockReservation.estimate_id == record.id,
+    ))}
+    if not quantities and not previous:
         return
-    available_parts(db, record.owner_id, quantities, estimate_id=record.id)
-    release(db, [record.id])
-    db.add_all([
-        models.StockReservation(estimate_id=record.id, part_id=part_id, quantity=amount)
-        for part_id, amount in quantities.items()
-    ])
+    part_ids = quantities.keys() | previous.keys()
+    required = {part_id: quantities.get(part_id, Decimal("0")) for part_id in part_ids}
+    for part in available_parts(db, record.owner_id, required, estimate_id=record.id):
+        old = previous.get(part.id)
+        amount = required[part.id]
+        change = amount - (old.quantity if old else Decimal("0"))
+        if not change:
+            continue
+        if old and amount:
+            old.quantity = amount
+        elif old:
+            db.delete(old)
+        else:
+            db.add(models.StockReservation(estimate_id=record.id, part_id=part.id, quantity=amount))
+        record_reservation_movement(
+            db, part_id=part.id, estimate_id=record.id, change=change, on_hand=part.stock_quantity,
+        )

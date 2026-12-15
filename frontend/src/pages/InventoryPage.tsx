@@ -14,9 +14,10 @@ import {
 import { Link, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
+import { StockMovementHistory } from "../components/StockMovementHistory";
 import { useI18n } from "../i18n";
-import type { InventoryPart, InventorySummary, StockMovement, StockReservation } from "../types";
-import { formatCurrency, formatDate, formatNumber, orderCode } from "../utils";
+import type { InventoryPart, InventorySummary, StockReservation } from "../types";
+import { formatCurrency, formatNumber, orderCode } from "../utils";
 
 type Props = {
   readOnly: boolean;
@@ -111,7 +112,6 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedPartId = searchParams.get("part");
   const [parts, setParts] = useState<InventoryPart[]>([]);
-  const [movements, setMovements] = useState<StockMovement[]>([]);
   const [summary, setSummary] = useState<InventorySummary | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [edit, setEdit] = useState<EditForm | null>(null);
@@ -126,14 +126,12 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
 
   const loadInventory = useCallback(async (signal?: AbortSignal, preserveEdit = false) => {
     try {
-      const [partData, movementData, summaryData] = await Promise.all([
+      const [partData, summaryData] = await Promise.all([
         api.listInventoryParts(),
-        api.listStockMovements(),
         api.inventorySummary(),
       ]);
       if (signal?.aborted) return;
       setParts(partData);
-      setMovements(movementData);
       setSummary(summaryData);
       setInventoryRevision((value) => value + 1);
       setSelectedId((current) => {
@@ -170,7 +168,6 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
 
   const selectionMatchesLink = !linkedPartId || selectedId === linkedPartId;
   const selected = selectionMatchesLink ? parts.find((part) => part.id === selectedId) ?? null : null;
-  const selectedMovements = movements.filter((item) => item.part_id === selectedId).slice(0, 12);
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase(language === "tr" ? "tr-TR" : "en-US");
     return parts.filter((part) => {
@@ -312,7 +309,7 @@ export function InventoryPage({ readOnly, notify, reportError }: Props) {
 
             {!readOnly && <details className="part-edit"><summary>{t("inventory.editPart")}</summary><form onSubmit={savePart}><label>{t("inventory.sku")}<input required value={edit.sku} onChange={(event) => setEdit({ ...edit, sku: event.target.value.toUpperCase() })} /></label><label>{t("inventory.name")}<input required value={edit.name} onChange={(event) => setEdit({ ...edit, name: event.target.value })} /></label><div className="edit-grid"><label>{t("inventory.brand")}<input value={edit.brand} onChange={(event) => setEdit({ ...edit, brand: event.target.value })} /></label><label>{t("inventory.category")}<input value={edit.category} onChange={(event) => setEdit({ ...edit, category: event.target.value })} /></label><label>{t("inventory.threshold")}<input type="number" min="0" step="0.01" value={edit.low_stock_threshold} onChange={(event) => setEdit({ ...edit, low_stock_threshold: event.target.value })} /></label><label>{t("inventory.purchasePrice")}<input type="number" min="0" step="0.01" value={edit.purchase_price} onChange={(event) => setEdit({ ...edit, purchase_price: event.target.value })} /></label><label>{t("inventory.salePrice")}<input type="number" min="0" step="0.01" value={edit.sale_price} onChange={(event) => setEdit({ ...edit, sale_price: event.target.value })} /></label><label>{t("inventory.unit")}<select value={edit.unit} onChange={(event) => setEdit({ ...edit, unit: event.target.value })}><option value="piece">{t("inventory.unit.piece")}</option><option value="liter">{t("inventory.unit.liter")}</option><option value="set">{t("inventory.unit.set")}</option></select></label></div><label className="check-label"><input type="checkbox" checked={edit.active} onChange={(event) => setEdit({ ...edit, active: event.target.checked })} /><span>{t("inventory.active")}<small>{t("inventory.activeHelp")}</small></span></label><button className="secondary-button full-button" disabled={saving}>{t("inventory.updatePart")}</button></form></details>}
 
-            <div className="stock-history"><strong>{t("inventory.history")}</strong>{selectedMovements.length === 0 ? <small>{t("inventory.noMovements")}</small> : selectedMovements.map((item) => <div key={item.id}><span className={Number(item.quantity_delta) >= 0 ? "positive" : "negative"}>{Number(item.quantity_delta) >= 0 ? "+" : ""}{item.quantity_delta}</span><span><strong>{t(`inventory.movement.${item.movement_type}`)}</strong><small>{formatDate(item.created_at, language)}{item.notes ? ` · ${item.notes}` : ""}</small></span><strong>{item.balance_after}</strong></div>)}</div>
+            <StockMovementHistory key={selected.id} partId={selected.id} unit={selected.unit} revision={inventoryRevision} />
           </>}
         </aside>
       </section>

@@ -1232,7 +1232,7 @@ class CustomerChallengeVerify(CustomerChallengeAccess):
     code: str = Field(pattern=r"^\d{6}$")
 
 
-StockMovementType = Literal["initial", "stock_in", "stock_out", "invoice_sale"]
+StockMovementType = Literal["initial", "stock_in", "stock_out", "invoice_sale", "reservation_created", "reservation_released"]
 
 
 class InventoryPartCreate(BaseModel):
@@ -1352,8 +1352,10 @@ class StockMovementRead(BaseModel):
     balance_after: Decimal
     reference_type: str | None
     reference_id: uuid.UUID | None
+    reference_number: str | None = None
+    work_order_id: uuid.UUID | None = None
     notes: str | None
-    created_at: datetime
+    created_at: UtcTimestamp
 
 
 class InventorySummary(BaseModel):

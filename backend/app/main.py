@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
@@ -767,9 +767,10 @@ def apply_invoice_stock(
             part_id=part.id, created_by_id=invoice.owner_id, movement_type="invoice_sale",
             quantity_delta=delta, balance_after=balance, reference_type="invoice",
             reference_id=invoice.id, notes=invoice.invoice_number,
+            created_at=datetime.now(timezone.utc),
         ))
     if estimate_id is not None:
-        stock_allocation.release(db, [estimate_id])
+        stock_allocation.consume(db, estimate_id)
     return len(parts)
 
 
@@ -2189,19 +2190,40 @@ def record_stock_movement(
 )
 def list_stock_movements(
     request: Request,
+    response: Response,
     part_id: uuid.UUID | None = None,
     db: Session = Depends(get_db),
-) -> list[models.StockMovement]:
+) -> list[schemas.StockMovementRead]:
+    owner_id = request.state.owner_id
+    movement, invoice, record = models.StockMovement, models.Invoice, models.Estimate
     query = (
-        select(models.StockMovement)
-        .join(models.StockMovement.part)
-        .where(models.InventoryPart.owner_id == request.state.owner_id)
-        .order_by(models.StockMovement.created_at.desc())
+        select(
+            movement,
+            func.coalesce(invoice.work_order_id, record.work_order_id),
+            func.coalesce(invoice.invoice_number, record.estimate_number),
+        )
+        .join(movement.part)
+        .outerjoin(invoice, and_(
+            movement.reference_type.in_(("invoice", "invoice_refund")),
+            movement.reference_id == invoice.id, invoice.owner_id == owner_id,
+        ))
+        .outerjoin(record, and_(
+            movement.reference_type == "estimate",
+            movement.reference_id == record.id, record.owner_id == owner_id,
+        ))
+        .where(models.InventoryPart.owner_id == owner_id)
+        .order_by(movement.created_at.desc(), movement.id.desc())
         .limit(100)
     )
     if part_id is not None:
-        query = query.where(models.StockMovement.part_id == part_id)
-    return list(db.scalars(query).all())
+        query = query.where(movement.part_id == part_id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return [
+        schemas.StockMovementRead.model_validate(row).model_copy(update={
+            "work_order_id": order_id, "reference_number": number,
+        })
+        for row, order_id, number in db.execute(query)
+    ]
 
 
 @app.get(
@@ -4393,6 +4415,7 @@ def return_cancelled_invoice_parts(db: Session, invoice: models.Invoice, reason:
             part_id=part.id, created_by_id=invoice.owner_id, movement_type="stock_in",
             quantity_delta=delta, balance_after=balance, reference_type="invoice_refund",
             reference_id=invoice.id, notes=reason,
+            created_at=datetime.now(timezone.utc),
         ))
 
 

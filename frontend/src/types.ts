@@ -421,7 +421,7 @@ export type ReservedWorkOrderPart = Pick<InventoryPart, "sku" | "name" | "unit">
   quantity: string;
 };
 
-export type StockMovementType = "initial" | "stock_in" | "stock_out" | "invoice_sale";
+export type StockMovementType = "initial" | "stock_in" | "stock_out" | "invoice_sale" | "reservation_created" | "reservation_released";
 
 export type StockMovement = {
   id: string;
@@ -431,6 +431,8 @@ export type StockMovement = {
   balance_after: string;
   reference_type: string | null;
   reference_id: string | null;
+  reference_number: string | null;
+  work_order_id: string | null;
   notes: string | null;
   created_at: string;
 };
