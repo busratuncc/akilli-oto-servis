@@ -193,7 +193,7 @@ def _transcript_with_obd_codes(path: Path, model, segments) -> str:
                     condition_on_previous_text=False, initial_prompt=OBD_RETRY_PROMPT,
                 )
                 recognized_codes = obd.extract_codes(" ".join(item.text for item in retry_segments))
-                matching = {code for code in recognized_codes if code[1:] == candidate.digits}
+                matching = {code for code in recognized_codes if code[1:] == candidate.suffix}
                 if len(matching) == 1:
                     code = matching.pop()
                     text = text[:candidate.start] + code + text[candidate.end:]

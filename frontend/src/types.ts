@@ -189,6 +189,12 @@ export type CaseSearchResult = {
   search_method: "keyword" | "semantic" | "hybrid" | "dtc";
 };
 
+export type TranscriptionObdCandidate = {
+  start: number;
+  fragment: string;
+  suffix: string;
+};
+
 export type TranscriptionResult = {
   transcript: string;
   language: string;
@@ -196,6 +202,7 @@ export type TranscriptionResult = {
   duration_seconds: number;
   provider: string;
   audio_retained: boolean;
+  obd_candidates: TranscriptionObdCandidate[];
 };
 
 export type AIRuntimeStatus = {

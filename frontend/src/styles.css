@@ -364,6 +364,12 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .audio-player { width: 100%; height: 38px; margin-top: 12px; }
 .transcription-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 .transcription-meta span { padding: 4px 7px; border-radius: 6px; color: #66727f; background: #edf0f3; font-size: .64rem; font-weight: 700; }
+.voice-obd-review { display: grid; gap: 9px; margin-top: 14px; padding: 14px; border: 1px solid var(--border); border-left: 3px solid var(--orange); border-radius: 12px; }
+.voice-obd-review h4, .voice-obd-review p { margin: 0; }
+.voice-obd-candidate { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: .8rem; }
+.voice-obd-candidate span { color: var(--muted); overflow-wrap: anywhere; }
+.voice-obd-fields { display: grid; grid-template-columns: minmax(72px, .45fr) minmax(0, 1fr); gap: 8px; }
+.voice-obd-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .extraction-panel { min-height: 470px; }
 .provider-chip { color: #6546ad; background: #f2edff; }
 .research-chip { color: #6546ad; background: #eee8ff; }

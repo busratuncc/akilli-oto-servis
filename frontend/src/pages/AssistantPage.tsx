@@ -18,7 +18,7 @@ import {
 import { api } from "../api";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
-import type { AIRuntimeStatus, CaseSearchResult, EvidenceResponse, ExtractionPreview, TranscriptionResult } from "../types";
+import type { AIRuntimeStatus, CaseSearchResult, EvidenceResponse, ExtractionPreview, TranscriptionObdCandidate, TranscriptionResult } from "../types";
 import { formatNumber, orderCode } from "../utils";
 import type { IntakeDraft } from "./WorkOrdersPage";
 
@@ -27,6 +27,8 @@ type Props = {
   notify: (message: string) => void;
   reportError: (message: string) => void;
 };
+
+const obdCodePattern = /^[PBCU][0-3][0-9A-F]{3}$/;
 
 export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
   const { language, t } = useI18n();
@@ -38,6 +40,9 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
   const [audioUrl, setAudioUrl] = useState("");
   const [transcribing, setTranscribing] = useState(false);
   const [transcription, setTranscription] = useState<TranscriptionResult | null>(null);
+  const [obdCandidates, setObdCandidates] = useState<TranscriptionObdCandidate[]>([]);
+  const [obdCorrection, setObdCorrection] = useState("");
+  const obdOffset = useRef(0);
   const [runtime, setRuntime] = useState<AIRuntimeStatus | null>(null);
   const [query, setQuery] = useState("");
   const [dtcCode, setDtcCode] = useState("");
@@ -49,6 +54,7 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const obdCandidate = obdCandidates[0];
 
   useEffect(() => {
     void api.aiStatus().then(setRuntime).catch(() => undefined);
@@ -107,8 +113,16 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
     setTranscribing(true);
     try {
       const result = await api.transcribeAudio(audioBlob);
+      const characters = Array.from(result.transcript);
+      const candidates = (result.obd_candidates ?? []).map((candidate) => ({
+        ...candidate, start: characters.slice(0, candidate.start).join("").length,
+      }));
       setTranscription(result);
       setText(result.transcript);
+      setPreview(null);
+      setObdCandidates(candidates);
+      setObdCorrection(candidates[0]?.suffix ?? "");
+      obdOffset.current = 0;
       notify(t("assistant.transcribed"));
       setRuntime(await api.aiStatus());
     } catch (error) {
@@ -118,8 +132,23 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
     }
   }
 
+  function resolveObdCandidate(code?: string) {
+    if (!obdCandidate || (code && !obdCodePattern.test(code))) return;
+    if (code) {
+      const start = obdCandidate.start + obdOffset.current;
+      const end = start + obdCandidate.fragment.length;
+      setText(text.slice(0, start) + code + text.slice(end));
+      obdOffset.current += code.length - obdCandidate.fragment.length;
+      setPreview(null);
+      notify(t("assistant.obdConfirmed", { code }));
+    }
+    setObdCandidates(obdCandidates.slice(1));
+    setObdCorrection(obdCandidates[1]?.suffix ?? "");
+  }
+
   async function extract(event: FormEvent) {
     event.preventDefault();
+    if (obdCandidate) return;
     setExtracting(true);
     try {
       const result = await api.extractionPreview(text);
@@ -207,20 +236,39 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
               <div><strong>{recording ? t("assistant.recording") : audioBlob ? t("assistant.audioReady") : t("assistant.voiceIntake")}</strong><small>{t("assistant.audioPrivacy")}</small></div>
             </div>
             <div className="recorder-actions">
-              {!recording ? <button type="button" className="record-button" onClick={() => void startRecording()}><Mic size={17} /> {t("assistant.start")}</button> : <button type="button" className="stop-button" onClick={stopRecording}><Square size={15} /> {t("assistant.stop")}</button>}
-              {!recording && <label className="ghost-button upload-button"><UploadCloud size={16} /> {t("assistant.chooseFile")}<input hidden type="file" accept="audio/webm,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/flac" onChange={(event) => { const file = event.target.files?.[0]; if (file) { setAudioBlob(file); setTranscription(null); } }} /></label>}
+              {!recording ? <button type="button" className="record-button" disabled={transcribing || extracting} onClick={() => void startRecording()}><Mic size={17} /> {t("assistant.start")}</button> : <button type="button" className="stop-button" onClick={stopRecording}><Square size={15} /> {t("assistant.stop")}</button>}
+              {!recording && <label className="ghost-button upload-button"><UploadCloud size={16} /> {t("assistant.chooseFile")}<input hidden type="file" disabled={transcribing || extracting} accept="audio/webm,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/flac" onChange={(event) => { const file = event.target.files?.[0]; if (file) { setAudioBlob(file); setTranscription(null); } }} /></label>}
             </div>
             {audioUrl && <audio className="audio-player" controls src={audioUrl} />}
-            {audioBlob && <button type="button" className="secondary-button full-button" disabled={transcribing} onClick={() => void transcribeRecording()}><AudioLines size={17} /> {transcribing ? t("assistant.transcribing") : t("assistant.transcribe")}</button>}
+            {audioBlob && <button type="button" className="secondary-button full-button" disabled={transcribing || extracting} onClick={() => void transcribeRecording()}><AudioLines size={17} /> {transcribing ? t("assistant.transcribing") : t("assistant.transcribe")}</button>}
             {transcription && <div className="transcription-meta">
               <span>{transcription.provider}</span>
               <span>{transcription.duration_seconds.toFixed(1)} s</span>
               <span>{t("assistant.transcriptionLanguage")}</span>
             </div>}
           </div>
+          {obdCandidate && <section className="voice-obd-review" aria-labelledby="voice-obd-review-title">
+            <h4 id="voice-obd-review-title">{t("assistant.obdReview")}</h4>
+            <p className="panel-copy">{t("assistant.obdReviewHelp")}</p>
+            <p className="voice-obd-candidate"><strong>{t("assistant.obdCandidate", { code: "?" + obdCandidate.suffix })}</strong> <span>{obdCandidate.fragment}</span></p>
+            <div className="voice-obd-fields">
+              <label><span id="voice-obd-prefix">{t("assistant.obdPrefix")}</span>
+                <select aria-labelledby="voice-obd-prefix" value={/^[PBCU]/.test(obdCorrection) ? obdCorrection[0] : ""} disabled={transcribing} onChange={(event) => setObdCorrection(event.target.value + obdCorrection.replace(/^[PBCU]/, ""))}>
+                  <option value="">{t("common.select")}</option>
+                  {["P", "B", "C", "U"].map((prefix) => <option key={prefix} value={prefix}>{prefix}</option>)}
+                </select>
+              </label>
+              <label>{t("assistant.obdCorrection")}<input autoComplete="off" spellCheck={false} maxLength={5} value={obdCorrection} disabled={transcribing} onChange={(event) => setObdCorrection(event.target.value.toUpperCase())} /></label>
+            </div>
+            <div className="voice-obd-actions">
+              <button className="secondary-button" type="button" disabled={transcribing || !obdCodePattern.test(obdCorrection)} onClick={() => resolveObdCandidate(obdCorrection)}>{t("assistant.obdConfirm")}</button>
+              <button className="ghost-button" type="button" disabled={transcribing} onClick={() => resolveObdCandidate()}>{t("assistant.obdSkip")}</button>
+            </div>
+          </section>}
           <form onSubmit={extract}>
-            <label>{t("assistant.text")}<textarea rows={9} required minLength={5} value={text} onChange={(event) => setText(event.target.value)} placeholder={t("assistant.textPlaceholder")} /></label>
-            <button className="primary-button full-button" disabled={extracting}><Sparkles size={17} /> {extracting ? t("assistant.analyzing") : t("assistant.analyze")}</button>
+            <label>{t("assistant.text")}<textarea rows={9} required minLength={5} readOnly={Boolean(obdCandidate)} value={text} onChange={(event) => setText(event.target.value)} placeholder={t("assistant.textPlaceholder")} /></label>
+            {obdCandidate && <p className="panel-copy">{t("assistant.obdReviewPending")}</p>}
+            <button className="primary-button full-button" disabled={extracting || transcribing || Boolean(obdCandidate)}><Sparkles size={17} /> {extracting ? t("assistant.analyzing") : t("assistant.analyze")}</button>
           </form>
         </article>
 

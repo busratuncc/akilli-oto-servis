@@ -833,6 +833,12 @@ class EvaluationSummary(BaseModel):
     latest_run_at: datetime | None
 
 
+class TranscriptionObdCandidate(BaseModel):
+    start: int = Field(ge=0)
+    fragment: str
+    suffix: str = Field(pattern=r"^[0-3][0-9A-F]{3}$")
+
+
 class TranscriptionResponse(BaseModel):
     transcript: str
     language: str
@@ -840,6 +846,7 @@ class TranscriptionResponse(BaseModel):
     duration_seconds: float = Field(ge=0)
     provider: str
     audio_retained: bool
+    obd_candidates: list[TranscriptionObdCandidate] = Field(default_factory=list)
 
 
 class AIRuntimeStatus(BaseModel):

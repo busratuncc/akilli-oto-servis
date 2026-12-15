@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import access, financial_pdf, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
+from app import access, financial_pdf, obd, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 from app.date_range import DateRange, read_date_range
@@ -2949,6 +2949,12 @@ async def transcribe_audio(
             duration_seconds=result.duration_seconds,
             provider=result.provider,
             audio_retained=retain_audio,
+            obd_candidates=[
+                schemas.TranscriptionObdCandidate(
+                    start=item.start, fragment=result.text[item.start:item.end], suffix=item.suffix,
+                )
+                for item in obd.unresolved_codes(result.text)
+            ],
         )
     except ml.TranscriptionUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
