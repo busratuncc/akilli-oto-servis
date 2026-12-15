@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -326,7 +326,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
       </button>;
     })}{visibleEstimates.length === 0 && <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.empty")}</p><small>{t("estimate.emptyHelp")}</small></div>}</div>}</div>
 
-      <aside className="panel estimate-detail">{!selected ? <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.select")}</p></div> : <>
+      <aside className="panel estimate-detail">{!selected ? <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.select")}</p></div> : <Fragment key={selected.id}>
         <div className="detail-head">
           <div><span className="section-kicker">{selected.estimate_number}</span><h3>{formatCurrency(invoice?.total_amount ?? selected.revised_total, language, selected.currency)}</h3></div>
           {invoice ? <span className="estimate-invoice-label"><ReceiptText size={15} aria-hidden="true" />{t(`estimate.status.${selected.status}`)}</span>
@@ -365,7 +365,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
           </button>}
           {!shareLink && <small>{t("estimate.openCustomerPageHelp")}</small>}
         </div>}
-        <PdfDownloadButton key={selected.id} loadPdf={(language) => api.financialPdf("estimates", selected.id, language)} fullWidth />
+        <PdfDownloadButton loadPdf={(language) => api.financialPdf("estimates", selected.id, language)} fullWidth />
         {selected.notes && <div className="estimate-note">{selected.notes}</div>}{selected.response_note && <div className="estimate-response"><strong>{t("estimate.customerNote")}</strong><p>{selected.response_note}</p></div>}
         {shareLink && <div className="share-link-box"><span><Link2 size={16} /> {t("estimate.oneTimeLink")}</span><input readOnly value={shareLink} /><button className="secondary-button" onClick={() => void copyLink()}><ClipboardCopy size={16} /> {t("estimate.copy")}</button><small>{t("estimate.linkSecurity")}</small></div>}
         {["draft", "sent", "rejected", "expired"].includes(selected.status) && <button className="primary-button full-button" disabled={saving} onClick={() => void sendEstimate(selected.id)}><Send size={16} /> {selected.status === "sent" ? t("estimate.renewLink") : t("estimate.sendApproval")}</button>}
@@ -388,9 +388,9 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
           <VatBreakdown groups={selected.revised_tax_breakdown} />
           <span>{t("extra.revisedTotal")}<strong>{formatCurrency(selected.revised_total, language)}</strong></span>
         </div>}
-        <EstimateExtraControls key={selected.id} estimate={selected} parts={parts} canRefund={canCollect} busy={saving} onChange={(updated) => {
+        <EstimateExtraControls estimate={selected} parts={parts} canRefund={canCollect} busy={saving} onChange={(updated) => {
           setEstimates((current) => current.map((item) => item.id === updated.id ? updated : item));
         }} />
-      </>}</aside></section>
+      </Fragment>}</aside></section>
   </div>;
 }
