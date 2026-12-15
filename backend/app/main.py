@@ -2953,7 +2953,7 @@ async def transcribe_audio(
                 schemas.TranscriptionObdCandidate(
                     start=item.start, fragment=result.text[item.start:item.end], suffix=item.suffix,
                 )
-                for item in obd.unresolved_codes(result.text)
+                for item in obd.unresolved_codes(result.text, isolated=True)
             ],
         )
     except ml.TranscriptionUnavailableError as exc:

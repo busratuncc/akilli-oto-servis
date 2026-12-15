@@ -125,3 +125,75 @@ def test_obd_retry_requires_an_unambiguous_prefix_with_the_same_digits(monkeypat
 
     assert ml._transcript_with_obd_codes(Path("recording.wav"), model, [segment]) == f"Araç sesi, {expected} arıza kodu var."
 
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Bu 0-1-0-0.", ("0100", True)),
+    ("0, 1, 0, 0.", ("0100", False)),
+    ("85.000 kilometrede.", None),
+    ("0500 lira.", None),
+])
+def test_isolated_voice_code_candidates(text, expected) -> None:
+    candidates = obd.unresolved_codes(text, isolated=True)
+    assert [(item.suffix, item.has_unclear_prefix) for item in candidates] == ([expected] if expected else [])
+
+
+@pytest.mark.parametrize(("prefix", "letter_score", "expected"), [
+    ("bu ", True, "U0100"),
+    ("bu ", False, "bu 0-1-0-0"),
+    ("", True, "0-1-0-0"),
+])
+def test_obd_retry_can_recover_a_spoken_u_without_guessing_a_missing_letter(monkeypatch, prefix, letter_score, expected) -> None:
+    from faster_whisper import audio
+
+    audio_samples = [0] * 64000
+    monkeypatch.setattr(audio, "decode_audio", lambda *_args, **_kwargs: audio_samples)
+    checked = []
+
+    def score(_model, samples, start, end):
+        checked.append((samples is audio_samples, start, end))
+        return letter_score
+
+    monkeypatch.setattr(ml, "_sounds_like_standalone_u", score)
+    model = SimpleNamespace(transcribe=lambda *_args, **_kwargs: ([SimpleNamespace(text="0-1-0-0")], None))
+    parts = [" Arıza", " kodu"] + ([" bu"] if prefix else []) + [" 0-1-0-0."]
+    words = [SimpleNamespace(word=part, start=index * 0.2, end=(index + 1) * 0.2)
+             for index, part in enumerate(parts)]
+    segment = SimpleNamespace(text="".join(item.word for item in words), start=0, end=2, words=words)
+    transcript = ml._transcript_with_obd_codes(Path("recording.wav"), model, [segment])
+    assert transcript == f"Arıza kodu {expected}."
+    assert len(checked) == bool(prefix)
+    if checked:
+        uses_original_audio, start, end = checked[0]
+        assert uses_original_audio and start == pytest.approx(0.4) and end == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize(("second_margin", "expected"), [(1.2, True), (0.2, False), (float("nan"), False)])
+def test_letter_scoring_requires_a_margin_in_two_windows(monkeypatch, second_margin, expected) -> None:
+    import numpy as np
+    from faster_whisper import tokenizer
+
+    tokens = {word: index for index, word in enumerate(("U", "O", "A", "E", "İ", "P", "B", "C", "Bu", "bu"))}
+    monkeypatch.setattr(tokenizer, "Tokenizer", lambda *_args, **_kwargs: SimpleNamespace(
+        encode=lambda value: [tokens.get(value.strip(), 77)],
+        sot_prev=78, sot_sequence=(79,), no_timestamps=80,
+    ))
+    scores = iter((1.4, second_margin))
+    seen = []
+
+    def generate(_encoded, _prompts, **_options):
+        result = np.zeros((2, 10))
+        result[0, 0] = next(scores)
+        seen.append(result)
+        return [SimpleNamespace(logits=[result])]
+
+    def features(_clip):
+        return np.zeros((2, 4))
+
+    features.nb_max_frames = 4
+    model = SimpleNamespace(
+        hf_tokenizer=None, model=SimpleNamespace(is_multilingual=True, generate=generate),
+        feature_extractor=features, encode=lambda value: value,
+    )
+    assert ml._sounds_like_standalone_u(model, np.zeros(16000), 0.2, 0.4) is expected
+    assert len(seen) == 2
+

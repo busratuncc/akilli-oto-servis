@@ -23,6 +23,8 @@ OBD_RETRY_PROMPT = "Arıza kodları harf ve rakamlarla okunur. P 0 1 0 2, B 1 2 
 OBD_RETRY_SAMPLE_RATE = 16000
 OBD_RETRY_MAX_CLIPS = 3
 OBD_RETRY_MAX_SECONDS = 12
+OBD_LETTER_PROMPT = "Harfler: U, O, A, E, İ, P, B, C."
+OBD_LETTER_MIN_LOGIT_MARGIN = 0.8  # Require this margin in both audio windows.
 
 
 class TranscriptionUnavailableError(RuntimeError):
@@ -148,12 +150,12 @@ def _get_whisper_model():
     return _whisper_model
 
 
-def _obd_clip_bounds(segment, text: str, candidate: obd.UnresolvedCode) -> tuple[float, float]:
+def _obd_clip_bounds(segment, text: str, candidate: obd.UnresolvedCode) -> tuple[float, float, float | None]:
     # Whisper can put an entire sentence in one segment. Locate the digits more precisely.
     words = segment.words or []
     aligned_text = "".join(word.word for word in words)
     if not words or aligned_text.strip() != text:
-        return segment.start, segment.end
+        return segment.start, segment.end, None
     offset = len(aligned_text) - len(aligned_text.lstrip())
     cursor = 0
     covered = []
@@ -163,8 +165,44 @@ def _obd_clip_bounds(segment, text: str, candidate: obd.UnresolvedCode) -> tuple
             covered.append(word)
         cursor = next_cursor
     if not covered:
-        return segment.start, segment.end
-    return covered[0].start, covered[-1].end
+        return segment.start, segment.end, None
+    return covered[0].start, covered[-1].end, covered[0].end
+
+
+def _sounds_like_standalone_u(model, audio, start: float, end: float) -> bool:
+    import numpy as np
+    from faster_whisper.audio import pad_or_trim
+    from faster_whisper.tokenizer import Tokenizer
+
+    if not 0.07 <= end - start <= 0.45:
+        return False
+    tokenizer = Tokenizer(model.hf_tokenizer, model.model.is_multilingual, task="transcribe", language="tr")
+    prompt = [
+        tokenizer.sot_prev, *tokenizer.encode(" " + OBD_LETTER_PROMPT),
+        *tokenizer.sot_sequence, tokenizer.no_timestamps,
+    ]
+    u_token, = tokenizer.encode(" U")
+    competing_tokens = [tokenizer.encode(" " + word)[0] for word in ("O", "A", "E", "İ", "P", "B", "C", "Bu", "bu")]
+    for padding in (0, 0.03):
+        first_sample = max(0, int((start - padding) * OBD_RETRY_SAMPLE_RATE))
+        last_sample = int((end + padding) * OBD_RETRY_SAMPLE_RATE)
+        # Keep the prefix separate from both the cue and the spoken digits.
+        clip = np.pad(audio[first_sample:last_sample], (3200, 4800))
+        mel = pad_or_trim(model.feature_extractor(clip), model.feature_extractor.nb_max_frames)
+        encoded = model.encode(mel)
+        result = model.model.generate(
+            encoded, [prompt], beam_size=1, max_length=len(prompt) + 1, return_logits_vocab=True,
+        )[0]
+        logits = np.asarray(result.logits[0])
+        if logits.ndim == 2:
+            logits = logits[0]
+        if logits.ndim != 1:
+            return False
+        competitors = logits[competing_tokens]
+        margin = logits[u_token] - np.max(competitors)
+        if not np.isfinite(margin) or margin < OBD_LETTER_MIN_LOGIT_MARGIN:
+            return False
+    return True
 
 
 def _transcript_with_obd_codes(path: Path, model, segments) -> str:
@@ -176,10 +214,10 @@ def _transcript_with_obd_codes(path: Path, model, segments) -> str:
     transcript = []
     for segment in segments:
         original = text = segment.text.strip()
-        for candidate in reversed(obd.unresolved_codes(text)):
+        for candidate in reversed(obd.unresolved_codes(text, isolated=len(segments) == 1)):
             if audio_unavailable or retries >= OBD_RETRY_MAX_CLIPS:
                 break
-            first, last = _obd_clip_bounds(segment, original, candidate)
+            first, last, first_word_end = _obd_clip_bounds(segment, original, candidate)
             if not 0 < last - first <= OBD_RETRY_MAX_SECONDS:
                 continue
             retries += 1
@@ -194,6 +232,14 @@ def _transcript_with_obd_codes(path: Path, model, segments) -> str:
                 )
                 recognized_codes = obd.extract_codes(" ".join(item.text for item in retry_segments))
                 matching = {code for code in recognized_codes if code[1:] == candidate.suffix}
+                if (
+                    not matching
+                    and first_word_end is not None
+                    and candidate.has_unclear_prefix
+                    and re.match(r"bu\b", original[candidate.start:candidate.end], flags=re.IGNORECASE)
+                    and _sounds_like_standalone_u(model, audio, first, first_word_end)
+                ):
+                    matching.add("U" + candidate.suffix)
                 if len(matching) == 1:
                     code = matching.pop()
                     text = text[:candidate.start] + code + text[candidate.end:]
