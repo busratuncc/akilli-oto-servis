@@ -55,6 +55,7 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const obdCandidate = obdCandidates[0];
+  const obdCandidateCount = transcription?.obd_candidates?.length ?? 0;
 
   useEffect(() => {
     void api.aiStatus().then(setRuntime).catch(() => undefined);
@@ -249,6 +250,10 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
           </div>
           {obdCandidate && <section className="voice-obd-review" aria-labelledby="voice-obd-review-title">
             <h4 id="voice-obd-review-title">{t("assistant.obdReview")}</h4>
+            {obdCandidateCount > 1 && <p className="panel-copy" role="status">{t("assistant.obdReviewProgress", {
+              current: obdCandidateCount - obdCandidates.length + 1,
+              total: obdCandidateCount,
+            })}</p>}
             <p className="panel-copy">{t("assistant.obdReviewHelp")}</p>
             <p className="voice-obd-candidate"><strong>{t("assistant.obdCandidate", { code: "?" + obdCandidate.suffix })}</strong> <span>{obdCandidate.fragment}</span></p>
             <div className="voice-obd-fields">

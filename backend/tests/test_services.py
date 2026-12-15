@@ -94,7 +94,7 @@ def test_preserves_the_obd_candidate_for_manual_confirmation(text, expected) -> 
 
 
 def test_transcription_response_marks_only_unresolved_codes(clients, monkeypatch) -> None:
-    transcript = "🚗 Arıza kodu bu 0-1-0-0. Motor arıza kodu P0299."
+    transcript = "🚗 Arıza kodları bu 0-1-0-0 ve 0-4-2-0. Motor arıza kodu P0299."
     monkeypatch.setattr(main.ml, "transcribe_audio", lambda _: ml.TranscriptionResult(
         text=transcript, language="tr", language_probability=1, duration_seconds=4, provider="test",
     ))
@@ -104,8 +104,35 @@ def test_transcription_response_marks_only_unresolved_codes(clients, monkeypatch
     assert response.status_code == 200, response.text
     assert response.json()["obd_candidates"] == [
         {"start": transcript.index("bu 0"), "fragment": "bu 0-1-0-0", "suffix": "0100"},
+        {"start": transcript.index("0-4"), "fragment": "0-4-2-0", "suffix": "0420"},
     ]
     assert extract_preview(transcript).dtc_codes == ["P0299"]
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Arıza kodları P0299 ve o,0,1,0,0.", [("0100", "o,0,1,0,0")]),
+    ("Arıza kodları 0, 2, 9, 9 ve bu 0, 1, 0, 0.", [("0299", "0, 2, 9, 9"), ("0100", "bu 0, 1, 0, 0")]),
+    ("P0299; 0-1-0-0, C0040 ve bu 0-1-0-0.", [("0100", "0-1-0-0"), ("0100", "bu 0-1-0-0")]),
+    ("Arıza kodları 0299, 0100, 0420.", [("0299", "0299"), ("0100", "0100"), ("0420", "0420")]),
+    ("Arıza kodları P,0,2,9,9, 0,1,0,0.", [("0100", "0,1,0,0")]),
+    ("Arıza kodu bu 0100 arıza kodu var.", [("0100", "bu 0100")]),
+    ("P0299 ve 1200 km kaldı.", []),
+    ("Arıza kodu 0-0-2-9-9. Araç 85.000 kilometrede.", []),
+])
+def test_multiple_obd_candidates_follow_diagnostic_lists(text, expected) -> None:
+    matches = obd.unresolved_codes(text, isolated=True)
+    assert [(item.suffix, text[item.start:item.end]) for item in matches] == expected
+    assert [item.start for item in matches] == sorted({item.start for item in matches})
+
+
+def test_code_list_continues_across_whisper_segments(monkeypatch) -> None:
+    from faster_whisper import audio
+
+    monkeypatch.setattr(audio, "decode_audio", lambda *_args, **_kwargs: [0] * 80000)
+    model = SimpleNamespace(transcribe=lambda *_args, **_kwargs: ([SimpleNamespace(text="U 0 1 0 0")], None))
+    first = SimpleNamespace(text="Arıza kodları P,0,2,9,9 ve", start=0, end=2, words=[])
+    second = SimpleNamespace(text="bu 0, 1, 0, 0.", start=2, end=4, words=[])
+    assert ml._transcript_with_obd_codes(Path("recording.wav"), model, [first, second]) == "Arıza kodları P0299 ve U0100."
 
 
 @pytest.mark.parametrize(("retry_text", "expected"), [

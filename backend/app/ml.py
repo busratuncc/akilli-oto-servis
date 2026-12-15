@@ -21,7 +21,7 @@ _embedding_lock = threading.Lock()
 _whisper_lock = threading.Lock()
 OBD_RETRY_PROMPT = "Arıza kodları harf ve rakamlarla okunur. P 0 1 0 2, B 1 2 3 4, C 0 0 4 0, U 0 1 0 0."
 OBD_RETRY_SAMPLE_RATE = 16000
-OBD_RETRY_MAX_CLIPS = 3
+OBD_RETRY_MAX_CLIPS = 8
 OBD_RETRY_MAX_SECONDS = 12
 OBD_LETTER_PROMPT = "Harfler: U, O, A, E, İ, P, B, C."
 OBD_LETTER_MIN_LOGIT_MARGIN = 0.8  # Require this margin in both audio windows.
@@ -205,49 +205,72 @@ def _sounds_like_standalone_u(model, audio, start: float, end: float) -> bool:
     return True
 
 
+def _retry_obd_code(model, audio, first, last, candidate, *, lead, tail) -> set[str]:
+    start = max(0, int((first - lead) * OBD_RETRY_SAMPLE_RATE))
+    end = int((last + tail) * OBD_RETRY_SAMPLE_RATE)
+    segments, _ = model.transcribe(
+        audio[start:end], language="tr", beam_size=5, vad_filter=False,
+        condition_on_previous_text=False, initial_prompt=OBD_RETRY_PROMPT,
+    )
+    return {code for code in obd.extract_codes(" ".join(item.text for item in segments)) if code[1:] == candidate.suffix}
+
+
 def _transcript_with_obd_codes(path: Path, model, segments) -> str:
     from faster_whisper.audio import decode_audio
 
     audio = None
     audio_unavailable = False
     retries = 0
-    transcript = []
+    # Keep one transcript in reading order so a list can continue across a Whisper segment boundary.
+    ranges = []
+    offset = 0
     for segment in segments:
-        original = text = segment.text.strip()
-        for candidate in reversed(obd.unresolved_codes(text, isolated=len(segments) == 1)):
-            if audio_unavailable or retries >= OBD_RETRY_MAX_CLIPS:
-                break
-            first, last, first_word_end = _obd_clip_bounds(segment, original, candidate)
-            if not 0 < last - first <= OBD_RETRY_MAX_SECONDS:
-                continue
-            retries += 1
-            try:
-                if audio is None:
-                    audio = decode_audio(str(path), sampling_rate=OBD_RETRY_SAMPLE_RATE)
-                start = max(0, int((first - 0.75) * OBD_RETRY_SAMPLE_RATE))
-                end = int((last + 0.45) * OBD_RETRY_SAMPLE_RATE)
-                retry_segments, _ = model.transcribe(
-                    audio[start:end], language="tr", beam_size=5, vad_filter=False,
-                    condition_on_previous_text=False, initial_prompt=OBD_RETRY_PROMPT,
-                )
-                recognized_codes = obd.extract_codes(" ".join(item.text for item in retry_segments))
-                matching = {code for code in recognized_codes if code[1:] == candidate.suffix}
-                if (
-                    not matching
-                    and first_word_end is not None
-                    and candidate.has_unclear_prefix
-                    and re.match(r"bu\b", original[candidate.start:candidate.end], flags=re.IGNORECASE)
-                    and _sounds_like_standalone_u(model, audio, first, first_word_end)
-                ):
-                    matching.add("U" + candidate.suffix)
-                if len(matching) == 1:
-                    code = matching.pop()
-                    text = text[:candidate.start] + code + text[candidate.end:]
-            except Exception:
-                audio_unavailable = audio is None
-                logger.warning("Arıza kodu için kısa ses bölümü çözümlenemedi", exc_info=True)
-        transcript.append(text)
-    return obd.normalize_codes(" ".join(transcript).strip())
+        original = segment.text.strip()
+        if original:
+            ranges.append((offset, offset + len(original), segment, original))
+            offset += len(original) + 1
+    transcript = " ".join(original for _, _, _, original in ranges)
+    segment_index = len(ranges) - 1
+
+    for candidate in reversed(obd.unresolved_codes(transcript, isolated=True)):
+        if audio_unavailable or retries >= OBD_RETRY_MAX_CLIPS:
+            break
+        # Each fragment has its own audio window. Cross-segment fragments stay available for review.
+        while candidate.start < ranges[segment_index][0]:
+            segment_index -= 1
+        start, end, segment, original = ranges[segment_index]
+        if candidate.end > end:
+            continue
+        local = obd.UnresolvedCode(
+            candidate.start - start, candidate.end - start, candidate.suffix, candidate.has_unclear_prefix,
+        )
+        first, last, first_word_end = _obd_clip_bounds(segment, original, local)
+        if not 0 < last - first <= OBD_RETRY_MAX_SECONDS:
+            continue
+        retries += 1
+        try:
+            if audio is None:
+                audio = decode_audio(str(path), sampling_rate=OBD_RETRY_SAMPLE_RATE)
+            matching = _retry_obd_code(model, audio, first, last, candidate, lead=0.75, tail=0.45)
+            if not matching and not candidate.has_unclear_prefix and retries < OBD_RETRY_MAX_CLIPS:
+                # If the first word was dropped, give the preceding letter more room and trim the next code.
+                matching = _retry_obd_code(model, audio, first, last, candidate, lead=1.15, tail=0.15)
+                retries += 1
+            if (
+                not matching
+                and first_word_end is not None
+                and candidate.has_unclear_prefix
+                and re.match(r"(?:bu|o)\b", original[local.start:local.end], flags=re.IGNORECASE)
+                and _sounds_like_standalone_u(model, audio, first, first_word_end)
+            ):
+                matching.add("U" + candidate.suffix)
+            if len(matching) == 1:
+                code = matching.pop()
+                transcript = transcript[:candidate.start] + code + transcript[candidate.end:]
+        except Exception:
+            audio_unavailable = audio is None
+            logger.warning("Arıza kodu için kısa ses bölümü çözümlenemedi", exc_info=True)
+    return obd.normalize_codes(transcript)
 
 
 def transcribe_audio(path: Path) -> TranscriptionResult:
