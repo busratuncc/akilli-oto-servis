@@ -48,6 +48,13 @@ def history(shop, item):
     return checked(shop.get("/api/inventory/movements", params={"part_id": item["id"]}))
 
 
+def csv_totals(rows):
+    return {
+        row["unit"]: [Decimal(row[field]) for field in ("total_incoming", "total_outgoing", "total_reserved", "total_returned")]
+        for row in rows if row["row_type"] == "summary"
+    }
+
+
 def test_approval_reserves_once_blocks_other_stock_uses_and_cancel_releases(clients):
     shop, other = clients
     vehicle = create_vehicle(shop, "RSV-01")
@@ -188,7 +195,10 @@ def test_stock_movement_filters_and_csv_use_the_same_istanbul_dates_and_order(cl
     assert response.headers["content-disposition"] == 'attachment; filename="stok-hareketleri.csv"'
     assert response.headers["cache-control"] == "private, no-store"
     assert response.content.startswith(b"\xef\xbb\xbf")
-    exported = list(DictReader(StringIO(response.content.decode("utf-8-sig"))))
+    csv_rows = list(DictReader(StringIO(response.content.decode("utf-8-sig"))))
+    assert [row["row_type"] for row in csv_rows] == ["movement", "movement", "summary"]
+    assert csv_totals(csv_rows) == {"piece": [0, 0, 0, 2]}
+    exported = [row for row in csv_rows if row["row_type"] == "movement"]
     assert len(exported) == 2
     assert exported[-1]["date_istanbul"] == "2026-12-15T00:00:00+03:00"
     assert all(row["sku"] == item["sku"] and row["work_order"] == f"SE-{order['id'][:6].upper()}" for row in exported)
@@ -200,8 +210,10 @@ def test_stock_movement_filters_and_csv_use_the_same_istanbul_dates_and_order(cl
     assert {row["part_id"] for row in overview["items"]} == {item["id"], unrelated_part["id"]}
     assert all(row["work_order_id"] == order["id"] for row in overview["items"])
     overview_csv = list(DictReader(StringIO(shop.get(export, params=across_parts).content.decode("utf-8-sig"))))
-    assert {row["sku"] for row in overview_csv} == {item["sku"], unrelated_part["sku"]}
-    assert len(overview_csv) == len(overview["items"])
+    overview_movements = [row for row in overview_csv if row["row_type"] == "movement"]
+    assert {row["sku"] for row in overview_movements} == {item["sku"], unrelated_part["sku"]}
+    assert len(overview_movements) == len(overview["items"])
+    assert csv_totals(overview_csv) == {"piece": [0, 0, 0, 5]}
     assert checked(other.get(f"{base}/page", params=across_parts))["items"] == []
     assert not list(DictReader(StringIO(other.get(export, params=across_parts).content.decode("utf-8-sig"))))
 
@@ -287,8 +299,18 @@ def test_stock_movement_totals_separate_units_and_movement_types(clients):
         "piece": [14, 2, 5, 5],
         "liter": [Decimal("8.5"), Decimal("3.75"), Decimal("2.5"), Decimal("2.5")],
     }
+    csv_rows = list(DictReader(StringIO(shop.get(f"{base}/export.csv").content.decode("utf-8-sig"))))
+    assert csv_totals(csv_rows) == {
+        row["unit"]: [Decimal(row[field]) for field in ("incoming", "outgoing", "reserved", "returned")]
+        for row in page["totals"]
+    }
+    assert [row["unit"] for row in csv_rows[-2:]] == ["liter", "piece"]
+    assert all(not row["sku"] for row in csv_rows[-2:])
     empty = checked(shop.get(f"{base}/page", params={"part_id": item["id"], "start_date": "2999-12-31"}))
     assert empty["totals"] == []
+    assert not list(DictReader(StringIO(shop.get(f"{base}/export.csv", params={
+        "part_id": item["id"], "start_date": "2999-12-31",
+    }).content.decode("utf-8-sig"))))
     pdf = "\n".join(pdf_pages(shop.get(f"{base}/export.pdf?language=en"), "stok-hareketleri"))
     assert all(value in pdf for value in ("Movement summary", "Total in", "Total out", "14.00", "8.50", "3.75", "5.00", "litres", "pcs"))
 

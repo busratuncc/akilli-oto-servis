@@ -14,6 +14,7 @@ from app.csv_export import csv_cell
 from app.date_range import DateRange
 
 SummaryBucket = Literal["incoming", "outgoing", "reserved", "returned"]
+TotalsByUnit = dict[str, dict[SummaryBucket, Decimal]]
 SUMMARY_BUCKETS: dict[str, SummaryBucket] = {
     "initial": "incoming",
     "stock_in": "incoming",
@@ -93,34 +94,66 @@ def read_all(db: Session, owner_id: UUID, filters: StockHistoryFilter) -> list[s
 
 
 def summarize(rows: Iterable[tuple[str, str, str | None, Decimal]]) -> list[schemas.StockMovementTotals]:
-    totals: dict[str, dict[SummaryBucket, Decimal]] = {}
+    totals: TotalsByUnit = {}
     for unit, movement_type, reference_type, quantity in rows:
-        kind = "invoice_refund" if reference_type == "invoice_refund" else movement_type
-        bucket = SUMMARY_BUCKETS[kind]
-        by_unit = totals.setdefault(unit, {})
-        by_unit[bucket] = by_unit.get(bucket, Decimal("0")) + abs(quantity)
+        _add_to_totals(totals, unit, _movement_kind(movement_type, reference_type), quantity)
+    return _totals_by_unit(totals)
+
+
+def _movement_kind(movement_type: str, reference_type: str | None) -> str:
+    return "invoice_refund" if reference_type == "invoice_refund" else movement_type
+
+
+def _add_to_totals(totals: TotalsByUnit, unit: str, kind: str, quantity: Decimal) -> None:
+    bucket = SUMMARY_BUCKETS[kind]
+    by_unit = totals.setdefault(unit, {})
+    by_unit[bucket] = by_unit.get(bucket, Decimal("0")) + abs(quantity)
+
+
+def _totals_by_unit(totals: TotalsByUnit) -> list[schemas.StockMovementTotals]:
     return [schemas.StockMovementTotals(unit=unit, **amounts) for unit, amounts in sorted(totals.items())]
 
 
 def export_csv(db: Session, owner_id: UUID, filters: StockHistoryFilter) -> Iterator[str]:
     output = io.StringIO(newline="")
-    writer = csv.writer(output)
-    writer.writerow([
+    writer = csv.DictWriter(output, fieldnames=[
         "date_istanbul", "sku", "part_name", "movement_type", "quantity_delta", "unit", "on_hand_after",
-        "work_order", "reference_number", "notes",
+        "work_order", "reference_number", "notes", "row_type", "total_incoming", "total_outgoing", "total_reserved", "total_returned",
     ])
+    writer.writeheader()
     yield "\ufeff" + output.getvalue()
     output.seek(0)
     output.truncate(0)
+    totals: TotalsByUnit = {}
     rows = db.execute(filters.query(owner_id).execution_options(yield_per=500))
     for batch in rows.partitions():
         for movement, order_id, number, sku, name, unit in batch:
-            movement_type = "invoice_refund" if movement.reference_type == "invoice_refund" else movement.movement_type
-            writer.writerow([
-                schemas.to_utc(movement.created_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(),
-                csv_cell(sku), csv_cell(name), movement_type, movement.quantity_delta, csv_cell(unit), movement.balance_after,
-                f"SE-{order_id.hex[:6].upper()}" if order_id else None, csv_cell(number), csv_cell(movement.notes),
-            ])
+            kind = _movement_kind(movement.movement_type, movement.reference_type)
+            _add_to_totals(totals, unit, kind, movement.quantity_delta)
+            writer.writerow({
+                "date_istanbul": schemas.to_utc(movement.created_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(),
+                "sku": csv_cell(sku),
+                "part_name": csv_cell(name),
+                "movement_type": kind,
+                "quantity_delta": movement.quantity_delta,
+                "unit": csv_cell(unit),
+                "on_hand_after": movement.balance_after,
+                "work_order": f"SE-{order_id.hex[:6].upper()}" if order_id else None,
+                "reference_number": csv_cell(number),
+                "notes": csv_cell(movement.notes),
+                "row_type": "movement",
+            })
         yield output.getvalue()
         output.seek(0)
         output.truncate(0)
+    for total in _totals_by_unit(totals):
+        writer.writerow({
+            "unit": csv_cell(total.unit),
+            "row_type": "summary",
+            "total_incoming": total.incoming,
+            "total_outgoing": total.outgoing,
+            "total_reserved": total.reserved,
+            "total_returned": total.returned,
+        })
+    if totals:
+        yield output.getvalue()
