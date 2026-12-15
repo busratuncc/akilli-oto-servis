@@ -5,9 +5,8 @@ from dataclasses import dataclass
 from sqlalchemy import Select, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import ml, models, schemas
+from app import ml, models, obd, schemas
 
-DTC_PATTERN = re.compile(r"\b[PBCU][0-3][0-9A-F]{3}\b", re.IGNORECASE)
 KM_MILEAGE_PATTERN = re.compile(
     r"\b(?:(?P<thousands>\d{1,4})\s+bin(?:\s+(?P<remainder>\d{1,3}))?"
     r"|(?P<digits>\d{1,3}(?:[.\s]\d{3})+|\d{1,7}))"
@@ -124,7 +123,7 @@ def _extract_actions(text: str) -> list[str]:
 
 
 def extract_preview(text: str) -> schemas.ExtractionPreview:
-    dtc_codes = sorted({match.upper() for match in DTC_PATTERN.findall(text)})
+    dtc_codes = sorted(obd.extract_codes(text))
     mileage = extract_mileage(text)
     symptoms = extract_symptoms(text)
     actions = _extract_actions(text)

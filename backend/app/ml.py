@@ -6,6 +6,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from app import obd
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -18,6 +19,10 @@ _embedding_error: str | None = None
 _whisper_error: str | None = None
 _embedding_lock = threading.Lock()
 _whisper_lock = threading.Lock()
+OBD_RETRY_PROMPT = "Arıza kodları harf ve rakamlarla okunur. P 0 1 0 2, B 1 2 3 4, C 0 0 4 0, U 0 1 0 0."
+OBD_RETRY_SAMPLE_RATE = 16000
+OBD_RETRY_MAX_CLIPS = 3
+OBD_RETRY_MAX_SECONDS = 12
 
 
 class TranscriptionUnavailableError(RuntimeError):
@@ -143,6 +148,62 @@ def _get_whisper_model():
     return _whisper_model
 
 
+def _obd_clip_bounds(segment, text: str, candidate: obd.UnresolvedCode) -> tuple[float, float]:
+    # Whisper can put an entire sentence in one segment. Locate the digits more precisely.
+    words = segment.words or []
+    aligned_text = "".join(word.word for word in words)
+    if not words or aligned_text.strip() != text:
+        return segment.start, segment.end
+    offset = len(aligned_text) - len(aligned_text.lstrip())
+    cursor = 0
+    covered = []
+    for word in words:
+        next_cursor = cursor + len(word.word)
+        if cursor < candidate.end + offset and next_cursor > candidate.start + offset:
+            covered.append(word)
+        cursor = next_cursor
+    if not covered:
+        return segment.start, segment.end
+    return covered[0].start, covered[-1].end
+
+
+def _transcript_with_obd_codes(path: Path, model, segments) -> str:
+    from faster_whisper.audio import decode_audio
+
+    audio = None
+    audio_unavailable = False
+    retries = 0
+    transcript = []
+    for segment in segments:
+        original = text = segment.text.strip()
+        for candidate in reversed(obd.unresolved_codes(text)):
+            if audio_unavailable or retries >= OBD_RETRY_MAX_CLIPS:
+                break
+            first, last = _obd_clip_bounds(segment, original, candidate)
+            if not 0 < last - first <= OBD_RETRY_MAX_SECONDS:
+                continue
+            retries += 1
+            try:
+                if audio is None:
+                    audio = decode_audio(str(path), sampling_rate=OBD_RETRY_SAMPLE_RATE)
+                start = max(0, int((first - 0.75) * OBD_RETRY_SAMPLE_RATE))
+                end = int((last + 0.45) * OBD_RETRY_SAMPLE_RATE)
+                retry_segments, _ = model.transcribe(
+                    audio[start:end], language="tr", beam_size=5, vad_filter=False,
+                    condition_on_previous_text=False, initial_prompt=OBD_RETRY_PROMPT,
+                )
+                recognized_codes = obd.extract_codes(" ".join(item.text for item in retry_segments))
+                matching = {code for code in recognized_codes if code[1:] == candidate.digits}
+                if len(matching) == 1:
+                    code = matching.pop()
+                    text = text[:candidate.start] + code + text[candidate.end:]
+            except Exception:
+                audio_unavailable = audio is None
+                logger.warning("Arıza kodu için kısa ses bölümü çözümlenemedi", exc_info=True)
+        transcript.append(text)
+    return obd.normalize_codes(" ".join(transcript).strip())
+
+
 def transcribe_audio(path: Path) -> TranscriptionResult:
     model = _get_whisper_model()
     try:
@@ -151,6 +212,7 @@ def transcribe_audio(path: Path) -> TranscriptionResult:
             language="tr",
             beam_size=5,
             vad_filter=True,
+            word_timestamps=True,
             condition_on_previous_text=False,
         )
         completed_segments = list(segments)
@@ -159,7 +221,7 @@ def transcribe_audio(path: Path) -> TranscriptionResult:
         _whisper_error = str(exc)
         raise TranscriptionUnavailableError("Ses dosyası çözümlenemedi.") from exc
 
-    transcript = " ".join(segment.text.strip() for segment in completed_segments).strip()
+    transcript = _transcript_with_obd_codes(path, model, completed_segments)
     duration = float(
         getattr(info, "duration", 0.0)
         or (completed_segments[-1].end if completed_segments else 0.0)

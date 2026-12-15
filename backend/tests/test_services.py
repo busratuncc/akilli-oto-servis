@@ -1,6 +1,10 @@
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 from pydantic import ValidationError
 
+from app import ml, obd, speech_evaluation
 from app.schemas import DtcCodeCreate
 from app.services import extract_preview
 
@@ -37,4 +41,53 @@ def test_accepts_hexadecimal_obd_codes() -> None:
 
     with pytest.raises(ValidationError):
         DtcCodeCreate(code="X1234")
+
+
+@pytest.mark.parametrize(("text", "codes"), [
+    ("Arıza kodu pe sıfır iki dokuz dokuz.", ["P0299"]),
+    ("P,0,2,9,9 ve B-1-2-3-4", ["B1234", "P0299"]),
+    ("P0-299, ce sıfır sıfır dört sıfır, u sıfır bir sıfır sıfır", ["C0040", "P0299", "U0100"]),
+    ("Arıza kodu PE SIFIR A SEKİZ SIFIR.", ["P0A80"]),
+    ("Arıza kodu 0-2-9-9, kilometre 85000.", []),
+    ("P,0,2,9,9,8 ve P 4 2 9 9.", []),
+])
+def test_recognizes_spelled_obd_codes(text, codes) -> None:
+    assert extract_preview(text).dtc_codes == codes
+
+
+def test_speech_evaluation_accepts_spelled_codes() -> None:
+    metrics = speech_evaluation.measure("Arıza kodu P0299", "Arıza kodu pe sıfır iki dokuz dokuz")
+    assert metrics["matched_codes"] == ["P0299"]
+    assert metrics["missing_codes"] == []
+
+
+@pytest.mark.parametrize("text", ["0-0-2-9-9 arıza kodu var.", "0.85.000 kilometrede."])
+def test_does_not_retry_a_non_code_number(text) -> None:
+    assert obd.unresolved_codes(text) == []
+
+
+def test_retry_includes_the_unrecognized_prefix_in_diagnostic_context() -> None:
+    text = "Arıza kodu bey 1-2-3-4."
+    candidate, = obd.unresolved_codes(text)
+    assert candidate.digits == "1234"
+    assert text[candidate.start:candidate.end] == "bey 1-2-3-4"
+    assert obd.extract_codes(text) == set()
+
+
+@pytest.mark.parametrize(("retry_text", "expected"), [
+    ("P 0 2 9 9", "P0299"),
+    ("P 0 4 2 0", "0-2-9-9"),
+    ("P 0 2 9 9 ve B 0 2 9 9", "0-2-9-9"),
+    ("sıfır iki dokuz dokuz", "0-2-9-9"),
+])
+def test_obd_retry_requires_an_unambiguous_prefix_with_the_same_digits(monkeypatch, retry_text, expected) -> None:
+    from faster_whisper import audio
+
+    monkeypatch.setattr(audio, "decode_audio", lambda *_args, **_kwargs: [0] * 80000)
+    model = SimpleNamespace(transcribe=lambda *_args, **_kwargs: ([SimpleNamespace(text=retry_text)], None))
+    words = [SimpleNamespace(word=part, start=index * 0.5, end=(index + 1) * 0.5)
+             for index, part in enumerate([" Araç", " sesi,", " 0-2-9-9", " arıza", " kodu", " var."])]
+    segment = SimpleNamespace(text="".join(item.word for item in words), start=0, end=3, words=words)
+
+    assert ml._transcript_with_obd_codes(Path("recording.wav"), model, [segment]) == f"Araç sesi, {expected} arıza kodu var."
 

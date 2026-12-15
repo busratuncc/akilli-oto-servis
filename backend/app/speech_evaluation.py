@@ -1,7 +1,7 @@
 import re
 import unicodedata
 
-from app import services
+from app import obd, services
 
 
 def normalize(text: str) -> str:
@@ -40,8 +40,8 @@ def measure(reference: str, transcript: str) -> dict:
     actual_chars = actual_text.replace(" ", "")
     word_errors = edit_distance(expected_words, actual_text.split())
     char_errors = edit_distance(expected_chars, actual_chars)
-    expected_codes = {value.upper() for value in services.DTC_PATTERN.findall(reference)}
-    actual_codes = {value.upper() for value in services.DTC_PATTERN.findall(transcript)}
+    expected_codes = obd.extract_codes(reference)
+    actual_codes = obd.extract_codes(transcript)
     return {
         "word_errors": word_errors,
         "reference_words": len(expected_words),
