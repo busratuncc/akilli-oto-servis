@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import access, financial_pdf, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, vehicle_history, vehicle_history_pdf, work_order_review
+from app import access, financial_pdf, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 from app.date_range import DateRange, read_date_range
@@ -2225,6 +2225,26 @@ def export_stock_movements(
             "Cache-Control": "private, no-store",
         },
     )
+
+
+@app.get(f"{settings.api_prefix}/inventory/movements/export.pdf")
+def download_stock_movements_pdf(
+    request: Request, language: schemas.Language = "tr",
+    filters: stock_history.StockHistoryFilter = Depends(stock_history_filters),
+    db: Session = Depends(get_db),
+) -> Response:
+    owner_id = request.state.owner_id
+    workshop = workshop_name(db, owner_id)
+    part = None
+    if filters.part_id is not None:
+        part = db.execute(select(models.InventoryPart.sku, models.InventoryPart.name).where(
+            models.InventoryPart.id == filters.part_id, models.InventoryPart.owner_id == owner_id,
+        )).one_or_none()
+    part_description = f"{part.name} ({part.sku})" if part is not None else None
+    movements = stock_history.read_all(db, owner_id, filters)
+    db.rollback()
+    content = stock_history_pdf.render(movements, filters, workshop, part_description, language)
+    return pdf_response(content, "stok-hareketleri")
 
 
 @app.get(

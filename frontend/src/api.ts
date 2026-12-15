@@ -267,6 +267,11 @@ export const api = {
   },
   stockMovementCsvUrl: (filters: StockMovementFilters) =>
     `${API_URL}/inventory/movements/export.csv?${stockMovementQuery(filters)}`,
+  stockMovementPdf: (filters: StockMovementFilters, language: "tr" | "en") => {
+    const query = stockMovementQuery(filters);
+    query.set("language", language);
+    return requestPdf(`/inventory/movements/export.pdf?${query}`);
+  },
   createInventoryPart: (payload: Record<string, unknown>) =>
     request<InventoryPart>("/inventory/parts", {
       method: "POST",

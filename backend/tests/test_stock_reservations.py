@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi.testclient import TestClient
 
 from app import main, models, scheduling
+from test_financial_pdf import pdf_pages
 from test_speech_and_estimate_changes import checked, deposit, extra
 from test_team_and_photos import create_invite
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
@@ -209,9 +210,47 @@ def test_stock_movement_filters_and_csv_use_the_same_istanbul_dates_and_order(cl
     _, invite = create_invite(shop, "shop2@example.com", "advisor")
     checked(other.post("/api/team/accept", json=invite))
     assert other.get(export, params=filters).content == response.content
+    pdf_export = f"{base}/export.pdf"
+    assert other.get(pdf_export, params=filters).status_code == 200
     member = checked(shop.get("/api/team/members"))[0]
     assert shop.patch(f"/api/team/members/{member['id']}", json={"role": "mechanic"}).status_code == 204
     assert other.get(export, params=filters).status_code == 403
+    assert other.get(pdf_export, params=filters).status_code == 403
+    pdf = "\n".join(pdf_pages(shop.get(pdf_export, params=filters), "stok-hareketleri"))
+    assert all(value in pdf for value in (
+        "Stok hareketleri", "Başlangıç 15.12.2026", "Bitiş 15.12.2026", "2 hareket",
+        "İptalde stoğa döndü", "00:00", "23:00", item["sku"],
+        f"SE-{order['id'][:6].upper()}", all_results[0]["reference_number"],
+    ))
+    assert unrelated_part["sku"] not in pdf and f"SE-{unrelated['id'][:6].upper()}" not in pdf
+    assert "No stock movements match these filters." in "\n".join(pdf_pages(
+        shop.get(pdf_export, params={**filters, "movement_type": "stock_in", "language": "en"}), "stok-hareketleri",
+    ))
+    assert TestClient(main.app).get(pdf_export, params=filters).status_code == 401
+    assert shop.get(pdf_export, params={**filters, "start_date": "2026-12-16"}).status_code == 422
+
+
+def test_stock_movement_pdf_repeats_headers_and_includes_rows_beyond_first_page(clients):
+    shop, other = clients
+    item = part(shop, "PDF-STOCK", 1)
+    part(other, "OTHER-PRIVATE-STOCK", 5)
+    with main.SessionLocal.begin() as db:
+        db.add_all([
+            models.StockMovement(
+                part_id=UUID(item["id"]), movement_type="stock_in", quantity_delta=Decimal("1"),
+                balance_after=Decimal(i + 1), created_at=datetime(2026, 12, 15, tzinfo=timezone.utc) + timedelta(minutes=i),
+                notes=f"Ölçüm kaydı {i:03d} " + "çok uzun satır " * (260 if i == 43 else 0),
+            )
+            for i in range(1, 109)
+        ])
+    pages = pdf_pages(shop.get("/api/inventory/movements/export.pdf"), "stok-hareketleri")
+    pdf = "\n".join(pages)
+    assert len(pages) > 2
+    assert "109 hareket" in pages[0]
+    assert "Ölçüm kaydı 108" in pages[0]
+    assert "Ölçüm kaydı 001" in pages[-1]
+    assert all("Tarih ve saat" in page and f"Sayfa {index}" in page for index, page in enumerate(pages, 1))
+    assert "OTHER-PRIVATE-STOCK" not in pdf
 
 
 def test_approved_extra_reserves_until_refund_cancels_unbilled_job(clients):

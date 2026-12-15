@@ -29,7 +29,7 @@ ADVISOR = {
     "create_estimate", "list_estimates", "update_estimate", "send_estimate_for_approval",
     "request_estimate_extra", "withdraw_estimate_extra", "convert_estimate_to_invoice",
     "list_inventory_parts", "inventory_summary", "list_stock_movements", "list_stock_reservations",
-    "list_stock_movement_page", "export_stock_movements",
+    "list_stock_movement_page", "export_stock_movements", "download_stock_movements_pdf",
     "list_invoices", "get_invoice", "finance_summary", "set_work_order_photo_visibility", "create_invoice",
     "download_estimate_pdf", "download_invoice_pdf",
 }

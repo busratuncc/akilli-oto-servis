@@ -52,15 +52,21 @@ class StockHistoryFilter:
 def read_page(db: Session, owner_id: UUID, filters: StockHistoryFilter, offset: int, limit: int) -> schemas.StockMovementPage:
     rows = db.execute(filters.query(owner_id).offset(offset).limit(limit + 1)).all()
     return schemas.StockMovementPage(
-        items=[
-            schemas.StockMovementWithPart(
-                **schemas.StockMovementRead.model_validate(row).model_dump(exclude={"work_order_id", "reference_number"}),
-                work_order_id=order_id, reference_number=number, part_sku=sku, part_name=name, part_unit=unit,
-            )
-            for row, order_id, number, sku, name, unit in rows[:limit]
-        ],
+        items=[_read_movement(*row) for row in rows[:limit]],
         next_offset=offset + limit if len(rows) > limit else None,
     )
+
+
+def _read_movement(movement, order_id, number, sku, name, unit) -> schemas.StockMovementWithPart:
+    return schemas.StockMovementWithPart(
+        **schemas.StockMovementRead.model_validate(movement).model_dump(exclude={"work_order_id", "reference_number"}),
+        work_order_id=order_id, reference_number=number, part_sku=sku, part_name=name, part_unit=unit,
+    )
+
+
+def read_all(db: Session, owner_id: UUID, filters: StockHistoryFilter) -> list[schemas.StockMovementWithPart]:
+    rows = db.execute(filters.query(owner_id).execution_options(yield_per=500))
+    return [_read_movement(*row) for row in rows]
 
 
 def export_csv(db: Session, owner_id: UUID, filters: StockHistoryFilter) -> Iterator[str]:

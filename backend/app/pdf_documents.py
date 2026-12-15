@@ -65,17 +65,18 @@ def build_document(doc, story, *, reference: str, language: str) -> None:
     page_label = "Sayfa" if language == "tr" else "Page"
 
     def page_footer(canvas, document):
+        width, height = document.pagesize
         canvas.saveState()
         canvas.setStrokeColor(ACCENT)
         canvas.setLineWidth(2)
-        canvas.line(MARGIN, A4[1] - 31, A4[0] - MARGIN, A4[1] - 31)
+        canvas.line(MARGIN, height - 31, width - MARGIN, height - 31)
         canvas.setStrokeColor(BORDER)
         canvas.setLineWidth(0.5)
-        canvas.line(MARGIN, 34, A4[0] - MARGIN, 34)
+        canvas.line(MARGIN, 34, width - MARGIN, 34)
         canvas.setFillColor(MUTED)
         canvas.setFont(REGULAR, 8)
         canvas.drawString(MARGIN, 20, reference)
-        canvas.drawRightString(A4[0] - MARGIN, 20, f"{page_label} {document.page}")
+        canvas.drawRightString(width - MARGIN, 20, f"{page_label} {document.page}")
         canvas.restoreState()
 
     # ReportLab's registered TrueType fonts share state across documents.

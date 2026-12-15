@@ -3,6 +3,7 @@ import { ArrowUpRight, Download } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api";
+import { PdfDownloadButton } from "./PdfDownloadButton";
 import { useI18n } from "../i18n";
 import type { InventoryPart, StockMovementFilterType, StockMovementFilters, StockMovementPage, WorkOrder } from "../types";
 import { formatDate, formatNumber, orderCode } from "../utils";
@@ -30,6 +31,7 @@ export function StockMovementHistory({ partId, parts, revision, orders, vehicleC
   const reversed = draft.startDate && draft.endDate && new Date(draft.startDate) > new Date(draft.endDate);
   const hasFilters = Object.values(filters).some(Boolean);
   const allParts = !partId;
+  const appliedFilters = { ...filters, partId: partId ?? filters.partId };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -46,9 +48,12 @@ export function StockMovementHistory({ partId, parts, revision, orders, vehicleC
   return <section className={`stock-history${allParts ? " stock-history-overview" : ""}`} aria-labelledby="stock-history-heading">
     <div className="stock-history-heading">
       <h4 id="stock-history-heading">{t(allParts ? "inventory.allMovements" : "inventory.history")}</h4>
-      {page && <a className="ghost-button" href={api.stockMovementCsvUrl({ ...filters, partId: partId ?? filters.partId })}>
-        <Download size={15} aria-hidden="true" />{t("inventory.exportMovements")}
-      </a>}
+      {page && <div className="stock-history-export">
+        <a className="ghost-button" href={api.stockMovementCsvUrl(appliedFilters)}>
+          <Download size={15} aria-hidden="true" />{t("inventory.exportMovements")}
+        </a>
+        {allParts && <PdfDownloadButton loadPdf={(locale) => api.stockMovementPdf(appliedFilters, locale)} />}
+      </div>}
     </div>
     <form className="stock-history-filters" onSubmit={(event) => {
       event.preventDefault();
