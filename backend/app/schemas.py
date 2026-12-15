@@ -1367,9 +1367,18 @@ class StockMovementWithPart(StockMovementRead):
     part_unit: str
 
 
+class StockMovementTotals(BaseModel):
+    unit: str
+    incoming: Decimal = Decimal("0")
+    outgoing: Decimal = Decimal("0")
+    reserved: Decimal = Decimal("0")
+    returned: Decimal = Decimal("0")
+
+
 class StockMovementPage(BaseModel):
     items: list[StockMovementWithPart]
     next_offset: int | None
+    totals: list[StockMovementTotals]
 
 
 class InventorySummary(BaseModel):

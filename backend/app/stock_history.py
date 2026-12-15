@@ -1,16 +1,28 @@
 import csv
 import io
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Numeric, and_, func, or_, select, type_coerce
 from sqlalchemy.orm import Session
 
 from app import models, scheduling, schemas
 from app.csv_export import csv_cell
 from app.date_range import DateRange
 
+SummaryBucket = Literal["incoming", "outgoing", "reserved", "returned"]
+SUMMARY_BUCKETS: dict[str, SummaryBucket] = {
+    "initial": "incoming",
+    "stock_in": "incoming",
+    "stock_out": "outgoing",
+    "invoice_sale": "outgoing",
+    "reservation_created": "reserved",
+    "reservation_released": "returned",
+    "invoice_refund": "returned",
+}
 
 @dataclass(frozen=True)
 class StockHistoryFilter:
@@ -50,10 +62,21 @@ class StockHistoryFilter:
 
 
 def read_page(db: Session, owner_id: UUID, filters: StockHistoryFilter, offset: int, limit: int) -> schemas.StockMovementPage:
-    rows = db.execute(filters.query(owner_id).offset(offset).limit(limit + 1)).all()
+    query = filters.query(owner_id)
+    rows = db.execute(query.offset(offset).limit(limit + 1)).all()
+    movement, part = models.StockMovement, models.InventoryPart
+    totals = db.execute(
+        query.with_only_columns(
+            part.unit, movement.movement_type, movement.reference_type,
+            type_coerce(func.sum(func.abs(movement.quantity_delta)), Numeric(scale=2)),
+        )
+        .order_by(None)
+        .group_by(part.unit, movement.movement_type, movement.reference_type)
+    )
     return schemas.StockMovementPage(
         items=[_read_movement(*row) for row in rows[:limit]],
         next_offset=offset + limit if len(rows) > limit else None,
+        totals=summarize(totals),
     )
 
 
@@ -67,6 +90,16 @@ def _read_movement(movement, order_id, number, sku, name, unit) -> schemas.Stock
 def read_all(db: Session, owner_id: UUID, filters: StockHistoryFilter) -> list[schemas.StockMovementWithPart]:
     rows = db.execute(filters.query(owner_id).execution_options(yield_per=500))
     return [_read_movement(*row) for row in rows]
+
+
+def summarize(rows: Iterable[tuple[str, str, str | None, Decimal]]) -> list[schemas.StockMovementTotals]:
+    totals: dict[str, dict[SummaryBucket, Decimal]] = {}
+    for unit, movement_type, reference_type, quantity in rows:
+        kind = "invoice_refund" if reference_type == "invoice_refund" else movement_type
+        bucket = SUMMARY_BUCKETS[kind]
+        by_unit = totals.setdefault(unit, {})
+        by_unit[bucket] = by_unit.get(bucket, Decimal("0")) + abs(quantity)
+    return [schemas.StockMovementTotals(unit=unit, **amounts) for unit, amounts in sorted(totals.items())]
 
 
 def export_csv(db: Session, owner_id: UUID, filters: StockHistoryFilter) -> Iterator[str]:

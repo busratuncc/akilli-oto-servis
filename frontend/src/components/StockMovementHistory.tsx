@@ -12,6 +12,7 @@ const emptyFilters: StockMovementFilters = { partId: "", startDate: "", endDate:
 const movementTypes: StockMovementFilterType[] = [
   "initial", "stock_in", "stock_out", "reservation_created", "reservation_released", "invoice_sale", "invoice_refund",
 ];
+const summaryFields = ["incoming", "outgoing", "reserved", "returned"] as const;
 
 export function StockMovementHistory({ partId, parts, revision, orders, vehicleCodes }: {
   partId?: string;
@@ -99,6 +100,19 @@ export function StockMovementHistory({ partId, parts, revision, orders, vehicleC
       </div>
       {reversed && <p className="inline-warning" role="alert">{t("vehicleHistory.reversedDates")}</p>}
     </form>
+    {allParts && !!page?.totals.length && <section className="stock-movement-summary" aria-labelledby="stock-movement-summary-heading">
+      <h5 id="stock-movement-summary-heading">{t("inventory.movementSummary")}</h5>
+      <div className="stock-movement-summary-groups">
+        {page.totals.map((total) => <dl key={total.unit} className="stock-movement-summary-unit"
+          aria-label={t(`inventory.unit.${total.unit}`)}>
+          {summaryFields.map((field) => <div key={field}>
+            <dt>{t(`inventory.movementTotals.${field}`)}</dt>
+            <dd>{formatNumber(Number(total[field]), language)} <small>{t(`inventory.unit.${total.unit}`)}</small></dd>
+          </div>)}
+        </dl>)}
+      </div>
+      <p>{t("inventory.movementSummaryHelp")}</p>
+    </section>}
     {page === undefined ? <p role="status">{t("common.loading")}</p>
       : page === null ? <div className="stock-reservations-error" role="alert">
         <p>{t("inventory.historyError")}</p>

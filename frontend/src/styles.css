@@ -620,6 +620,14 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .stock-history-heading, .stock-history-pagination { justify-content: space-between; }
 .stock-history-heading .ghost-button, .stock-history-heading .secondary-button, .stock-history-pagination button { min-height: 36px; padding-inline: 10px; font-size: .76rem; }
 .stock-history-export .inline-warning { flex-basis: 100%; padding: 8px; }
+.stock-movement-summary { display: grid; gap: 8px; }
+.stock-movement-summary h5 { margin: 0; font-size: .84rem; }
+.stock-movement-summary-groups { display: grid; gap: 7px; }
+.stock-movement-summary-unit { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr)); gap: 8px; margin: 0; }
+.stock-movement-summary-unit > div { min-width: 0; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.stock-movement-summary-unit dt { color: var(--muted); font-size: .69rem; }
+.stock-movement-summary-unit dd { margin: 3px 0 0; font-size: .9rem; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stock-movement-summary-unit dd small { font-weight: 500; }
 .stock-history-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 8px 10px; }
 .stock-history-filter-field { display: grid; align-content: start; gap: 7px; min-width: 0; }
 .stock-history-filters select, .stock-history-filters input { min-width: 0; }

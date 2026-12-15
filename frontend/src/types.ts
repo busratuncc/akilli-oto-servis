@@ -448,6 +448,15 @@ export type StockMovement = {
 export type StockMovementPage = {
   items: (StockMovement & { part_sku: string; part_name: string; part_unit: string })[];
   next_offset: number | null;
+  totals: StockMovementTotals[];
+};
+
+export type StockMovementTotals = {
+  unit: string;
+  incoming: string;
+  outgoing: string;
+  reserved: string;
+  returned: string;
 };
 
 export type InventorySummary = {

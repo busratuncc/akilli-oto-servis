@@ -12,7 +12,7 @@ from app.pdf_documents import (
     ACCENT, BOLD, BORDER, INK, MARGIN, MUTED, PALE, REGULAR, build_document, display_date, number, paragraph,
     prepare_fonts,
 )
-from app.stock_history import StockHistoryFilter
+from app.stock_history import StockHistoryFilter, summarize
 
 LABELS = {
     "title": ("Stok hareketleri", "Stock movements"),
@@ -27,6 +27,16 @@ LABELS = {
     "balance": ("Eldeki stok", "On hand"),
     "order": ("İş emri", "Work order"),
     "notes": ("Belge ve not", "Reference and note"),
+    "summary": ("Hareket özeti", "Movement summary"),
+    "unit": ("Birim", "Unit"),
+    "incoming": ("Toplam giriş", "Total in"),
+    "outgoing": ("Toplam çıkış", "Total out"),
+    "reserved": ("Ayrılan", "Reserved"),
+    "returned": ("Geri dönen", "Returned"),
+    "summary_help": (
+        "İlk stok girişe, fatura düşümleri çıkışa dahildir. Geri dönen miktar ayırma kaldırmalarını ve fatura iadelerini kapsar.",
+        "Total in includes initial stock. Total out includes invoice deductions. Returns include released reservations and invoice returns.",
+    ),
     "initial": ("İlk stok", "Initial stock"),
     "stock_in": ("Manuel stok girişi", "Manual stock in"),
     "stock_out": ("Manuel stok çıkışı", "Manual stock out"),
@@ -89,6 +99,32 @@ def render(
     story.append(Spacer(1, 12))
 
     if movements:
+        totals = summarize(
+            (row.part_unit, row.movement_type, row.reference_type, row.quantity_delta) for row in movements
+        )
+        summary_fields = ("incoming", "outgoing", "reserved", "returned")
+        summary_header = ParagraphStyle("stockSummaryHeader", parent=body, fontName=BOLD, spaceAfter=5, keepWithNext=True)
+        summary_rows = [[
+            paragraph(label("unit"), body),
+            *(paragraph(label(field), amount) for field in summary_fields),
+        ]]
+        for total in totals:
+            summary_rows.append([
+                paragraph(label(total.unit), body),
+                *(paragraph(number(getattr(total, field), language), amount) for field in summary_fields),
+            ])
+        width = page_size[0] - 2 * MARGIN - 12
+        summary_table = LongTable(summary_rows, colWidths=[width / 5] * 5, repeatRows=1, hAlign="LEFT")
+        summary_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), PALE),
+            ("LINEBELOW", (0, 0), (-1, -1), 0.35, BORDER),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.extend([
+            paragraph(label("summary"), summary_header),
+            summary_table, Spacer(1, 4), paragraph(label("summary_help"), meta), Spacer(1, 9),
+        ])
         fields = ("date", "part", "type", "quantity", "balance", "order", "notes")
         rows = [[paragraph(label(field), right_header if field in ("quantity", "balance") else header) for field in fields]]
         for movement in movements:
@@ -109,7 +145,6 @@ def render(
                 paragraph(order_code(movement.work_order_id) if movement.work_order_id else "", body),
                 paragraph(reference, body),
             ])
-        width = page_size[0] - 2 * MARGIN - 12
         table = LongTable(
             rows, colWidths=[72, 135, 115, 88, 88, 76, width - 574],
             repeatRows=1, splitInRow=1, hAlign="LEFT",

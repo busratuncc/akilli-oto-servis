@@ -172,6 +172,10 @@ def test_stock_movement_filters_and_csv_use_the_same_istanbul_dates_and_order(cl
     first = checked(shop.get(f"{base}/page", params={**filters, "limit": 1}))
     second = checked(shop.get(f"{base}/page", params={**filters, "limit": 1, "offset": first["next_offset"]}))
     assert first["next_offset"] == 1 and second["next_offset"] is None
+    assert first["totals"] == second["totals"]
+    assert [{
+        "unit": row["unit"], **{field: Decimal(row[field]) for field in ("incoming", "outgoing", "reserved", "returned")}
+    } for row in first["totals"]] == [{"unit": "piece", "incoming": 0, "outgoing": 0, "reserved": 0, "returned": 2}]
     paged_results = first["items"] + second["items"]
     assert [row["id"] for row in paged_results] == [row["id"] for row in all_results]
     assert all((row["part_sku"], row["part_name"], row["part_unit"]) == (item["sku"], item["name"], "piece") for row in paged_results)
@@ -219,7 +223,7 @@ def test_stock_movement_filters_and_csv_use_the_same_istanbul_dates_and_order(cl
     pdf = "\n".join(pdf_pages(shop.get(pdf_export, params=filters), "stok-hareketleri"))
     assert all(value in pdf for value in (
         "Stok hareketleri", "Başlangıç 15.12.2026", "Bitiş 15.12.2026", "2 hareket",
-        "İptalde stoğa döndü", "00:00", "23:00", item["sku"],
+        "İptalde stoğa döndü", "Hareket özeti", "Geri dönen", "2,00", "00:00", "23:00", item["sku"],
         f"SE-{order['id'][:6].upper()}", all_results[0]["reference_number"],
     ))
     assert unrelated_part["sku"] not in pdf and f"SE-{unrelated['id'][:6].upper()}" not in pdf
@@ -251,6 +255,42 @@ def test_stock_movement_pdf_repeats_headers_and_includes_rows_beyond_first_page(
     assert "Ölçüm kaydı 001" in pages[-1]
     assert all("Tarih ve saat" in page and f"Sayfa {index}" in page for index, page in enumerate(pages, 1))
     assert "OTHER-PRIVATE-STOCK" not in pdf
+
+
+def test_stock_movement_totals_separate_units_and_movement_types(clients):
+    shop, _ = clients
+    oil = checked(shop.post("/api/inventory/parts", json={
+        "sku": "OIL-TOTAL", "name": "Motor yağı", "unit": "liter", "initial_quantity": "8.5",
+    }), 201)
+    item = part(shop, "PIECE-TOTAL", 10)
+    order = create_order(shop, create_vehicle(shop, "TOTAL-01"), "P0300")
+    cancelled = create_order(shop, create_vehicle(shop, "TOTAL-02"), "P0300")
+    path, public, access = offer(shop, order, [line(item, 2), line(oil, "2.5")], deposit_value="50")
+    _, cancel_public, cancel_access = offer(shop, cancelled, [line(item, 3)], deposit_value="50")
+    with TestClient(main.app) as customer:
+        checked(customer.post(f"{public}/decision", json={**access, "decision": "approved"}))
+        deposit(customer, public, access)
+        checked(customer.post(f"{cancel_public}/decision", json={**cancel_access, "decision": "approved"}))
+    checked(shop.post(f"/api/inventory/parts/{item['id']}/movements", json={"movement_type": "stock_in", "quantity": "4"}), 201)
+    checked(shop.post(f"/api/inventory/parts/{oil['id']}/movements", json={"movement_type": "stock_out", "quantity": "1.25"}), 201)
+    checked(shop.patch(f"/api/work-orders/{cancelled['id']}", json={"status": "cancelled"}))
+    checked(shop.post(f"{path}/invoice", json={}), 201)
+    checked(shop.post(f"{path}/cancel-and-refund", json={
+        "reason": "Parçalar kullanılmadı", "return_unused_parts": True,
+    }))
+
+    base = "/api/inventory/movements"
+    page = checked(shop.get(f"{base}/page", params={"limit": 1}))
+    assert len(page["items"]) == 1
+    assert {row["unit"]: [Decimal(row[field]) for field in ("incoming", "outgoing", "reserved", "returned")]
+            for row in page["totals"]} == {
+        "piece": [14, 2, 5, 5],
+        "liter": [Decimal("8.5"), Decimal("3.75"), Decimal("2.5"), Decimal("2.5")],
+    }
+    empty = checked(shop.get(f"{base}/page", params={"part_id": item["id"], "start_date": "2999-12-31"}))
+    assert empty["totals"] == []
+    pdf = "\n".join(pdf_pages(shop.get(f"{base}/export.pdf?language=en"), "stok-hareketleri"))
+    assert all(value in pdf for value in ("Movement summary", "Total in", "Total out", "14.00", "8.50", "3.75", "5.00", "litres", "pcs"))
 
 
 def test_approved_extra_reserves_until_refund_cancels_unbilled_job(clients):
