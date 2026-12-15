@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 
 import { api } from "../api";
+import { SpeechObdCorrections } from "../components/SpeechObdCorrections";
 import { useI18n } from "../i18n";
 import type { SpeechEvaluation, SpeechEvaluationInput, WorkOrder } from "../types";
 import { formatDate, orderCode } from "../utils";
@@ -131,6 +132,7 @@ export function SpeechEvaluationPage({ orders }: { orders: WorkOrder[] }) {
 
   return <div className="page-stack">
     <section className="page-title-row"><div><h2>{t("speech.title")}</h2><p>{t("speech.help")}</p></div></section>
+    <SpeechObdCorrections />
     <section className="panel form-panel">
       <form className="form-grid" onSubmit={save}>
         <fieldset className="speech-fields span-2" disabled={busy}>

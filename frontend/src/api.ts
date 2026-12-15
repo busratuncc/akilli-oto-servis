@@ -19,6 +19,7 @@ import type {
   RepeatFaultReview,
   SpeechEvaluation,
   SpeechEvaluationInput,
+  SpeechObdCorrection,
   TranscriptionResult,
   AuthMessage,
   AuthResponse,
@@ -211,6 +212,13 @@ export const api = {
   listSpeechEvaluations: () => request<SpeechEvaluation[]>("/speech-evaluations"),
   saveSpeechEvaluation: (payload: SpeechEvaluationInput) =>
     request<SpeechEvaluation>("/speech-evaluations", { method: "POST", body: JSON.stringify(payload) }),
+  listSpeechObdCorrections: (recordingId: string | null, offset: number, limit: number, signal: AbortSignal) => {
+    const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    if (recordingId) query.set("recording_id", recordingId);
+    return request<SpeechObdCorrection[]>("/speech-evaluations/obd-corrections?" + query, { signal });
+  },
+  saveSpeechObdCorrection: (payload: Omit<SpeechObdCorrection, "id" | "created_at"> & { confirmation_token: string }) =>
+    request<SpeechObdCorrection>("/speech-evaluations/obd-corrections", { method: "POST", body: JSON.stringify(payload) }),
   getWorkOrderReview: (id: string) => request<WorkOrderReview>(`/work-orders/${id}/review`),
   previewRepeatFaults: (vehicleId: string, codes: string[], signal?: AbortSignal) => {
     const query = new URLSearchParams();

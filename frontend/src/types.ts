@@ -194,9 +194,11 @@ export type TranscriptionObdCandidate = {
   fragment: string;
   suffix: string;
   audio_range?: { start_seconds: number; end_seconds: number } | null;
+  confirmation_token: string;
 };
 
 export type TranscriptionResult = {
+  recording_id: string;
   transcript: string;
   language: string;
   language_probability: number;
@@ -204,6 +206,16 @@ export type TranscriptionResult = {
   provider: string;
   audio_retained: boolean;
   obd_candidates: TranscriptionObdCandidate[];
+};
+
+export type SpeechObdCorrection = {
+  id: string;
+  recording_id: string;
+  candidate_start: number;
+  original_fragment: string;
+  original_suffix: string;
+  confirmed_code: string;
+  created_at: string;
 };
 
 export type AIRuntimeStatus = {

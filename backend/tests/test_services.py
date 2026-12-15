@@ -103,13 +103,46 @@ def test_transcription_response_marks_only_unresolved_codes(clients, monkeypatch
     response = client.post("/api/audio/transcribe", files={"audio": ("test.wav", b"fixture", "audio/wav")})
 
     assert response.status_code == 200, response.text
-    assert response.json()["obd_candidates"] == [
+    candidates = response.json()["obd_candidates"]
+    assert [{key: value for key, value in item.items() if key != "confirmation_token"} for item in candidates] == [
         {"start": transcript.index("bu 0"), "fragment": "bu 0-1-0-0", "suffix": "0100",
          "audio_range": {"start_seconds": 0.3, "end_seconds": 1.5}},
         {"start": transcript.index("0-4"), "fragment": "0-4-2-0", "suffix": "0420",
          "audio_range": {"start_seconds": 2.2, "end_seconds": 4.0}},
     ]
     assert extract_preview(transcript).dtc_codes == ["P0299"]
+
+
+def test_saves_original_and_confirmed_obd_codes_for_each_recording_candidate(clients, monkeypatch) -> None:
+    client, other_workshop = clients
+    transcript = "Arıza kodları bu 0-1-0-0 ve 0-2-9-9."
+    monkeypatch.setattr(main.ml, "transcribe_audio", lambda _: ml.TranscriptionResult(
+        text=transcript, language="tr", language_probability=1, duration_seconds=4, provider="test",
+    ))
+    response = client.post("/api/audio/transcribe", files={"audio": ("test.wav", b"fixture", "audio/wav")})
+    assert response.status_code == 200, response.text
+    recording = response.json()
+    path = "/api/speech-evaluations/obd-corrections"
+    saved = []
+    for candidate, code in zip(recording["obd_candidates"], ("U0100", "P0299"), strict=True):
+        data = {
+            "recording_id": recording["recording_id"], "candidate_start": candidate["start"],
+            "original_fragment": candidate["fragment"], "original_suffix": candidate["suffix"],
+            "confirmed_code": code, "confirmation_token": candidate["confirmation_token"],
+        }
+        assert client.post(path, json={**data, "confirmed_code": "X0100"}).status_code == 422
+        assert client.post(path, json={**data, "original_fragment": "Başka metin"}).status_code == 404
+        assert other_workshop.post(path, json=data).status_code == 404
+        first = client.post(path, json=data)
+        assert first.status_code == 200, first.text
+        assert client.post(path, json=data).json() == first.json()
+        assert client.post(path, json={**data, "confirmed_code": "C0040"}).status_code == 409
+        saved.append(first.json())
+
+    assert [(item["original_suffix"], item["confirmed_code"]) for item in saved] == [("0100", "U0100"), ("0299", "P0299")]
+    assert client.get(path, params={"recording_id": recording["recording_id"]}).json() == saved
+    assert other_workshop.get(path, params={"recording_id": recording["recording_id"]}).json() == []
+    assert len(client.get(path).json()) == 2
 
 
 @pytest.mark.parametrize(("text", "expected"), [

@@ -20,6 +20,7 @@ MECHANIC = {
     "upload_work_order_photo", "create_inspection_report", "update_inspection_report",
     "preview_extraction", "transcribe_audio", "ai_runtime_status", "search_cases", "evidence_based_assistance",
     "list_speech_evaluations", "save_speech_evaluation", "create_evaluation_query", "list_evaluation_queries",
+    "list_speech_obd_corrections", "save_speech_obd_correction",
     "delete_evaluation_query", "run_evaluation", "list_evaluation_runs", "evaluation_summary", "export_evaluation_run",
 }
 ADVISOR = {

@@ -1,3 +1,4 @@
+import hmac
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -2903,6 +2904,7 @@ def ai_runtime_status() -> schemas.AIRuntimeStatus:
 
 @app.post(f"{settings.api_prefix}/audio/transcribe", response_model=schemas.TranscriptionResponse)
 async def transcribe_audio(
+    request: Request,
     audio: UploadFile = File(...),
     retain_audio: bool = Form(default=False),
 ) -> schemas.TranscriptionResponse:
@@ -2942,6 +2944,7 @@ async def transcribe_audio(
         result = await run_in_threadpool(ml.transcribe_audio, target)
         if not result.text:
             raise HTTPException(status_code=422, detail="Ses kaydında konuşma algılanamadı")
+        recording_id = uuid.uuid4()
         candidates = []
         for item in obd.unresolved_codes(result.text, isolated=True):
             audio_range = None
@@ -2950,10 +2953,15 @@ async def transcribe_audio(
                 end = min(end, result.duration_seconds)
                 if end > start:
                     audio_range = schemas.TranscriptionAudioRange(start_seconds=start, end_seconds=end)
+            fragment = result.text[item.start:item.end]
             candidates.append(schemas.TranscriptionObdCandidate(
-                start=item.start, fragment=result.text[item.start:item.end], suffix=item.suffix, audio_range=audio_range,
+                start=item.start, fragment=fragment, suffix=item.suffix, audio_range=audio_range,
+                confirmation_token=speech_evaluation.obd_confirmation_token(
+                    request.state.owner_id, recording_id, item.start, fragment, item.suffix,
+                ),
             ))
         return schemas.TranscriptionResponse(
+            recording_id=recording_id,
             transcript=result.text,
             language=result.language,
             language_probability=result.language_probability,
@@ -2968,6 +2976,53 @@ async def transcribe_audio(
         await audio.close()
         if not retain_audio:
             target.unlink(missing_ok=True)
+
+
+@app.get(f"{settings.api_prefix}/speech-evaluations/obd-corrections", response_model=list[schemas.SpeechObdCorrectionRead])
+def list_speech_obd_corrections(
+    request: Request, db: Session = Depends(get_db),
+    recording_id: uuid.UUID | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    model = models.SpeechObdCorrection
+    query = select(model).where(model.owner_id == request.state.owner_id)
+    if recording_id is not None:
+        query = query.where(model.recording_id == recording_id).order_by(model.candidate_start)
+    else:
+        query = query.order_by(model.created_at.desc(), model.id.desc())
+    return db.scalars(query.offset(offset).limit(limit)).all()
+
+
+@app.post(f"{settings.api_prefix}/speech-evaluations/obd-corrections", response_model=schemas.SpeechObdCorrectionRead)
+def save_speech_obd_correction(
+    payload: schemas.SpeechObdCorrectionCreate, request: Request, db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    expected_token = speech_evaluation.obd_confirmation_token(
+        owner_id, payload.recording_id, payload.candidate_start, payload.original_fragment, payload.original_suffix,
+    )
+    if not hmac.compare_digest(payload.confirmation_token, expected_token):
+        raise HTTPException(status_code=404, detail="Ses kaydındaki OBD adayı bulunamadı")
+
+    values = payload.model_dump(exclude={"confirmation_token"})
+    correction = models.SpeechObdCorrection(owner_id=owner_id, **values)
+    db.add(correction)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        model = models.SpeechObdCorrection
+        correction = db.scalar(select(model).where(
+            model.owner_id == owner_id, model.recording_id == payload.recording_id,
+            model.candidate_start == payload.candidate_start,
+        ))
+        if correction is None:
+            raise
+        if any(getattr(correction, field) != value for field, value in values.items()):
+            raise HTTPException(status_code=409, detail="Bu aday için başka bir OBD kodu zaten onaylandı")
+    db.refresh(correction)
+    return correction
 
 
 @app.get(f"{settings.api_prefix}/speech-evaluations", response_model=list[schemas.SpeechEvaluationRead])

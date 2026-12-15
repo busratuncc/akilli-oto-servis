@@ -843,9 +843,32 @@ class TranscriptionObdCandidate(BaseModel):
     fragment: str
     suffix: str = Field(pattern=r"^[0-3][0-9A-F]{3}$")
     audio_range: TranscriptionAudioRange | None = None
+    confirmation_token: str
+
+
+class SpeechObdCorrectionCreate(BaseModel):
+    recording_id: uuid.UUID
+    candidate_start: int = Field(ge=0)
+    original_fragment: str = Field(min_length=1)
+    original_suffix: str = Field(pattern=r"^[0-3][0-9A-F]{3}$")
+    confirmed_code: str = Field(pattern=r"^[PBCU][0-3][0-9A-F]{3}$")
+    confirmation_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class SpeechObdCorrectionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    recording_id: uuid.UUID
+    candidate_start: int
+    original_fragment: str
+    original_suffix: str
+    confirmed_code: str
+    created_at: UtcTimestamp
 
 
 class TranscriptionResponse(BaseModel):
+    recording_id: uuid.UUID
     transcript: str
     language: str
     language_probability: float = Field(ge=0, le=1)

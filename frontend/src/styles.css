@@ -370,6 +370,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .voice-obd-candidate span { color: var(--muted); overflow-wrap: anywhere; }
 .voice-obd-fields { display: grid; grid-template-columns: minmax(72px, .45fr) minmax(0, 1fr); gap: 8px; }
 .voice-obd-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.obd-history-link { margin-top: 12px; }
 .extraction-panel { min-height: 470px; }
 .provider-chip { color: #6546ad; background: #f2edff; }
 .research-chip { color: #6546ad; background: #eee8ff; }

@@ -1,7 +1,16 @@
+import hmac
+import json
 import re
 import unicodedata
+import uuid
 
 from app import obd, services
+from app.config import settings
+
+
+def obd_confirmation_token(owner_id: uuid.UUID, recording_id: uuid.UUID, start: int, fragment: str, suffix: str) -> str:
+    message = json.dumps(["speech-obd", str(owner_id), str(recording_id), start, fragment, suffix]).encode()
+    return hmac.digest(settings.auth_secret.encode(), message, "sha256").hex()
 
 
 def normalize(text: str) -> str:

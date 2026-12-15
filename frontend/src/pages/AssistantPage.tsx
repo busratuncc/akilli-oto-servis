@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   ArrowRight,
   AudioLines,
@@ -43,6 +44,8 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
   const [transcription, setTranscription] = useState<TranscriptionResult | null>(null);
   const [obdCandidates, setObdCandidates] = useState<TranscriptionObdCandidate[]>([]);
   const [obdCorrection, setObdCorrection] = useState("");
+  const [savingObd, setSavingObd] = useState(false);
+  const [hasSavedObd, setHasSavedObd] = useState(false);
   const [clipPlayback, setClipPlayback] = useState<"loading" | "playing" | null>(null);
   const obdOffset = useRef(0);
   const audioPlayer = useRef<HTMLAudioElement>(null);
@@ -109,6 +112,7 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
     setTranscription(null);
     setObdCandidates([]);
     setObdCorrection("");
+    setHasSavedObd(false);
     setPreview(null);
   }
 
@@ -190,20 +194,18 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
   }
 
   async function transcribeRecording() {
-    if (!audioBlob) return;
+    if (!audioBlob || savingObd) return;
     stopClip();
     setTranscribing(true);
     try {
       const result = await api.transcribeAudio(audioBlob);
-      const characters = Array.from(result.transcript);
-      const candidates = (result.obd_candidates ?? []).map((candidate) => ({
-        ...candidate, start: characters.slice(0, candidate.start).join("").length,
-      }));
+      const candidates = result.obd_candidates ?? [];
       setTranscription(result);
       setText(result.transcript);
       setPreview(null);
       setObdCandidates(candidates);
       setObdCorrection(candidates[0]?.suffix ?? "");
+      setHasSavedObd(false);
       obdOffset.current = 0;
       notify(t("assistant.transcribed"));
       setRuntime(await api.aiStatus());
@@ -214,16 +216,33 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
     }
   }
 
-  function resolveObdCandidate(code?: string) {
-    if (!obdCandidate || (code && !obdCodePattern.test(code))) return;
+  async function resolveObdCandidate(code?: string) {
+    if (!obdCandidate || !transcription || savingObd || (code && !obdCodePattern.test(code))) return;
     stopClip();
     if (code) {
-      const start = obdCandidate.start + obdOffset.current;
-      const end = start + obdCandidate.fragment.length;
-      setText(text.slice(0, start) + code + text.slice(end));
-      obdOffset.current += code.length - obdCandidate.fragment.length;
-      setPreview(null);
-      notify(t("assistant.obdConfirmed", { code }));
+      setSavingObd(true);
+      try {
+        await api.saveSpeechObdCorrection({
+          recording_id: transcription.recording_id,
+          candidate_start: obdCandidate.start,
+          original_fragment: obdCandidate.fragment,
+          original_suffix: obdCandidate.suffix,
+          confirmed_code: code,
+          confirmation_token: obdCandidate.confirmation_token,
+        });
+        const start = Array.from(transcription.transcript).slice(0, obdCandidate.start).join("").length + obdOffset.current;
+        const end = start + obdCandidate.fragment.length;
+        setText(text.slice(0, start) + code + text.slice(end));
+        obdOffset.current += code.length - obdCandidate.fragment.length;
+        setPreview(null);
+        setHasSavedObd(true);
+        notify(t("assistant.obdConfirmed", { code }));
+      } catch (error) {
+        reportError(error instanceof Error ? error.message : t("assistant.obdSaveError"));
+        return;
+      } finally {
+        setSavingObd(false);
+      }
     }
     setObdCandidates(obdCandidates.slice(1));
     setObdCorrection(obdCandidates[1]?.suffix ?? "");
@@ -319,11 +338,11 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
               <div><strong>{recording ? t("assistant.recording") : audioBlob ? t("assistant.audioReady") : t("assistant.voiceIntake")}</strong><small>{t("assistant.audioPrivacy")}</small></div>
             </div>
             <div className="recorder-actions">
-              {!recording ? <button type="button" className="record-button" disabled={transcribing || extracting} onClick={() => void startRecording()}><Mic size={17} /> {t("assistant.start")}</button> : <button type="button" className="stop-button" onClick={stopRecording}><Square size={15} /> {t("assistant.stop")}</button>}
-              {!recording && <label className="ghost-button upload-button"><UploadCloud size={16} /> {t("assistant.chooseFile")}<input hidden type="file" disabled={transcribing || extracting} accept="audio/webm,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/flac" onChange={(event) => { const file = event.target.files?.[0]; if (file) changeRecording(file); }} /></label>}
+              {!recording ? <button type="button" className="record-button" disabled={transcribing || extracting || savingObd} onClick={() => void startRecording()}><Mic size={17} /> {t("assistant.start")}</button> : <button type="button" className="stop-button" onClick={stopRecording}><Square size={15} /> {t("assistant.stop")}</button>}
+              {!recording && <label className="ghost-button upload-button"><UploadCloud size={16} /> {t("assistant.chooseFile")}<input hidden type="file" disabled={transcribing || extracting || savingObd} accept="audio/webm,audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/flac" onChange={(event) => { const file = event.target.files?.[0]; if (file) changeRecording(file); }} /></label>}
             </div>
             {audioUrl && <audio ref={audioPlayer} className="audio-player" controls src={audioUrl} onPlay={stopClip} />}
-            {audioBlob && <button type="button" className="secondary-button full-button" disabled={transcribing || extracting} onClick={() => void transcribeRecording()}><AudioLines size={17} /> {transcribing ? t("assistant.transcribing") : t("assistant.transcribe")}</button>}
+            {audioBlob && <button type="button" className="secondary-button full-button" disabled={transcribing || extracting || savingObd} onClick={() => void transcribeRecording()}><AudioLines size={17} /> {transcribing ? t("assistant.transcribing") : t("assistant.transcribe")}</button>}
             {transcription && <div className="transcription-meta">
               <span>{transcription.provider}</span>
               <span>{transcription.duration_seconds.toFixed(1)} s</span>
@@ -339,25 +358,28 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
             <p className="panel-copy">{t("assistant.obdReviewHelp")}</p>
             <p className="voice-obd-candidate"><strong>{t("assistant.obdCandidate", { code: "?" + obdCandidate.suffix })}</strong> <span>{obdCandidate.fragment}</span></p>
             {obdCandidate.audio_range && audioBlob ? <div className="voice-obd-actions">
-              <button className="ghost-button" type="button" disabled={transcribing} onClick={() => void playObdClip()}>
+              <button className="ghost-button" type="button" disabled={transcribing || savingObd} onClick={() => void playObdClip()}>
                 {clipPlayback ? <Square size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
                 {t(clipPlayback ? "assistant.obdStopReplay" : "assistant.obdReplay")}
               </button>
             </div> : <p className="panel-copy">{t("assistant.obdReplayUnavailable")}</p>}
             <div className="voice-obd-fields">
               <label><span id="voice-obd-prefix">{t("assistant.obdPrefix")}</span>
-                <select aria-labelledby="voice-obd-prefix" value={/^[PBCU]/.test(obdCorrection) ? obdCorrection[0] : ""} disabled={transcribing} onChange={(event) => setObdCorrection(event.target.value + obdCorrection.replace(/^[PBCU]/, ""))}>
+                <select aria-labelledby="voice-obd-prefix" value={/^[PBCU]/.test(obdCorrection) ? obdCorrection[0] : ""} disabled={transcribing || savingObd} onChange={(event) => setObdCorrection(event.target.value + obdCorrection.replace(/^[PBCU]/, ""))}>
                   <option value="">{t("common.select")}</option>
                   {["P", "B", "C", "U"].map((prefix) => <option key={prefix} value={prefix}>{prefix}</option>)}
                 </select>
               </label>
-              <label>{t("assistant.obdCorrection")}<input autoComplete="off" spellCheck={false} maxLength={5} value={obdCorrection} disabled={transcribing} onChange={(event) => setObdCorrection(event.target.value.toUpperCase())} /></label>
+              <label>{t("assistant.obdCorrection")}<input autoComplete="off" spellCheck={false} maxLength={5} value={obdCorrection} disabled={transcribing || savingObd} onChange={(event) => setObdCorrection(event.target.value.toUpperCase())} /></label>
             </div>
             <div className="voice-obd-actions">
-              <button className="secondary-button" type="button" disabled={transcribing || !obdCodePattern.test(obdCorrection)} onClick={() => resolveObdCandidate(obdCorrection)}>{t("assistant.obdConfirm")}</button>
-              <button className="ghost-button" type="button" disabled={transcribing} onClick={() => resolveObdCandidate()}>{t("assistant.obdSkip")}</button>
+              <button className="secondary-button" type="button" disabled={transcribing || savingObd || !obdCodePattern.test(obdCorrection)} onClick={() => void resolveObdCandidate(obdCorrection)}>{t(savingObd ? "common.saving" : "assistant.obdConfirm")}</button>
+              <button className="ghost-button" type="button" disabled={transcribing || savingObd} onClick={() => void resolveObdCandidate()}>{t("assistant.obdSkip")}</button>
             </div>
           </section>}
+          {hasSavedObd && transcription && <Link className="vehicle-history-link obd-history-link" to={"/speech-evaluation?recording=" + transcription.recording_id}>
+            {t("assistant.obdViewCorrections")} <ArrowRight size={16} />
+          </Link>}
           <form onSubmit={extract}>
             <label>{t("assistant.text")}<textarea rows={9} required minLength={5} readOnly={Boolean(obdCandidate)} value={text} onChange={(event) => setText(event.target.value)} placeholder={t("assistant.textPlaceholder")} /></label>
             {obdCandidate && <p className="panel-copy">{t("assistant.obdReviewPending")}</p>}

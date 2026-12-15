@@ -195,6 +195,20 @@ class SpeechEvaluation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class SpeechObdCorrection(Base):
+    __tablename__ = "speech_obd_corrections"
+    __table_args__ = (UniqueConstraint("owner_id", "recording_id", "candidate_start", name="uq_speech_obd_candidate"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"))
+    recording_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    candidate_start: Mapped[int] = mapped_column(Integer)
+    original_fragment: Mapped[str] = mapped_column(Text)
+    original_suffix: Mapped[str] = mapped_column(String(4))
+    confirmed_code: Mapped[str] = mapped_column(String(5))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (
