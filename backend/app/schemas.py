@@ -380,6 +380,7 @@ class RepeatFaultReviewInput(BaseModel):
     previous_order_id: uuid.UUID
     decision: RepeatFaultDecision
     version: UtcTimestamp | None
+    repeat_reason: str | None = Field(default=None, max_length=2000)
 
 
 class RepeatFaultReviewRead(BaseModel):
@@ -388,6 +389,7 @@ class RepeatFaultReviewRead(BaseModel):
     previous_order_id: uuid.UUID
     decision: RepeatFaultDecision
     matched_codes: list[str]
+    repeat_reason: str | None
     reviewed_at: UtcTimestamp
 
 

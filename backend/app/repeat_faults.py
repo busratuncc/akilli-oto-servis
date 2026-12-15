@@ -2,12 +2,29 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, load_only, selectinload
 
 from app import models, schemas
 
 LOOKBACK = timedelta(days=30)
+
+
+def previous_repair(db: Session, current: models.WorkOrder, previous_order_id: UUID) -> models.WorkOrder | None:
+    order = models.WorkOrder
+    return db.scalar(
+        select(order)
+        .options(selectinload(order.dtc_codes))
+        .where(
+            order.id == previous_order_id,
+            order.id != current.id,
+            order.vehicle_id == current.vehicle_id,
+            order.status == "completed",
+            order.created_at < current.created_at,
+            or_(order.completed_at.is_(None), order.completed_at <= current.created_at),
+        )
+        .with_for_update(of=order)
+    )
 
 
 def candidates(

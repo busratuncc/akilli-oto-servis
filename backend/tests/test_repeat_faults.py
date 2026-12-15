@@ -96,3 +96,51 @@ def test_repeat_fault_review_can_be_recorded_by_mechanic_but_not_advisor(clients
     changed = checked(employee.patch(f"/api/work-orders/{order['id']}", json={"dtc_codes": [{"code": "P0420"}]}))
     assert changed["dtc_codes"][0]["code"] == "P0420"
     assert checked(owner.get(path)) == {"candidates": [], "review": review}
+
+
+def test_links_earlier_same_vehicle_repair_without_obd_and_records_repeat_reason(clients):
+    owner, employee = clients
+    vehicle = create_vehicle(owner, "RF-MANUAL")
+    other_vehicle = create_vehicle(owner, "RF-OTHER")
+    now = datetime.now(timezone.utc)
+    previous = create_order(owner, vehicle, "P0300", status="completed", dtc_codes=[], actions="Bobin yenilendi")
+    set_times(previous, now - timedelta(days=70), now - timedelta(days=69))
+    legacy = create_order(owner, vehicle, "P0300", status="completed")
+    set_times(legacy, now - timedelta(days=90))
+    open_order = create_order(owner, vehicle, "P0300")
+    set_times(open_order, now - timedelta(days=5))
+    late = create_order(owner, vehicle, "P0300", status="completed")
+    set_times(late, now - timedelta(days=1), now + timedelta(hours=1))
+    unrelated = create_order(owner, other_vehicle, "P0300", status="completed")
+    set_times(unrelated, now - timedelta(days=5), now - timedelta(days=4))
+    current = create_order(owner, vehicle, "P0300", dtc_codes=[], symptoms="Yük altında tekleme")
+    set_times(current, now)
+    path = f"/api/work-orders/{current['id']}/repeat-fault"
+    assert checked(owner.get(path)) == {"candidates": [], "review": None}
+
+    reason = "Bobin soketindeki gevşek pin yük altında teması kesiyor."
+    payload = {"previous_order_id": previous["id"], "decision": "confirmed", "version": None, "repeat_reason": f" {reason} "}
+    for invalid in (current, open_order, late, unrelated):
+        assert owner.put(path, json={**payload, "previous_order_id": invalid["id"]}).status_code == 422
+    assert owner.put(path, json={**payload, "repeat_reason": "  "}).status_code == 422
+    assert owner.put(path, json={**payload, "decision": "separate"}).status_code == 422
+    assert owner.put(path, json={**payload, "repeat_reason": "x" * 2001}).status_code == 422
+
+    _, invitation = create_invite(owner, "shop2@example.com", "mechanic")
+    checked(employee.post("/api/team/accept", json=invitation))
+    saved = checked(employee.put(path, json=payload))
+    assert (saved["previous_order_id"], saved["matched_codes"], saved["repeat_reason"]) == (previous["id"], [], reason)
+    assert checked(employee.put(path, json=payload)) == saved
+
+    edited_reason = "Hasarlı soket pimi temas kaybına neden olmuş."
+    assert employee.put(path, json={**payload, "repeat_reason": edited_reason}).status_code == 409
+    edit = {**payload, "version": saved["reviewed_at"], "repeat_reason": edited_reason}
+    updated = checked(employee.put(path, json=edit))
+    assert checked(owner.get(path))["review"] == updated
+    assert updated["repeat_reason"] == edited_reason
+
+    relinked = checked(employee.put(path, json={
+        **edit, "version": updated["reviewed_at"], "previous_order_id": legacy["id"],
+    }))
+    assert relinked["previous_order_id"] == legacy["id"]
+    assert checked(owner.get(path))["review"] == relinked

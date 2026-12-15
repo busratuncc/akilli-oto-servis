@@ -77,6 +77,7 @@ export type RepeatFaultReview = {
   previous_order_id: string;
   decision: "confirmed" | "separate";
   matched_codes: string[];
+  repeat_reason: string | null;
   reviewed_at: string;
 };
 

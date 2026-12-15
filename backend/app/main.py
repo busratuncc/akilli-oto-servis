@@ -1769,31 +1769,45 @@ def save_repeat_fault_review(
         raise HTTPException(status_code=409, detail="İptal edilen iş emrine tekrar arıza kararı eklenemez")
 
     review = db.get(models.RepeatFaultReview, order.id)
-    if review and review.previous_order_id == payload.previous_order_id and review.decision == payload.decision:
+    reason = (payload.repeat_reason or "").strip() or None
+    if reason is not None and payload.decision != "confirmed":
+        raise HTTPException(status_code=422, detail="Tekrar nedeni yalnızca doğrulanmış tekrar arızaya eklenebilir")
+    same_decision = review is not None and (
+        review.previous_order_id == payload.previous_order_id and review.decision == payload.decision
+    )
+    if same_decision and ("repeat_reason" not in payload.model_fields_set or review.repeat_reason == reason):
         return review
     version = schemas.to_utc(review.reviewed_at) if review else None
     if payload.version != version:
         raise HTTPException(status_code=409, detail="Tekrar arıza kararı değişti. Güncel kaydı yükleyip tekrar deneyin")
-    matches = repeat_faults.candidates(
-        db, order.vehicle_id, (item.code for item in order.dtc_codes), order.created_at,
-        previous_order_id=payload.previous_order_id,
-    )
-    if not matches or not matches[0].matched_codes:
-        raise HTTPException(status_code=422, detail="Seçilen iş emri güncel tekrar arıza önerileri arasında bulunamadı")
+    codes = {item.code for item in order.dtc_codes}
+    if same_decision and reason is not None:
+        matched_codes = review.matched_codes
+    elif reason is not None:
+        previous = repeat_faults.previous_repair(db, order, payload.previous_order_id)
+        if previous is None:
+            raise HTTPException(status_code=422, detail="Aynı aracın daha önce tamamlanmış bir onarımını seçin")
+        matched_codes = sorted(codes.intersection(item.code for item in previous.dtc_codes))
+    else:
+        matches = repeat_faults.candidates(db, order.vehicle_id, codes, order.created_at, previous_order_id=payload.previous_order_id)
+        if not matches:
+            raise HTTPException(status_code=422, detail="Seçilen iş emri güncel tekrar arıza önerileri arasında bulunamadı")
+        matched_codes = matches[0].matched_codes
 
     if review is None:
         review = models.RepeatFaultReview(work_order_id=order.id)
         db.add(review)
     review.previous_order_id = payload.previous_order_id
     review.decision = payload.decision
-    review.matched_codes = matches[0].matched_codes
+    review.matched_codes = matched_codes
+    review.repeat_reason = reason
     review.reviewed_at = datetime.now(timezone.utc)
     review.reviewer_id = request.state.user.id
     auth.add_audit_event(
         db, owner_id, "work_order.repeat_fault_reviewed", entity_type="work_order", entity_id=order.id,
         event_data={
             "decision": review.decision, "previous_order_id": str(review.previous_order_id),
-            "matched_codes": review.matched_codes,
+            "matched_codes": review.matched_codes, "repeat_reason_recorded": reason is not None,
         },
     )
     db.commit()

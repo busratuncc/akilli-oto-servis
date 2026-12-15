@@ -223,7 +223,7 @@ export const api = {
   },
   getRepeatFault: (id: string, signal?: AbortSignal) =>
     request<RepeatFault>(`/work-orders/${id}/repeat-fault`, { signal }),
-  saveRepeatFaultReview: (id: string, input: Pick<RepeatFaultReview, "decision" | "previous_order_id"> & { version: string | null }) =>
+  saveRepeatFaultReview: (id: string, input: Pick<RepeatFaultReview, "decision" | "previous_order_id"> & { version: string | null; repeat_reason?: string }) =>
     request<RepeatFaultReview>(`/work-orders/${id}/repeat-fault`, {
       method: "PUT", body: JSON.stringify(input),
     }),

@@ -340,7 +340,7 @@ export function WorkOrdersPage({
                   orderId={selectedOrder.id} canOpenStock={canOpenPage(role, "/inventory")} />
                 <WorkOrderPartOrders key={`part-orders:${selectedOrder.id}:${role}`} orderId={selectedOrder.id}
                   canManage={intake} canCreate={intake && !selectedOrder.delivered_at && !["completed", "cancelled"].includes(selectedOrder.status)} />
-                <RepeatFaultPanel key={`repeat-fault:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} readOnly={!technical} />
+                <RepeatFaultPanel key={`repeat-fault:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} orders={orders} readOnly={!technical} />
                 <WorkOrderPhotos key={`${selectedOrder.id}:${role}`} orderId={selectedOrder.id} role={role} />
                 <WorkOrderReviewPanel readOnly={!technical} key={`review:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} onSaved={async () => {
                   notify(t("orders.reviewSaved"));

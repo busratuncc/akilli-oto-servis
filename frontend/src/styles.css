@@ -301,6 +301,10 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .repeat-fault-candidates { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
 .repeat-fault-candidates li { display: grid; gap: 6px; min-width: 0; border-top: 1px solid var(--border); padding-top: 8px; font-size: .8rem; }
 .repeat-fault-actions { margin-top: 3px; }
+.repeat-fault-form, .repeat-fault-reason { display: grid; gap: 7px; margin: 0; }
+.repeat-fault-form button { justify-self: start; }
+.repeat-fault-reason dt { font-weight: 700; }
+.repeat-fault-reason dd { margin: 0; white-space: pre-wrap; }
 .detail-control { margin-top: 12px; }
 .labor-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: #f8fafb; }
 .labor-controls .ghost-button { grid-column: 1 / -1; }

@@ -144,6 +144,7 @@ class RepeatFaultReview(Base):
     )
     decision: Mapped[str] = mapped_column(String(10))
     matched_codes: Mapped[list[str]] = mapped_column(JSON)
+    repeat_reason: Mapped[str | None] = mapped_column(Text)
     reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
