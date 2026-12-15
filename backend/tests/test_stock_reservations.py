@@ -171,7 +171,9 @@ def test_stock_movement_filters_and_csv_use_the_same_istanbul_dates_and_order(cl
     first = checked(shop.get(f"{base}/page", params={**filters, "limit": 1}))
     second = checked(shop.get(f"{base}/page", params={**filters, "limit": 1, "offset": first["next_offset"]}))
     assert first["next_offset"] == 1 and second["next_offset"] is None
-    assert first["items"] + second["items"] == all_results
+    paged_results = first["items"] + second["items"]
+    assert [row["id"] for row in paged_results] == [row["id"] for row in all_results]
+    assert all((row["part_sku"], row["part_name"], row["part_unit"]) == (item["sku"], item["name"], "piece") for row in paged_results)
     assert checked(shop.get(base, params={**filters, "movement_type": "stock_in"})) == []
 
     export = f"{base}/export.csv"
@@ -187,6 +189,16 @@ def test_stock_movement_filters_and_csv_use_the_same_istanbul_dates_and_order(cl
     assert all(row["sku"] == item["sku"] and row["work_order"] == f"SE-{order['id'][:6].upper()}" for row in exported)
     assert all(row["movement_type"] == "invoice_refund" and row["notes"] == "'=Örnek iade" for row in exported)
     assert [row["reference_number"] for row in exported] == [row["reference_number"] for row in all_results]
+
+    across_parts = {"work_order_id": order["id"], "movement_type": "invoice_refund"}
+    overview = checked(shop.get(f"{base}/page", params=across_parts))
+    assert {row["part_id"] for row in overview["items"]} == {item["id"], unrelated_part["id"]}
+    assert all(row["work_order_id"] == order["id"] for row in overview["items"])
+    overview_csv = list(DictReader(StringIO(shop.get(export, params=across_parts).content.decode("utf-8-sig"))))
+    assert {row["sku"] for row in overview_csv} == {item["sku"], unrelated_part["sku"]}
+    assert len(overview_csv) == len(overview["items"])
+    assert checked(other.get(f"{base}/page", params=across_parts))["items"] == []
+    assert not list(DictReader(StringIO(other.get(export, params=across_parts).content.decode("utf-8-sig"))))
 
     for path in (base, f"{base}/page", export):
         assert TestClient(main.app).get(path, params=filters).status_code == 401

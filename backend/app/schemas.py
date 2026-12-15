@@ -1361,8 +1361,14 @@ class StockMovementRead(BaseModel):
     created_at: UtcTimestamp
 
 
+class StockMovementWithPart(StockMovementRead):
+    part_sku: str
+    part_name: str
+    part_unit: str
+
+
 class StockMovementPage(BaseModel):
-    items: list[StockMovementRead]
+    items: list[StockMovementWithPart]
     next_offset: int | None
 
 

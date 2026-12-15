@@ -53,10 +53,11 @@ def read_page(db: Session, owner_id: UUID, filters: StockHistoryFilter, offset: 
     rows = db.execute(filters.query(owner_id).offset(offset).limit(limit + 1)).all()
     return schemas.StockMovementPage(
         items=[
-            schemas.StockMovementRead.model_validate(row).model_copy(update={
-                "work_order_id": order_id, "reference_number": number,
-            })
-            for row, order_id, number, *_ in rows[:limit]
+            schemas.StockMovementWithPart(
+                **schemas.StockMovementRead.model_validate(row).model_dump(exclude={"work_order_id", "reference_number"}),
+                work_order_id=order_id, reference_number=number, part_sku=sku, part_name=name, part_unit=unit,
+            )
+            for row, order_id, number, sku, name, unit in rows[:limit]
         ],
         next_offset=offset + limit if len(rows) > limit else None,
     )

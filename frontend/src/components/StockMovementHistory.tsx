@@ -4,17 +4,17 @@ import { Link } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { StockMovementFilterType, StockMovementFilters, StockMovementPage, WorkOrder } from "../types";
+import type { InventoryPart, StockMovementFilterType, StockMovementFilters, StockMovementPage, WorkOrder } from "../types";
 import { formatDate, formatNumber, orderCode } from "../utils";
 
-const emptyFilters: StockMovementFilters = { startDate: "", endDate: "", movementType: "", workOrderId: "" };
+const emptyFilters: StockMovementFilters = { partId: "", startDate: "", endDate: "", movementType: "", workOrderId: "" };
 const movementTypes: StockMovementFilterType[] = [
   "initial", "stock_in", "stock_out", "reservation_created", "reservation_released", "invoice_sale", "invoice_refund",
 ];
 
-export function StockMovementHistory({ partId, unit, revision, orders, vehicleCodes }: {
-  partId: string;
-  unit: string;
+export function StockMovementHistory({ partId, parts, revision, orders, vehicleCodes }: {
+  partId?: string;
+  parts: InventoryPart[];
   revision: number;
   orders: WorkOrder[];
   vehicleCodes: Map<string, string>;
@@ -29,11 +29,11 @@ export function StockMovementHistory({ partId, unit, revision, orders, vehicleCo
   const page = result?.key === key ? result.page : undefined;
   const reversed = draft.startDate && draft.endDate && new Date(draft.startDate) > new Date(draft.endDate);
   const hasFilters = Object.values(filters).some(Boolean);
-  const unitLabel = t(`inventory.unit.${unit}`);
+  const allParts = !partId;
 
   useEffect(() => {
     const controller = new AbortController();
-    void api.stockMovementPage(partId, filters, offset, controller.signal)
+    void api.stockMovementPage({ ...filters, partId: partId ?? filters.partId }, offset, controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
         if (offset > 0 && data.items.length === 0) setOffset(0);
@@ -43,10 +43,10 @@ export function StockMovementHistory({ partId, unit, revision, orders, vehicleCo
     return () => controller.abort();
   }, [partId, filters, offset, key]);
 
-  return <section className="stock-history" aria-labelledby="stock-history-heading">
+  return <section className={`stock-history${allParts ? " stock-history-overview" : ""}`} aria-labelledby="stock-history-heading">
     <div className="stock-history-heading">
-      <h4 id="stock-history-heading">{t("inventory.history")}</h4>
-      {page && <a className="ghost-button" href={api.stockMovementCsvUrl(partId, filters)}>
+      <h4 id="stock-history-heading">{t(allParts ? "inventory.allMovements" : "inventory.history")}</h4>
+      {page && <a className="ghost-button" href={api.stockMovementCsvUrl({ ...filters, partId: partId ?? filters.partId })}>
         <Download size={15} aria-hidden="true" />{t("inventory.exportMovements")}
       </a>}
     </div>
@@ -57,6 +57,13 @@ export function StockMovementHistory({ partId, unit, revision, orders, vehicleCo
         setFilters(draft);
       }
     }}>
+      {allParts && <div className="stock-history-filter-field">
+        <label htmlFor="stock-movement-part">{t("inventory.movementPart")}</label>
+        <select id="stock-movement-part" value={draft.partId} onChange={(event) => setDraft({ ...draft, partId: event.target.value })}>
+          <option value="">{t("inventory.allParts")}</option>
+          {parts.map((part) => <option key={part.id} value={part.id}>{part.sku} · {part.name}</option>)}
+        </select>
+      </div>}
       <label>{t("vehicleHistory.startDate")}<input type="date" value={draft.startDate}
         onChange={(event) => setDraft({ ...draft, startDate: event.target.value })} /></label>
       <label>{t("vehicleHistory.endDate")}<input type="date" value={draft.endDate}
@@ -101,7 +108,12 @@ export function StockMovementHistory({ partId, unit, revision, orders, vehicleCo
             const change = Number(item.quantity_delta);
             const movementType = item.reference_type === "invoice_refund" ? "invoice_refund" : item.movement_type;
             const note = item.notes === item.reference_number ? null : item.notes;
+            const unitLabel = t(`inventory.unit.${item.part_unit}`);
             return <li key={item.id}>
+              {allParts && <div className="stock-history-part">
+                <Link to={`/inventory?part=${item.part_id}`}>{item.part_name} <ArrowUpRight size={13} aria-hidden="true" /></Link>
+                <small>{item.part_sku}</small>
+              </div>}
               <div className="stock-history-main">
                 <strong>{t(`inventory.movement.${movementType}`)}</strong>
                 <time dateTime={item.created_at}>{formatDate(item.created_at, language, "Europe/Istanbul")}</time>

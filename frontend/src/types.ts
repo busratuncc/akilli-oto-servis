@@ -424,6 +424,7 @@ export type ReservedWorkOrderPart = Pick<InventoryPart, "sku" | "name" | "unit">
 export type StockMovementType = "initial" | "stock_in" | "stock_out" | "invoice_sale" | "reservation_created" | "reservation_released";
 export type StockMovementFilterType = StockMovementType | "invoice_refund";
 export type StockMovementFilters = {
+  partId: string;
   startDate: string;
   endDate: string;
   movementType: StockMovementFilterType | "";
@@ -444,7 +445,10 @@ export type StockMovement = {
   created_at: string;
 };
 
-export type StockMovementPage = { items: StockMovement[]; next_offset: number | null };
+export type StockMovementPage = {
+  items: (StockMovement & { part_sku: string; part_name: string; part_unit: string })[];
+  next_offset: number | null;
+};
 
 export type InventorySummary = {
   total_parts: number;

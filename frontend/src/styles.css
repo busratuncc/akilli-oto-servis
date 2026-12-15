@@ -606,6 +606,15 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .part-edit form { display: grid; gap: 10px; padding: 5px 0 16px; }
 .edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .stock-history { display: grid; gap: 9px; margin-top: 18px; }
+.inventory-page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inventory-movements-panel { min-width: 0; }
+.stock-history-overview { margin-top: 0; gap: 14px; }
+.stock-history-overview h4 { font-size: 1rem; }
+.stock-history-overview li { display: grid; grid-template-columns: minmax(125px, .9fr) minmax(0, 1.1fr) auto; align-items: start; }
+.stock-history-part { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.stock-history-part a { width: fit-content; font-size: .83rem; font-weight: 750; }
+.stock-history-part svg { vertical-align: middle; color: var(--muted); }
+.stock-history-part a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .stock-history h4 { margin: 0; font-size: .82rem; }
 .stock-history-heading, .stock-history-filter-actions, .stock-history-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .stock-history-heading, .stock-history-pagination { justify-content: space-between; }
@@ -1130,6 +1139,10 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 :root[data-theme="dark"] .part-edit summary { color: #c0cad3; }
 :root[data-theme="dark"] .stock-history .positive { color: #82d7b5; }
 :root[data-theme="dark"] .stock-history .negative { color: #f0a59d; }
+@media (max-width: 620px) {
+  .stock-history-overview li { grid-template-columns: minmax(0, 1fr) auto; }
+  .stock-history-part { grid-column: 1 / -1; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+}
 :root[data-theme="dark"] .stock-part-select { border-color: #354765; background: #131e2b; }
 :root[data-theme="dark"] .test-card-cta { border-color: #354765; background: #131e2b; }
 :root[data-theme="dark"] .test-mode-banner { color: #e6cf84; border-color: #66592c; background: #302c1b; }
