@@ -1,10 +1,13 @@
+from csv import DictReader
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from io import StringIO
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 
-from app import main, scheduling
+from app import main, models, scheduling
 from test_speech_and_estimate_changes import checked, deposit, extra
 from test_team_and_photos import create_invite
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
@@ -122,6 +125,81 @@ def test_approval_reserves_once_blocks_other_stock_uses_and_cancel_releases(clie
         assert times == sorted(times, reverse=True)
         assert all(stamp.utcoffset() == timedelta(0) and stamp <= datetime.now(timezone.utc) for stamp in times)
         assert history(other, oil_filter) == []
+
+
+def test_stock_movement_filters_and_csv_use_the_same_istanbul_dates_and_order(clients):
+    shop, other = clients
+    vehicle = create_vehicle(shop, "STOCK-CSV")
+    order = create_order(shop, vehicle, "P0300")
+    unrelated = create_order(shop, vehicle, "P0300")
+    item = part(shop, "CSV-FILTER", 4)
+    unrelated_part = part(shop, "CSV-OTHER", 4)
+    for work_order in (order, unrelated):
+        path, public, token = offer(
+            shop, work_order, [line(item, 1), line(unrelated_part, 1)], deposit_value="50",
+        )
+        with TestClient(main.app) as customer:
+            checked(customer.post(f"{public}/decision", json={**token, "decision": "approved"}))
+            deposit(customer, public, token)
+        checked(shop.post(f"{path}/invoice", json={}), 201)
+        checked(shop.post(f"{path}/cancel-and-refund", json={
+            "reason": "=Örnek iade", "return_unused_parts": True,
+        }))
+
+    base = "/api/inventory/movements"
+    target = next(row for row in history(shop, item) if row["work_order_id"] == order["id"] and row["reference_type"] == "invoice_refund")
+    midnight = datetime(2026, 12, 14, 21, tzinfo=timezone.utc)
+    with main.SessionLocal.begin() as db:
+        original = db.get(models.StockMovement, UUID(target["id"]))
+        original.created_at = midnight
+        for created_at in (midnight - timedelta(microseconds=1), midnight + timedelta(hours=23),
+                           midnight + timedelta(days=1)):
+            db.add(models.StockMovement(
+                part_id=original.part_id, movement_type=original.movement_type, quantity_delta=original.quantity_delta,
+                balance_after=original.balance_after, reference_type=original.reference_type, reference_id=original.reference_id,
+                created_at=created_at, notes=original.notes,
+            ))
+    filters = {
+        "part_id": item["id"], "work_order_id": order["id"], "movement_type": "invoice_refund",
+        "start_date": "2026-12-15", "end_date": "2026-12-15",
+    }
+    all_results = checked(shop.get(base, params=filters))
+    assert len(all_results) == 2
+    assert [datetime.fromisoformat(row["created_at"]) for row in all_results] == [
+        midnight + timedelta(hours=23), midnight,
+    ]
+    first = checked(shop.get(f"{base}/page", params={**filters, "limit": 1}))
+    second = checked(shop.get(f"{base}/page", params={**filters, "limit": 1, "offset": first["next_offset"]}))
+    assert first["next_offset"] == 1 and second["next_offset"] is None
+    assert first["items"] + second["items"] == all_results
+    assert checked(shop.get(base, params={**filters, "movement_type": "stock_in"})) == []
+
+    export = f"{base}/export.csv"
+    response = shop.get(export, params=filters)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/csv; charset=utf-8"
+    assert response.headers["content-disposition"] == 'attachment; filename="stok-hareketleri.csv"'
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.content.startswith(b"\xef\xbb\xbf")
+    exported = list(DictReader(StringIO(response.content.decode("utf-8-sig"))))
+    assert len(exported) == 2
+    assert exported[-1]["date_istanbul"] == "2026-12-15T00:00:00+03:00"
+    assert all(row["sku"] == item["sku"] and row["work_order"] == f"SE-{order['id'][:6].upper()}" for row in exported)
+    assert all(row["movement_type"] == "invoice_refund" and row["notes"] == "'=Örnek iade" for row in exported)
+    assert [row["reference_number"] for row in exported] == [row["reference_number"] for row in all_results]
+
+    for path in (base, f"{base}/page", export):
+        assert TestClient(main.app).get(path, params=filters).status_code == 401
+        assert shop.get(path, params={**filters, "start_date": "2026-12-16"}).status_code == 422
+        assert shop.get(path, params={**filters, "movement_type": "invalid"}).status_code == 422
+    assert checked(other.get(f"{base}/page", params=filters))["items"] == []
+    assert not list(DictReader(StringIO(other.get(export, params=filters).content.decode("utf-8-sig"))))
+    _, invite = create_invite(shop, "shop2@example.com", "advisor")
+    checked(other.post("/api/team/accept", json=invite))
+    assert other.get(export, params=filters).content == response.content
+    member = checked(shop.get("/api/team/members"))[0]
+    assert shop.patch(f"/api/team/members/{member['id']}", json={"role": "mechanic"}).status_code == 204
+    assert other.get(export, params=filters).status_code == 403
 
 
 def test_approved_extra_reserves_until_refund_cancels_unbilled_job(clients):

@@ -607,6 +607,13 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .stock-history { display: grid; gap: 9px; margin-top: 18px; }
 .stock-history h4 { margin: 0; font-size: .82rem; }
+.stock-history-heading, .stock-history-filter-actions, .stock-history-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.stock-history-heading, .stock-history-pagination { justify-content: space-between; }
+.stock-history-heading .ghost-button, .stock-history-pagination button { min-height: 36px; padding-inline: 10px; font-size: .76rem; }
+.stock-history-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 8px 10px; }
+.stock-history-filter-field { display: grid; align-content: start; gap: 7px; min-width: 0; }
+.stock-history-filters select, .stock-history-filters input { min-width: 0; }
+.stock-history-filter-actions, .stock-history-filters .inline-warning { grid-column: 1 / -1; }
 .stock-history p { margin: 0; color: var(--muted); font-size: .75rem; }
 .stock-history ul { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .stock-history li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }

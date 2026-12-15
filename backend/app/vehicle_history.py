@@ -1,24 +1,11 @@
-from dataclasses import dataclass
-from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, load_only, selectinload
 
-from app import finance, models, scheduling, schemas
-
-
-@dataclass(frozen=True)
-class DateRange:
-    start_date: date | None = None
-    end_date: date | None = None
-
-    def conditions(self, column):
-        if self.start_date and self.start_date > date.min:
-            yield column >= scheduling.local_day_start(self.start_date)
-        if self.end_date and self.end_date < date.max:
-            yield column < scheduling.local_day_start(self.end_date + timedelta(days=1))
+from app import finance, models, schemas
+from app.date_range import DateRange
 
 
 def read(

@@ -12,7 +12,7 @@ from app.pdf_documents import (
     ACCENT, BOLD, BORDER, INK, MARGIN, MUTED, PALE, REGULAR, build_document, display_date, number, paragraph,
     prepare_fonts,
 )
-from app.vehicle_history import DateRange
+from app.date_range import DateRange
 
 LABELS = {
     "title": ("Araç geçmişi", "Vehicle history"),

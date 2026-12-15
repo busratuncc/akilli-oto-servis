@@ -7,16 +7,17 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from sqlalchemy import and_, func, or_, select, text, update
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, load_only, selectinload
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import access, financial_pdf, photo_processing, repeat_faults, speech_evaluation, stock_allocation, vehicle_history, vehicle_history_pdf, work_order_review
+from app import access, financial_pdf, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, vehicle_history, vehicle_history_pdf, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
+from app.date_range import DateRange, read_date_range
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
 app.router.route_class = access.WorkshopRoute
@@ -1306,16 +1307,8 @@ def get_vehicle(
     return vehicle_read(ensure_owned_vehicle(vehicle_id, request.state.owner_id, db), db)
 
 
-def vehicle_history_date_range(
-    start_date: date | None = None, end_date: date | None = None,
-) -> vehicle_history.DateRange:
-    if start_date and end_date and start_date > end_date:
-        raise HTTPException(status_code=422, detail="Başlangıç tarihi bitiş tarihinden sonra olamaz")
-    return vehicle_history.DateRange(start_date, end_date)
-
-
 def read_vehicle_history(
-    vehicle_id: uuid.UUID, request: Request, db: Session, date_range: vehicle_history.DateRange,
+    vehicle_id: uuid.UUID, request: Request, db: Session, date_range: DateRange,
 ) -> schemas.VehicleHistoryRead:
     owner_id = request.state.owner_id
     vehicle = vehicle_read(ensure_owned_vehicle(vehicle_id, owner_id, db), db)
@@ -1327,7 +1320,7 @@ def read_vehicle_history(
 @app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/history", response_model=schemas.VehicleHistoryRead)
 def get_vehicle_history(
     vehicle_id: uuid.UUID, request: Request, db: Session = Depends(get_db),
-    date_range: vehicle_history.DateRange = Depends(vehicle_history_date_range),
+    date_range: DateRange = Depends(read_date_range),
 ) -> schemas.VehicleHistoryRead:
     return read_vehicle_history(vehicle_id, request, db, date_range)
 
@@ -1335,7 +1328,7 @@ def get_vehicle_history(
 @app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/history/pdf")
 def download_vehicle_history_pdf(
     vehicle_id: uuid.UUID, request: Request, language: schemas.Language = "tr", db: Session = Depends(get_db),
-    date_range: vehicle_history.DateRange = Depends(vehicle_history_date_range),
+    date_range: DateRange = Depends(read_date_range),
 ) -> Response:
     data = read_vehicle_history(vehicle_id, request, db, date_range)
     workshop = workshop_name(db, request.state.owner_id)
@@ -2184,46 +2177,54 @@ def record_stock_movement(
     return part
 
 
-@app.get(
-    f"{settings.api_prefix}/inventory/movements",
-    response_model=list[schemas.StockMovementRead],
-)
-def list_stock_movements(
-    request: Request,
-    response: Response,
+def stock_history_filters(
     part_id: uuid.UUID | None = None,
+    movement_type: schemas.StockMovementFilterType | None = None,
+    work_order_id: uuid.UUID | None = None,
+    date_range: DateRange = Depends(read_date_range),
+) -> stock_history.StockHistoryFilter:
+    return stock_history.StockHistoryFilter(part_id, date_range, movement_type, work_order_id)
+
+
+@app.get(f"{settings.api_prefix}/inventory/movements", response_model=list[schemas.StockMovementRead])
+def list_stock_movements(
+    request: Request, response: Response,
+    filters: stock_history.StockHistoryFilter = Depends(stock_history_filters),
     db: Session = Depends(get_db),
 ) -> list[schemas.StockMovementRead]:
-    owner_id = request.state.owner_id
-    movement, invoice, record = models.StockMovement, models.Invoice, models.Estimate
-    query = (
-        select(
-            movement,
-            func.coalesce(invoice.work_order_id, record.work_order_id),
-            func.coalesce(invoice.invoice_number, record.estimate_number),
-        )
-        .join(movement.part)
-        .outerjoin(invoice, and_(
-            movement.reference_type.in_(("invoice", "invoice_refund")),
-            movement.reference_id == invoice.id, invoice.owner_id == owner_id,
-        ))
-        .outerjoin(record, and_(
-            movement.reference_type == "estimate",
-            movement.reference_id == record.id, record.owner_id == owner_id,
-        ))
-        .where(models.InventoryPart.owner_id == owner_id)
-        .order_by(movement.created_at.desc(), movement.id.desc())
-        .limit(100)
-    )
-    if part_id is not None:
-        query = query.where(movement.part_id == part_id)
     response.headers["Cache-Control"] = "private, no-store"
-    return [
-        schemas.StockMovementRead.model_validate(row).model_copy(update={
-            "work_order_id": order_id, "reference_number": number,
-        })
-        for row, order_id, number in db.execute(query)
-    ]
+    return stock_history.read_page(db, request.state.owner_id, filters, offset=0, limit=100).items
+
+
+@app.get(f"{settings.api_prefix}/inventory/movements/page", response_model=schemas.StockMovementPage)
+def list_stock_movement_page(
+    request: Request, response: Response,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=12, ge=1, le=100),
+    filters: stock_history.StockHistoryFilter = Depends(stock_history_filters),
+    db: Session = Depends(get_db),
+) -> schemas.StockMovementPage:
+    response.headers["Cache-Control"] = "private, no-store"
+    return stock_history.read_page(db, request.state.owner_id, filters, offset, limit)
+
+
+@app.get(f"{settings.api_prefix}/inventory/movements/export.csv")
+def export_stock_movements(
+    request: Request, filters: stock_history.StockHistoryFilter = Depends(stock_history_filters),
+) -> StreamingResponse:
+    owner_id = request.state.owner_id
+
+    def rows():
+        with SessionLocal() as db:
+            yield from stock_history.export_csv(db, owner_id, filters)
+
+    return StreamingResponse(
+        rows(), media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="stok-hareketleri.csv"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @app.get(

@@ -1233,6 +1233,9 @@ class CustomerChallengeVerify(CustomerChallengeAccess):
 
 
 StockMovementType = Literal["initial", "stock_in", "stock_out", "invoice_sale", "reservation_created", "reservation_released"]
+StockMovementFilterType = Literal[
+    "initial", "stock_in", "stock_out", "invoice_sale", "reservation_created", "reservation_released", "invoice_refund",
+]
 
 
 class InventoryPartCreate(BaseModel):
@@ -1356,6 +1359,11 @@ class StockMovementRead(BaseModel):
     work_order_id: uuid.UUID | None = None
     notes: str | None
     created_at: UtcTimestamp
+
+
+class StockMovementPage(BaseModel):
+    items: list[StockMovementRead]
+    next_offset: int | None
 
 
 class InventorySummary(BaseModel):

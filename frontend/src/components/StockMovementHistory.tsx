@@ -1,43 +1,103 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Download } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { StockMovement } from "../types";
+import type { StockMovementFilterType, StockMovementFilters, StockMovementPage, WorkOrder } from "../types";
 import { formatDate, formatNumber, orderCode } from "../utils";
 
-const pageSize = 12;
+const emptyFilters: StockMovementFilters = { startDate: "", endDate: "", movementType: "", workOrderId: "" };
+const movementTypes: StockMovementFilterType[] = [
+  "initial", "stock_in", "stock_out", "reservation_created", "reservation_released", "invoice_sale", "invoice_refund",
+];
 
-export function StockMovementHistory({ partId, unit, revision }: { partId: string; unit: string; revision: number }) {
+export function StockMovementHistory({ partId, unit, revision, orders, vehicleCodes }: {
+  partId: string;
+  unit: string;
+  revision: number;
+  orders: WorkOrder[];
+  vehicleCodes: Map<string, string>;
+}) {
   const { language, t } = useI18n();
-  const [movements, setMovements] = useState<StockMovement[] | null>();
-  const [limit, setLimit] = useState(pageSize);
+  const [draft, setDraft] = useState(emptyFilters);
+  const [filters, setFilters] = useState(emptyFilters);
+  const [offset, setOffset] = useState(0);
+  const [result, setResult] = useState<{ key: string; page: StockMovementPage | null }>();
   const [attempt, setAttempt] = useState(0);
+  const key = JSON.stringify([partId, filters, revision, offset, attempt]);
+  const page = result?.key === key ? result.page : undefined;
+  const reversed = draft.startDate && draft.endDate && new Date(draft.startDate) > new Date(draft.endDate);
+  const hasFilters = Object.values(filters).some(Boolean);
   const unitLabel = t(`inventory.unit.${unit}`);
 
   useEffect(() => {
     const controller = new AbortController();
-    void api.listStockMovements(partId, controller.signal)
-      .then((items) => { if (!controller.signal.aborted) setMovements(items); })
-      .catch(() => { if (!controller.signal.aborted) setMovements(null); });
+    void api.stockMovementPage(partId, filters, offset, controller.signal)
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (offset > 0 && data.items.length === 0) setOffset(0);
+        else setResult({ key, page: data });
+      })
+      .catch(() => { if (!controller.signal.aborted) setResult({ key, page: null }); });
     return () => controller.abort();
-  }, [partId, revision, attempt]);
+  }, [partId, filters, offset, key]);
 
   return <section className="stock-history" aria-labelledby="stock-history-heading">
-    <h4 id="stock-history-heading">{t("inventory.history")}</h4>
-    {movements === undefined ? <p role="status">{t("common.loading")}</p>
-      : movements === null ? <div className="stock-reservations-error" role="alert">
+    <div className="stock-history-heading">
+      <h4 id="stock-history-heading">{t("inventory.history")}</h4>
+      {page && <a className="ghost-button" href={api.stockMovementCsvUrl(partId, filters)}>
+        <Download size={15} aria-hidden="true" />{t("inventory.exportMovements")}
+      </a>}
+    </div>
+    <form className="stock-history-filters" onSubmit={(event) => {
+      event.preventDefault();
+      if (!reversed) {
+        setOffset(0);
+        setFilters(draft);
+      }
+    }}>
+      <label>{t("vehicleHistory.startDate")}<input type="date" value={draft.startDate}
+        onChange={(event) => setDraft({ ...draft, startDate: event.target.value })} /></label>
+      <label>{t("vehicleHistory.endDate")}<input type="date" value={draft.endDate}
+        onChange={(event) => setDraft({ ...draft, endDate: event.target.value })} /></label>
+      <div className="stock-history-filter-field">
+        <label htmlFor="stock-movement-type">{t("inventory.movementType")}</label>
+        <select id="stock-movement-type" value={draft.movementType} onChange={(event) => setDraft({
+        ...draft, movementType: event.target.value as StockMovementFilters["movementType"],
+        })}>
+          <option value="">{t("common.all")}</option>
+          {movementTypes.map((type) => <option key={type} value={type}>{t(`inventory.movement.${type}`)}</option>)}
+        </select>
+      </div>
+      <div className="stock-history-filter-field">
+        <label htmlFor="stock-movement-order">{t("inventory.movementWorkOrder")}</label>
+        <select id="stock-movement-order" value={draft.workOrderId} onChange={(event) => setDraft({ ...draft, workOrderId: event.target.value })}>
+          <option value="">{t("common.all")}</option>
+          {orders.map((order) => <option key={order.id} value={order.id}>{orderCode(order.id)} · {vehicleCodes.get(order.vehicle_id) ?? order.customer_complaint}</option>)}
+        </select>
+      </div>
+      <div className="stock-history-filter-actions">
+        <button type="submit" className="secondary-button" disabled={Boolean(reversed)}>{t("vehicleHistory.applyDates")}</button>
+        <button type="button" className="ghost-button" disabled={!hasFilters && !Object.values(draft).some(Boolean)} onClick={() => {
+          setDraft(emptyFilters);
+          setFilters(emptyFilters);
+          setOffset(0);
+        }}>{t("vehicleHistory.clearDates")}</button>
+      </div>
+      {reversed && <p className="inline-warning" role="alert">{t("vehicleHistory.reversedDates")}</p>}
+    </form>
+    {page === undefined ? <p role="status">{t("common.loading")}</p>
+      : page === null ? <div className="stock-reservations-error" role="alert">
         <p>{t("inventory.historyError")}</p>
         <button type="button" className="ghost-button" onClick={() => {
-          setMovements(undefined);
           setAttempt((value) => value + 1);
         }}>{t("common.refresh")}</button>
       </div>
-      : movements.length === 0 ? <p>{t("inventory.noMovements")}</p>
+      : page.items.length === 0 ? <p role="status">{t(hasFilters ? "inventory.noFilteredMovements" : "inventory.noMovements")}</p>
       : <>
         <ul>
-          {movements.slice(0, limit).map((item) => {
+          {page.items.map((item) => {
             const change = Number(item.quantity_delta);
             const movementType = item.reference_type === "invoice_refund" ? "invoice_refund" : item.movement_type;
             const note = item.notes === item.reference_number ? null : item.notes;
@@ -60,9 +120,12 @@ export function StockMovementHistory({ partId, unit, revision }: { partId: strin
             </li>;
           })}
         </ul>
-        {movements.length > limit && <button type="button" className="ghost-button" onClick={() => setLimit((count) => count + pageSize)}>
-          {t("inventory.historyMore")}
-        </button>}
+        {(offset > 0 || page.next_offset !== null) && <div className="stock-history-pagination">
+          <button type="button" className="ghost-button" disabled={offset === 0}
+            onClick={() => setOffset((current) => Math.max(0, current - 12))}>{t("evaluation.previousPage")}</button>
+          <button type="button" className="ghost-button" disabled={page.next_offset === null}
+            onClick={() => setOffset(page.next_offset ?? offset)}>{t("evaluation.nextPage")}</button>
+        </div>}
       </>}
   </section>;
 }

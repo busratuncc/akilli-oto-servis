@@ -31,7 +31,8 @@ import type {
   PaymentCreatePayload,
   InventoryPart,
   InventorySummary,
-  StockMovement,
+  StockMovementFilters,
+  StockMovementPage,
   StockReservation,
   ReservedWorkOrderPart,
   CardPaymentStartResult,
@@ -106,6 +107,14 @@ function vehicleHistoryQuery(startDate: string, endDate: string) {
   const query = new URLSearchParams();
   if (startDate) query.set("start_date", startDate);
   if (endDate) query.set("end_date", endDate);
+  return query;
+}
+
+function stockMovementQuery(partId: string, filters: StockMovementFilters) {
+  const query = vehicleHistoryQuery(filters.startDate, filters.endDate);
+  query.set("part_id", partId);
+  if (filters.movementType) query.set("movement_type", filters.movementType);
+  if (filters.workOrderId) query.set("work_order_id", filters.workOrderId);
   return query;
 }
 
@@ -251,8 +260,13 @@ export const api = {
   listStockReservations: (partId: string, signal?: AbortSignal) =>
     request<StockReservation[]>(`/inventory/parts/${partId}/reservations`, { signal }),
   inventorySummary: () => request<InventorySummary>("/inventory/summary"),
-  listStockMovements: (partId: string, signal?: AbortSignal) =>
-    request<StockMovement[]>(`/inventory/movements?part_id=${encodeURIComponent(partId)}`, { signal }),
+  stockMovementPage: (partId: string, filters: StockMovementFilters, offset: number, signal?: AbortSignal) => {
+    const query = stockMovementQuery(partId, filters);
+    query.set("offset", String(offset));
+    return request<StockMovementPage>(`/inventory/movements/page?${query}`, { signal });
+  },
+  stockMovementCsvUrl: (partId: string, filters: StockMovementFilters) =>
+    `${API_URL}/inventory/movements/export.csv?${stockMovementQuery(partId, filters)}`,
   createInventoryPart: (payload: Record<string, unknown>) =>
     request<InventoryPart>("/inventory/parts", {
       method: "POST",
