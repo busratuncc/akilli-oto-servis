@@ -1,4 +1,5 @@
 from csv import DictReader
+from datetime import datetime, timezone
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -181,6 +182,56 @@ def test_exports_all_matching_obd_corrections_in_separate_csv_columns(clients) -
     assert len(all_rows) == len(fragments) + 1
     assert {"İlk algılanan": "sıfır iki dokuz dokuz", "Onaylanan kod": "P0299"} in all_rows
     assert list(DictReader(StringIO(other.get(path, params={"recording_id": str(recording_id)}).content.decode("utf-8-sig")))) == []
+
+
+def test_filters_obd_table_and_csv_by_istanbul_confirmation_date_and_code(clients) -> None:
+    workshop, other = clients
+    recording_id, second_recording = uuid4(), uuid4()
+    fixtures = [
+        (recording_id, "Önceki gün", "U0100", datetime(2026, 12, 14, 20, 59, tzinfo=timezone.utc)),
+        (recording_id, "Günün başlangıcı", "U0100", datetime(2026, 12, 14, 21, tzinfo=timezone.utc)),
+        (recording_id, "Farklı onaylanan kod", "P0100", datetime(2026, 12, 15, 11, tzinfo=timezone.utc)),
+        (second_recording, "Günün sonu", "U0100", datetime(2026, 12, 15, 20, 59, tzinfo=timezone.utc)),
+        (second_recording, "Sonraki gün", "U0100", datetime(2026, 12, 15, 21, tzinfo=timezone.utc)),
+    ]
+    with main.SessionLocal.begin() as db:
+        owner_id = db.scalar(main.select(main.models.User.id).where(main.models.User.email == "shop1@example.com"))
+        for position, (recording, fragment, code, created_at) in enumerate(fixtures):
+            db.add(main.models.SpeechObdCorrection(
+                owner_id=owner_id, recording_id=recording, candidate_start=position,
+                original_fragment=fragment, original_suffix="0100", confirmed_code=code, created_at=created_at,
+            ))
+
+    list_path = "/api/speech-evaluations/obd-corrections"
+    csv_path = f"{list_path}/export.csv"
+    for params, expected in [
+        (
+            {"start_date": "2026-12-15", "end_date": "2026-12-15", "confirmed_code": " u0100 "},
+            [("Günün sonu", "U0100"), ("Günün başlangıcı", "U0100")],
+        ),
+        (
+            {"end_date": "2026-12-15", "recording_id": str(recording_id), "confirmed_code": "P0100"},
+            [("Farklı onaylanan kod", "P0100")],
+        ),
+        (
+            {"start_date": "2026-12-16"},
+            [("Sonraki gün", "U0100")],
+        ),
+    ]:
+        response = workshop.get(list_path, params=params)
+        assert response.status_code == 200, response.text
+        assert [(row["original_fragment"], row["confirmed_code"]) for row in response.json()] == expected
+        response = workshop.get(csv_path, params=params)
+        assert response.status_code == 200, response.text
+        reader = DictReader(StringIO(response.content.decode("utf-8-sig")))
+        assert [(row["İlk algılanan"], row["Onaylanan kod"]) for row in reader] == expected
+
+    assert other.get(list_path, params={"confirmed_code": "U0100"}).json() == []
+    other_csv = other.get(csv_path, params={"confirmed_code": "U0100"})
+    assert list(DictReader(StringIO(other_csv.content.decode("utf-8-sig")))) == []
+    for path in (list_path, csv_path):
+        assert workshop.get(path, params={"start_date": "2026-12-16", "end_date": "2026-12-15"}).status_code == 422
+        assert workshop.get(path, params={"confirmed_code": "X0100"}).status_code == 422
 
 
 @pytest.mark.parametrize(("text", "expected"), [

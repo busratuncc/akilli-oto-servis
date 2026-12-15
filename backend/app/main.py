@@ -2978,23 +2978,35 @@ async def transcribe_audio(
             target.unlink(missing_ok=True)
 
 
+def read_obd_correction_filters(
+    recording_id: uuid.UUID | None = None,
+    confirmed_code: str | None = Query(default=None, max_length=32),
+    date_range: DateRange = Depends(read_date_range),
+) -> speech_evaluation.ObdCorrectionFilters:
+    code = confirmed_code.strip().upper() if confirmed_code else None
+    if code and not obd.CANONICAL_CODE.fullmatch(code):
+        raise HTTPException(status_code=422, detail="P0299 biçiminde geçerli bir OBD kodu girin")
+    return speech_evaluation.ObdCorrectionFilters(recording_id, date_range, code)
+
+
 @app.get(f"{settings.api_prefix}/speech-evaluations/obd-corrections", response_model=list[schemas.SpeechObdCorrectionRead])
 def list_speech_obd_corrections(
     request: Request, db: Session = Depends(get_db),
-    recording_id: uuid.UUID | None = None,
+    filters: speech_evaluation.ObdCorrectionFilters = Depends(read_obd_correction_filters),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
-    query = speech_evaluation.obd_corrections_query(request.state.owner_id, recording_id)
+    query = filters.query(request.state.owner_id)
     return db.scalars(query.offset(offset).limit(limit)).all()
 
 
 @app.get(f"{settings.api_prefix}/speech-evaluations/obd-corrections/export.csv")
 def export_speech_obd_corrections(
-    request: Request, db: Session = Depends(get_db), recording_id: uuid.UUID | None = None,
+    request: Request, db: Session = Depends(get_db),
+    filters: speech_evaluation.ObdCorrectionFilters = Depends(read_obd_correction_filters),
 ) -> StreamingResponse:
     return StreamingResponse(
-        speech_evaluation.obd_corrections_csv(db, request.state.owner_id, recording_id),
+        speech_evaluation.obd_corrections_csv(db, request.state.owner_id, filters),
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": 'attachment; filename="obd-duzeltmeleri.csv"',

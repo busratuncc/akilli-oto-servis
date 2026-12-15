@@ -371,6 +371,9 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .voice-obd-fields { display: grid; grid-template-columns: minmax(72px, .45fr) minmax(0, 1fr); gap: 8px; }
 .voice-obd-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .obd-history-link { margin-top: 12px; }
+.speech-obd-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); align-items: end; gap: 10px; }
+.speech-obd-filters input { min-width: 0; }
+.speech-obd-filters .inline-warning { grid-column: 1 / -1; }
 .extraction-panel { min-height: 470px; }
 .provider-chip { color: #6546ad; background: #f2edff; }
 .research-chip { color: #6546ad; background: #eee8ff; }

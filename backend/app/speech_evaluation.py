@@ -5,6 +5,7 @@ import json
 import re
 import unicodedata
 import uuid
+from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 from app import models, obd, services
 from app.config import settings
 from app.csv_export import csv_cell
+from app.date_range import DateRange
 
 
 def obd_confirmation_token(owner_id: uuid.UUID, recording_id: uuid.UUID, start: int, fragment: str, suffix: str) -> str:
@@ -19,22 +21,30 @@ def obd_confirmation_token(owner_id: uuid.UUID, recording_id: uuid.UUID, start: 
     return hmac.digest(settings.auth_secret.encode(), message, "sha256").hex()
 
 
-def obd_corrections_query(owner_id: uuid.UUID, recording_id: uuid.UUID | None):
-    model = models.SpeechObdCorrection
-    query = select(model).where(model.owner_id == owner_id)
-    if recording_id is not None:
-        return query.where(model.recording_id == recording_id).order_by(model.candidate_start)
-    return query.order_by(model.created_at.desc(), model.id.desc())
+@dataclass(frozen=True)
+class ObdCorrectionFilters:
+    recording_id: uuid.UUID | None
+    date_range: DateRange
+    confirmed_code: str | None
+
+    def query(self, owner_id: uuid.UUID):
+        model = models.SpeechObdCorrection
+        query = select(model).where(model.owner_id == owner_id, *self.date_range.conditions(model.created_at))
+        if self.confirmed_code:
+            query = query.where(model.confirmed_code == self.confirmed_code)
+        if self.recording_id is not None:
+            return query.where(model.recording_id == self.recording_id).order_by(model.candidate_start)
+        return query.order_by(model.created_at.desc(), model.id.desc())
 
 
-def obd_corrections_csv(db: Session, owner_id: uuid.UUID, recording_id: uuid.UUID | None):
+def obd_corrections_csv(db: Session, owner_id: uuid.UUID, filters: ObdCorrectionFilters):
     output = io.StringIO(newline="")
     writer = csv.writer(output)
     writer.writerow(("İlk algılanan", "Onaylanan kod"))
     yield "\ufeff" + output.getvalue()
 
     model = models.SpeechObdCorrection
-    query = obd_corrections_query(owner_id, recording_id).with_only_columns(model.original_fragment, model.confirmed_code)
+    query = filters.query(owner_id).with_only_columns(model.original_fragment, model.confirmed_code)
     for batch in db.execute(query.execution_options(yield_per=500)).partitions():
         output.seek(0)
         output.truncate(0)

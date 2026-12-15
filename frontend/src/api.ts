@@ -20,6 +20,7 @@ import type {
   SpeechEvaluation,
   SpeechEvaluationInput,
   SpeechObdCorrection,
+  SpeechObdCorrectionFilters,
   TranscriptionResult,
   AuthMessage,
   AuthResponse,
@@ -114,6 +115,13 @@ function vehicleHistoryQuery(startDate: string, endDate: string) {
   const query = new URLSearchParams();
   if (startDate) query.set("start_date", startDate);
   if (endDate) query.set("end_date", endDate);
+  return query;
+}
+
+function speechObdCorrectionQuery(recordingId: string | null, filters: SpeechObdCorrectionFilters) {
+  const query = vehicleHistoryQuery(filters.startDate, filters.endDate);
+  if (recordingId) query.set("recording_id", recordingId);
+  if (filters.confirmedCode) query.set("confirmed_code", filters.confirmedCode);
   return query;
 }
 
@@ -212,15 +220,14 @@ export const api = {
   listSpeechEvaluations: () => request<SpeechEvaluation[]>("/speech-evaluations"),
   saveSpeechEvaluation: (payload: SpeechEvaluationInput) =>
     request<SpeechEvaluation>("/speech-evaluations", { method: "POST", body: JSON.stringify(payload) }),
-  listSpeechObdCorrections: (recordingId: string | null, offset: number, limit: number, signal: AbortSignal) => {
-    const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
-    if (recordingId) query.set("recording_id", recordingId);
+  listSpeechObdCorrections: (recordingId: string | null, filters: SpeechObdCorrectionFilters, offset: number, limit: number, signal: AbortSignal) => {
+    const query = speechObdCorrectionQuery(recordingId, filters);
+    query.set("offset", String(offset));
+    query.set("limit", String(limit));
     return request<SpeechObdCorrection[]>("/speech-evaluations/obd-corrections?" + query, { signal });
   },
-  speechObdCorrectionsCsvUrl: (recordingId: string | null) => {
-    const path = API_URL + "/speech-evaluations/obd-corrections/export.csv";
-    return recordingId ? path + "?" + new URLSearchParams({ recording_id: recordingId }) : path;
-  },
+  speechObdCorrectionsCsvUrl: (recordingId: string | null, filters: SpeechObdCorrectionFilters) =>
+    API_URL + "/speech-evaluations/obd-corrections/export.csv?" + speechObdCorrectionQuery(recordingId, filters),
   saveSpeechObdCorrection: (payload: Omit<SpeechObdCorrection, "id" | "created_at"> & { confirmation_token: string }) =>
     request<SpeechObdCorrection>("/speech-evaluations/obd-corrections", { method: "POST", body: JSON.stringify(payload) }),
   getWorkOrderReview: (id: string) => request<WorkOrderReview>(`/work-orders/${id}/review`),

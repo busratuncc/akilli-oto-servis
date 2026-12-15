@@ -208,6 +208,12 @@ export type TranscriptionResult = {
   obd_candidates: TranscriptionObdCandidate[];
 };
 
+export type SpeechObdCorrectionFilters = {
+  startDate: string;
+  endDate: string;
+  confirmedCode: string;
+};
+
 export type SpeechObdCorrection = {
   id: string;
   recording_id: string;
