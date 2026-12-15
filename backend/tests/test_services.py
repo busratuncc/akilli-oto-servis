@@ -1,5 +1,8 @@
+from csv import DictReader
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -143,6 +146,41 @@ def test_saves_original_and_confirmed_obd_codes_for_each_recording_candidate(cli
     assert client.get(path, params={"recording_id": recording["recording_id"]}).json() == saved
     assert other_workshop.get(path, params={"recording_id": recording["recording_id"]}).json() == []
     assert len(client.get(path).json()) == 2
+
+
+def test_exports_all_matching_obd_corrections_in_separate_csv_columns(clients) -> None:
+    workshop, other = clients
+    with main.SessionLocal.begin() as db:
+        owner_id = db.scalar(main.select(main.models.User.id).where(main.models.User.email == "shop1@example.com"))
+        recording_id, second_recording = uuid4(), uuid4()
+        fragments = ['bey, "sıfır" bir sıfır sıfır', "=1+1"]
+        fragments += [f"Arıza adayı {index}" for index in range(21)]
+        for position, fragment in enumerate(fragments):
+            db.add(main.models.SpeechObdCorrection(
+                owner_id=owner_id, recording_id=recording_id, candidate_start=position,
+                original_fragment=fragment, original_suffix="0100", confirmed_code="U0100",
+            ))
+        db.add(main.models.SpeechObdCorrection(
+            owner_id=owner_id, recording_id=second_recording, candidate_start=0,
+            original_fragment="sıfır iki dokuz dokuz", original_suffix="0299", confirmed_code="P0299",
+        ))
+
+    path = "/api/speech-evaluations/obd-corrections/export.csv"
+    response = workshop.get(path, params={"recording_id": str(recording_id)})
+    assert response.status_code == 200
+    assert response.headers["content-disposition"] == 'attachment; filename="obd-duzeltmeleri.csv"'
+    assert response.content.startswith(b"\xef\xbb\xbf")
+    reader = DictReader(StringIO(response.content.decode("utf-8-sig")))
+    assert reader.fieldnames == ["İlk algılanan", "Onaylanan kod"]
+    rows = list(reader)
+    assert len(rows) == len(fragments)
+    assert rows[0] == {"İlk algılanan": fragments[0], "Onaylanan kod": "U0100"}
+    assert rows[1] == {"İlk algılanan": "'=1+1", "Onaylanan kod": "U0100"}
+    assert rows[-1] == {"İlk algılanan": fragments[-1], "Onaylanan kod": "U0100"}
+    all_rows = list(DictReader(StringIO(workshop.get(path).content.decode("utf-8-sig"))))
+    assert len(all_rows) == len(fragments) + 1
+    assert {"İlk algılanan": "sıfır iki dokuz dokuz", "Onaylanan kod": "P0299"} in all_rows
+    assert list(DictReader(StringIO(other.get(path, params={"recording_id": str(recording_id)}).content.decode("utf-8-sig")))) == []
 
 
 @pytest.mark.parametrize(("text", "expected"), [

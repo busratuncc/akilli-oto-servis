@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Download } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
@@ -32,7 +33,12 @@ export function SpeechObdCorrections() {
   return <section className="panel form-panel" aria-labelledby="speech-obd-corrections">
     <div className="procurement-heading">
       <h3 id="speech-obd-corrections">{t("speech.obdCorrections")}</h3>
-      {recordingId && <Link className="vehicle-history-link" to="/speech-evaluation" onClick={() => setPage(0)}>{t("speech.allObdCorrections")}</Link>}
+      <div className="voice-obd-actions">
+        {recordingId && <Link className="vehicle-history-link" to="/speech-evaluation" onClick={() => setPage(0)}>{t("speech.allObdCorrections")}</Link>}
+        <a className="ghost-button" href={api.speechObdCorrectionsCsvUrl(recordingId)}>
+          <Download size={15} aria-hidden="true" />{t("speech.obdDownloadCsv")}
+        </a>
+      </div>
     </div>
     {rows === undefined && <p role="status">{t("common.loading")}</p>}
     {rows === null && <div className="procurement-heading">

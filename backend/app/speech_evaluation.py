@@ -1,16 +1,45 @@
+import csv
 import hmac
+import io
 import json
 import re
 import unicodedata
 import uuid
 
-from app import obd, services
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app import models, obd, services
 from app.config import settings
+from app.csv_export import csv_cell
 
 
 def obd_confirmation_token(owner_id: uuid.UUID, recording_id: uuid.UUID, start: int, fragment: str, suffix: str) -> str:
     message = json.dumps(["speech-obd", str(owner_id), str(recording_id), start, fragment, suffix]).encode()
     return hmac.digest(settings.auth_secret.encode(), message, "sha256").hex()
+
+
+def obd_corrections_query(owner_id: uuid.UUID, recording_id: uuid.UUID | None):
+    model = models.SpeechObdCorrection
+    query = select(model).where(model.owner_id == owner_id)
+    if recording_id is not None:
+        return query.where(model.recording_id == recording_id).order_by(model.candidate_start)
+    return query.order_by(model.created_at.desc(), model.id.desc())
+
+
+def obd_corrections_csv(db: Session, owner_id: uuid.UUID, recording_id: uuid.UUID | None):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(("İlk algılanan", "Onaylanan kod"))
+    yield "\ufeff" + output.getvalue()
+
+    model = models.SpeechObdCorrection
+    query = obd_corrections_query(owner_id, recording_id).with_only_columns(model.original_fragment, model.confirmed_code)
+    for batch in db.execute(query.execution_options(yield_per=500)).partitions():
+        output.seek(0)
+        output.truncate(0)
+        writer.writerows((csv_cell(fragment), code) for fragment, code in batch)
+        yield output.getvalue()
 
 
 def normalize(text: str) -> str:

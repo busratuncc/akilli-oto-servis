@@ -217,6 +217,10 @@ export const api = {
     if (recordingId) query.set("recording_id", recordingId);
     return request<SpeechObdCorrection[]>("/speech-evaluations/obd-corrections?" + query, { signal });
   },
+  speechObdCorrectionsCsvUrl: (recordingId: string | null) => {
+    const path = API_URL + "/speech-evaluations/obd-corrections/export.csv";
+    return recordingId ? path + "?" + new URLSearchParams({ recording_id: recordingId }) : path;
+  },
   saveSpeechObdCorrection: (payload: Omit<SpeechObdCorrection, "id" | "created_at"> & { confirmation_token: string }) =>
     request<SpeechObdCorrection>("/speech-evaluations/obd-corrections", { method: "POST", body: JSON.stringify(payload) }),
   getWorkOrderReview: (id: string) => request<WorkOrderReview>(`/work-orders/${id}/review`),

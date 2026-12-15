@@ -2985,13 +2985,22 @@ def list_speech_obd_corrections(
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
-    model = models.SpeechObdCorrection
-    query = select(model).where(model.owner_id == request.state.owner_id)
-    if recording_id is not None:
-        query = query.where(model.recording_id == recording_id).order_by(model.candidate_start)
-    else:
-        query = query.order_by(model.created_at.desc(), model.id.desc())
+    query = speech_evaluation.obd_corrections_query(request.state.owner_id, recording_id)
     return db.scalars(query.offset(offset).limit(limit)).all()
+
+
+@app.get(f"{settings.api_prefix}/speech-evaluations/obd-corrections/export.csv")
+def export_speech_obd_corrections(
+    request: Request, db: Session = Depends(get_db), recording_id: uuid.UUID | None = None,
+) -> StreamingResponse:
+    return StreamingResponse(
+        speech_evaluation.obd_corrections_csv(db, request.state.owner_id, recording_id),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="obd-duzeltmeleri.csv"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @app.post(f"{settings.api_prefix}/speech-evaluations/obd-corrections", response_model=schemas.SpeechObdCorrectionRead)
