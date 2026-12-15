@@ -25,7 +25,7 @@ import type {
   Vehicle,
   WorkOrder,
 } from "../types";
-import { localDateTimeInputValue, orderCode } from "../utils";
+import { formatDateOnly, localDateTimeInputValue, orderCode } from "../utils";
 import { AppointmentScheduleDialog } from "./AppointmentScheduleDialog";
 
 type Props = {
@@ -422,7 +422,25 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
         </form>}
         <div className="reminder-list">{sortedReminders.length === 0 ? <div className="empty-state"><BellRing size={30} /><p>{t("schedule.noReminders")}</p><small>{t("schedule.noRemindersHelp")}</small></div> : sortedReminders.map((reminder) => <article className={`reminder-row reminder-${reminder.due_state}`} key={reminder.id}>
           <span className="reminder-icon">{reminder.due_state === "overdue" ? <AlertTriangle size={19} /> : reminder.due_state === "completed" ? <CheckCircle2 size={19} /> : <BellRing size={19} />}</span>
-          <div className="reminder-main"><div><strong>{reminder.title}</strong><span className={`due-state due-${reminder.due_state}`}>{t(`schedule.dueState.${reminder.due_state}`)}</span></div><span>{vehicleLabel(reminder.vehicle_id)}</span><small>{[reminder.due_date ? new Date(`${reminder.due_date}T12:00:00`).toLocaleDateString(locale) : null, reminder.due_mileage !== null ? `${reminder.due_mileage.toLocaleString(locale)} km` : null].filter(Boolean).join(" · ")}</small></div>
+          <div className="reminder-main">
+            <div className="reminder-title"><strong>{reminder.title}</strong><span className={`due-state due-${reminder.due_state}`}>{t(`schedule.dueState.${reminder.due_state}`)}</span></div>
+            <span>{vehicleLabel(reminder.vehicle_id)}</span>
+            <dl className="reminder-targets">
+              {reminder.due_date && <div>
+                <dt>{t("schedule.dueDate")}</dt>
+                <dd><time dateTime={reminder.due_date}>{formatDateOnly(reminder.due_date, language)}</time></dd>
+              </div>}
+              <div>
+                <dt>{t("schedule.dueMileage")}</dt>
+                <dd>{reminder.due_mileage === null ? t("schedule.targetMileageUnset") : `${reminder.due_mileage.toLocaleString(locale)} km`}</dd>
+              </div>
+              <div>
+                <dt>{t("schedule.currentMileage")}</dt>
+                <dd>{reminder.current_mileage === null ? t("schedule.currentMileageUnknown") : `${reminder.current_mileage.toLocaleString(locale)} km`}</dd>
+              </div>
+            </dl>
+            {reminder.overdue_reason && <p className="reminder-overdue-reason">{t(`schedule.overdueReason.${reminder.overdue_reason}`)}</p>}
+          </div>
           {reminder.status === "pending" && <div className="reminder-actions"><button className="secondary-button" onClick={() => void updateReminderStatus(reminder.id, "completed")}><CheckCircle2 size={15} /> {t("schedule.complete")}</button><button className="ghost-button" onClick={() => void updateReminderStatus(reminder.id, "dismissed")}>{t("schedule.dismiss")}</button></div>}
         </article>)}</div>
       </section>

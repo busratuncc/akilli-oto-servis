@@ -7,6 +7,8 @@ import re
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
+from app.scheduling import ReminderOverdueReason
+
 
 def to_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
@@ -554,8 +556,10 @@ class MaintenanceReminderRead(BaseModel):
     title: str
     due_date: date | None
     due_mileage: int | None
+    current_mileage: int | None
     status: ReminderStatus
     due_state: ReminderDueState
+    overdue_reason: ReminderOverdueReason | None
     notes: str | None
     completed_at: datetime | None
     created_at: datetime

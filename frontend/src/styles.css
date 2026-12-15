@@ -1017,9 +1017,14 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .reminder-overdue .reminder-icon { color: #b04a3f; background: #fff0ed; }
 .reminder-completed .reminder-icon { color: var(--green); background: #eaf8f3; }
 .reminder-main { min-width: 0; display: grid; gap: 4px; }
-.reminder-main > div { display: flex; align-items: center; gap: 8px; }
+.reminder-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .reminder-main strong { font-size: .83rem; }
-.reminder-main > span, .reminder-main small { color: var(--muted); font-size: .68rem; }
+.reminder-main > span { color: var(--muted); font-size: .72rem; }
+.reminder-targets { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0 0; }
+.reminder-targets > div { display: grid; gap: 2px; }
+.reminder-targets dt { color: var(--muted); font-size: .68rem; }
+.reminder-targets dd { margin: 0; font-size: .75rem; font-weight: 700; }
+.reminder-overdue-reason { margin: 3px 0 0; color: light-dark(#a93f35, #f2a39a); font-size: .72rem; font-weight: 700; }
 .due-state { padding: 4px 7px; border-radius: 999px; font-size: .6rem; font-weight: 850; }
 .due-overdue { color: #a93f35; background: #fff0ed; }
 .due-due_soon { color: #8a6813; background: #fff8dc; }

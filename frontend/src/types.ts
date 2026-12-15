@@ -633,8 +633,10 @@ export type MaintenanceReminder = {
   title: string;
   due_date: string | null;
   due_mileage: number | null;
+  current_mileage: number | null;
   status: ReminderStatus;
   due_state: ReminderDueState;
+  overdue_reason: "date" | "mileage" | "both" | null;
   notes: string | null;
   completed_at: string | null;
   created_at: string;

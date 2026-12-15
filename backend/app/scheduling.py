@@ -8,6 +8,7 @@ NON_BLOCKING_APPOINTMENT_STATUSES = ("completed", "cancelled", "no_show")
 SUGGESTION_HORIZON = timedelta(days=7)
 SUGGESTION_STEP = timedelta(minutes=15)
 ReminderState = Literal["overdue", "due_soon", "upcoming", "completed", "dismissed"]
+ReminderOverdueReason = Literal["date", "mileage", "both"]
 
 
 def normalize_interval(start: datetime, end: datetime) -> tuple[datetime, datetime]:
@@ -77,10 +78,24 @@ def reminder_state(
     current_mileage: int | None,
     today: date | None = None,
 ) -> ReminderState:
+    return assess_reminder(
+        status=status, due_date=due_date, due_mileage=due_mileage,
+        current_mileage=current_mileage, today=today,
+    )[0]
+
+
+def assess_reminder(
+    *,
+    status: str,
+    due_date: date | None,
+    due_mileage: int | None,
+    current_mileage: int | None,
+    today: date | None = None,
+) -> tuple[ReminderState, ReminderOverdueReason | None]:
     if status == "completed":
-        return "completed"
+        return "completed", None
     if status == "dismissed":
-        return "dismissed"
+        return "dismissed", None
 
     reference_date = today or workshop_today()
     overdue_by_date = due_date is not None and due_date < reference_date
@@ -89,8 +104,12 @@ def reminder_state(
         and current_mileage is not None
         and current_mileage >= due_mileage
     )
-    if overdue_by_date or overdue_by_mileage:
-        return "overdue"
+    if overdue_by_date and overdue_by_mileage:
+        return "overdue", "both"
+    if overdue_by_date:
+        return "overdue", "date"
+    if overdue_by_mileage:
+        return "overdue", "mileage"
 
     due_soon_by_date = due_date is not None and due_date <= reference_date + timedelta(days=7)
     due_soon_by_mileage = (
@@ -99,5 +118,5 @@ def reminder_state(
         and current_mileage + 500 >= due_mileage
     )
     if due_soon_by_date or due_soon_by_mileage:
-        return "due_soon"
-    return "upcoming"
+        return "due_soon", None
+    return "upcoming", None

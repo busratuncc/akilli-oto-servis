@@ -73,6 +73,44 @@ def test_terminal_reminder_status_has_priority():
     ) == "completed"
 
 
+def test_reminder_reads_explain_overdue_reasons_with_current_vehicle_mileage(clients):
+    owner, _ = clients
+    vehicle = create_vehicle(owner, "REMINDER-01")
+    today = scheduling.workshop_today()
+    yesterday = (today - timedelta(days=1)).isoformat()
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    checked(owner.patch(f"/api/vehicles/{vehicle}", json={"mileage": 128_000}))
+
+    endpoint = "/api/maintenance-reminders"
+    for title, due_date, due_mileage, state, reason in (
+        ("Kilometre", tomorrow, 32_654, "overdue", "mileage"),
+        ("Tarih", yesterday, 200_000, "overdue", "date"),
+        ("Her ikisi", yesterday, 128_000, "overdue", "both"),
+        ("Bugün", today.isoformat(), None, "due_soon", None),
+    ):
+        result = checked(owner.post(endpoint, json={
+            "vehicle_id": vehicle, "title": title, "due_date": due_date, "due_mileage": due_mileage,
+        }), 201)
+        assert (result["due_state"], result["overdue_reason"]) == (state, reason)
+        assert result["due_mileage"] == due_mileage
+        assert result["current_mileage"] == 128_000
+
+    checked(owner.patch(f"/api/vehicles/{vehicle}", json={"mileage": 210_000}))
+    records = {item["title"]: item for item in checked(owner.get(endpoint))}
+    assert records["Tarih"]["overdue_reason"] == "both"
+    assert records["Tarih"]["current_mileage"] == 210_000
+    for title, status in (("Kilometre", "completed"), ("Her ikisi", "dismissed")):
+        result = checked(owner.patch(f"{endpoint}/{records[title]['id']}", json={"status": status}))
+        assert result["due_state"] == status
+        assert result["overdue_reason"] is None
+
+    unknown = create_vehicle(owner, "REMINDER-02")
+    result = checked(owner.post(endpoint, json={
+        "vehicle_id": unknown, "title": "Kilometre bekleniyor", "due_mileage": 100,
+    }), 201)
+    assert (result["current_mileage"], result["overdue_reason"], result["due_state"]) == (None, None, "upcoming")
+
+
 def test_nearby_slots_keep_duration_and_avoid_past_and_overlapping_bookings():
     start = datetime(2026, 11, 14, 12, tzinfo=timezone.utc)
     end = start + timedelta(hours=1)

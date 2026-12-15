@@ -380,19 +380,23 @@ def technician_reads(user_id: uuid.UUID, db: Session) -> list[schemas.Technician
 
 
 def reminder_read(reminder: models.MaintenanceReminder) -> schemas.MaintenanceReminderRead:
+    current_mileage = reminder.vehicle.mileage
+    state, reason = scheduling.assess_reminder(
+        status=reminder.status,
+        due_date=reminder.due_date,
+        due_mileage=reminder.due_mileage,
+        current_mileage=current_mileage,
+    )
     return schemas.MaintenanceReminderRead(
         id=reminder.id,
         vehicle_id=reminder.vehicle_id,
         title=reminder.title,
         due_date=reminder.due_date,
         due_mileage=reminder.due_mileage,
+        current_mileage=current_mileage,
         status=reminder.status,
-        due_state=scheduling.reminder_state(
-            status=reminder.status,
-            due_date=reminder.due_date,
-            due_mileage=reminder.due_mileage,
-            current_mileage=reminder.vehicle.mileage,
-        ),
+        due_state=state,
+        overdue_reason=reason,
         notes=reminder.notes,
         completed_at=reminder.completed_at,
         created_at=reminder.created_at,
