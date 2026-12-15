@@ -212,7 +212,11 @@ export function AssistantPage({ onUseDraft, notify, reportError }: Props) {
             </div>
             {audioUrl && <audio className="audio-player" controls src={audioUrl} />}
             {audioBlob && <button type="button" className="secondary-button full-button" disabled={transcribing} onClick={() => void transcribeRecording()}><AudioLines size={17} /> {transcribing ? t("assistant.transcribing") : t("assistant.transcribe")}</button>}
-            {transcription && <div className="transcription-meta"><span>{transcription.provider}</span><span>{transcription.duration_seconds.toFixed(1)} s</span><span>{transcription.language.toUpperCase()} %{Math.round(transcription.language_probability * 100)}</span></div>}
+            {transcription && <div className="transcription-meta">
+              <span>{transcription.provider}</span>
+              <span>{transcription.duration_seconds.toFixed(1)} s</span>
+              <span>{t("assistant.transcriptionLanguage")}</span>
+            </div>}
           </div>
           <form onSubmit={extract}>
             <label>{t("assistant.text")}<textarea rows={9} required minLength={5} value={text} onChange={(event) => setText(event.target.value)} placeholder={t("assistant.textPlaceholder")} /></label>
