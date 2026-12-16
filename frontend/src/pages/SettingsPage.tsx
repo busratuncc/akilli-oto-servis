@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Building2,
   Database,
@@ -13,6 +14,7 @@ import {
 import { api } from "../api";
 import { COUNTRY_CODES } from "../countryCodes";
 import { useI18n } from "../i18n";
+import { localLoginEnabled } from "../releaseConfig";
 import type { AuditEvent, AuthUser } from "../types";
 import { formatDate } from "../utils";
 
@@ -152,15 +154,16 @@ export function SettingsPage({ user, onUserUpdated, notify, reportError }: Props
         </article>
 
         <div className="settings-side-stack">
-          <article className="panel security-card">
+          {localLoginEnabled && <article className="panel security-card">
             <div className="settings-card-icon"><KeyRound size={20} /></div>
             <div><span className="section-kicker">{t("settings.security")}</span><h3>{t("settings.localAccess")}</h3><p>{t("settings.localAccessHelp")}</p></div>
             <strong className="settings-code">111111</strong>
-          </article>
+          </article>}
           <article className="panel security-card">
             <div className="settings-card-icon green"><Database size={20} /></div>
             <div><span className="section-kicker">{t("settings.database")}</span><h3>{t("settings.dataOwnership")}</h3><p>{t("settings.dataOwnershipHelp")}</p></div>
             <div className="settings-meta"><span>{t("settings.accountCreated")}</span><strong>{formatDate(user.created_at, language)}</strong><span>{t("settings.consents")}</span><strong>{formatDate(user.privacy_accepted_at, language)}</strong></div>
+            <div className="account-information-links"><Link to="/privacy">{t("release.privacy")}</Link><Link to="/account-deletion">{t("release.deletion")}</Link></div>
           </article>
         </div>
       </section>

@@ -1,0 +1,80 @@
+name: akilli-oto-servis-prod
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: autoservis
+      POSTGRES_USER: autoservis
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U autoservis -d autoservis"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://autoservis:${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD}@db:5432/autoservis
+      CORS_ORIGINS: ${FRONTEND_PUBLIC_URL:?Configure FRONTEND_PUBLIC_URL}
+      FRONTEND_PUBLIC_URL: ${FRONTEND_PUBLIC_URL:?Configure FRONTEND_PUBLIC_URL}
+      AUTH_SECRET: ${AUTH_SECRET:?Configure AUTH_SECRET}
+      AUTH_COOKIE_SECURE: "true"
+      LOCAL_AUTH_ENABLED: "false"
+      TEST_CARD_PAYMENTS_ENABLED: "false"
+      SMTP_HOST: ${SMTP_HOST:?Configure SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:?Configure SMTP_USERNAME}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?Configure SMTP_PASSWORD}
+      SMTP_STARTTLS: "true"
+      MAIL_FROM: ${MAIL_FROM:?Configure MAIL_FROM}
+      WHISPER_MODEL: small
+      WHISPER_DEVICE: cpu
+      WHISPER_COMPUTE_TYPE: int8
+      AUDIO_STORAGE_PATH: /app/audio-data
+      MODEL_CACHE_DIR: /app/model-cache
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    volumes:
+      - audio_data:/app/audio-data
+      - model_cache:/app/model-cache
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.production
+      args:
+        VITE_SUPPORT_EMAIL: ${SUPPORT_EMAIL:?Configure SUPPORT_EMAIL}
+        VITE_DATA_CONTROLLER: ${DATA_CONTROLLER:?Configure DATA_CONTROLLER}
+    restart: unless-stopped
+    environment:
+      APP_SITE_ADDRESS: ${APP_SITE_ADDRESS:?Configure APP_SITE_ADDRESS}
+    ports:
+      - "${WEB_HTTP_BIND:-80}:80"
+      - "${WEB_HTTPS_BIND:-443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  audio_data:
+  model_cache:
+  caddy_data:
+  caddy_config:

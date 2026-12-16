@@ -606,7 +606,7 @@ def estimate_payment_summary(record: models.Estimate) -> dict:
         "deposit_state": deposit_state(record),
         "deposit_due_at": record.deposit_due_at,
         "balance_due": Decimal("0.00") if record.status == "cancelled" else balance,
-        "balance_payment_available": available,
+        "balance_payment_available": available and settings.test_card_payments_enabled,
         "revised_total": revised_total,
         "tax_breakdown": groups,
         "revised_tax_breakdown": estimate_tax_breakdown(record, approved_extras) if approved_extras else groups,
@@ -695,7 +695,7 @@ def customer_next_action(record: models.Estimate, payment: dict) -> str | None:
     if record.status == "sent":
         return "approve_estimate"
     if payment["deposit_state"] == "awaiting_payment":
-        return "pay_deposit"
+        return "pay_deposit" if settings.test_card_payments_enabled else None
     if payment["deposit_state"] == "expired":
         return "request_deposit_extension"
     if has_pending_extra(record):
@@ -705,7 +705,7 @@ def customer_next_action(record: models.Estimate, payment: dict) -> str | None:
     if record.converted_invoice is None or record.converted_invoice.status == "cancelled":
         return "await_invoice"
     if payment["balance_due"] > 0:
-        return "pay_balance"
+        return "pay_balance" if settings.test_card_payments_enabled else None
     return "collect_vehicle"
 
 
@@ -2636,8 +2636,14 @@ def record_payment(
     return finance.to_read(get_invoice_or_404(invoice.id, request.state.owner_id, db))
 
 
+def require_test_card_payments() -> None:
+    if not settings.test_card_payments_enabled:
+        raise HTTPException(status_code=404, detail="Çevrimiçi kart ödemesi kullanılamıyor")
+
+
 @app.post(
     f"{settings.api_prefix}/invoices/{{invoice_id}}/card-payment/start",
+    dependencies=[Depends(require_test_card_payments)],
     response_model=schemas.CardPaymentStartResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -2701,6 +2707,7 @@ def start_test_card_payment(
 
 @app.post(
     f"{settings.api_prefix}/card-payment/challenges/{{challenge_id}}/details",
+    dependencies=[Depends(require_test_card_payments)],
     response_model=schemas.CardChallengeRead,
 )
 def test_card_challenge_details(
@@ -2733,6 +2740,7 @@ def test_card_challenge_details(
 
 @app.post(
     f"{settings.api_prefix}/card-payment/challenges/{{challenge_id}}/verify",
+    dependencies=[Depends(require_test_card_payments)],
     response_model=schemas.CardChallengeVerifyResponse,
 )
 def verify_test_card_challenge(
@@ -4578,6 +4586,7 @@ def customer_payment_target(
 
 @app.post(
     f"{settings.api_prefix}/public/estimates/{{estimate_id}}/payment/start",
+    dependencies=[Depends(require_test_card_payments)],
     response_model=schemas.CardPaymentStartResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -4643,6 +4652,7 @@ def get_customer_challenge(
 
 @app.post(
     f"{settings.api_prefix}/public/estimates/{{estimate_id}}/payment/{{challenge_id}}/details",
+    dependencies=[Depends(require_test_card_payments)],
     response_model=schemas.CardChallengeRead,
 )
 def customer_challenge_details(
@@ -4669,6 +4679,7 @@ def customer_challenge_details(
 
 @app.post(
     f"{settings.api_prefix}/public/estimates/{{estimate_id}}/payment/{{challenge_id}}/verify",
+    dependencies=[Depends(require_test_card_payments)],
     response_model=schemas.CardChallengeVerifyResponse,
 )
 def verify_customer_payment(

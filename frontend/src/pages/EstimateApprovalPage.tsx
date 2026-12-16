@@ -11,6 +11,7 @@ import {
 import { useParams, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../api";
+import { testCardPaymentsEnabled } from "../releaseConfig";
 import { PublicServiceProgress } from "../components/CustomerProgress";
 import { EstimateExtrasList } from "../components/EstimateExtras";
 import { VatBreakdown } from "../components/VatBreakdown";
@@ -164,7 +165,7 @@ export function EstimateApprovalPage() {
           <label>{t("publicEstimate.optionalNote")}<textarea rows={3} maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("publicEstimate.notePlaceholder")} /></label>
           <div className="public-decision-actions">
             <button className="reject-button" disabled={refreshing || submitting} onClick={() => void decide("rejected")}><XCircle size={18} /> {t("publicEstimate.reject")}</button>
-            <button className="approve-button" disabled={refreshing || submitting} onClick={() => void decide("approved")}><CheckCircle2 size={18} /> {submitting ? t("common.saving") : t(Number(estimate.deposit_required) > 0 ? "estimate.approveAndContinue" : "publicEstimate.approve")}</button>
+            <button className="approve-button" disabled={refreshing || submitting} onClick={() => void decide("approved")}><CheckCircle2 size={18} /> {submitting ? t("common.saving") : t(testCardPaymentsEnabled && Number(estimate.deposit_required) > 0 ? "estimate.approveAndContinue" : "publicEstimate.approve")}</button>
           </div>
         </section>}
 
@@ -177,16 +178,17 @@ export function EstimateApprovalPage() {
           <div className="invoice-totals"><span>{t("finance.balance")}<strong>{formatCurrency(estimate.balance_due, language)}</strong></span></div>
           {Number(estimate.deposit_required) > 0 && <p>{t(`estimate.depositState.${estimate.deposit_state}`)}</p>}
           {estimate.deposit_state === "awaiting_payment" && estimate.deposit_due_at && <p>{t("estimate.depositDeadline", { date: formatDate(estimate.deposit_due_at, language) })}</p>}
-          {paymentStage && <>
+          {testCardPaymentsEnabled && paymentStage && <>
             <div className="test-mode-banner"><ShieldCheck size={19} /><span>{t("estimate.testPaymentHelp")}</span></div>
             <button className="approve-button" disabled={refreshing || submitting} onClick={() => void pay(paymentStage)}>
               {submitting ? t("card.redirecting") : t(paymentStage === "deposit" ? "estimate.payDeposit" : "estimate.payBalance")}
             </button>
             {paymentStage === "deposit" && <p>{t("estimate.cashHelp")}</p>}
           </>}
+          {!testCardPaymentsEnabled && (estimate.deposit_state === "awaiting_payment" || (estimate.status === "converted" && Number(estimate.balance_due) > 0)) && <p>{t("estimate.offlinePayment")}</p>}
           {estimate.status === "converted" && Number(estimate.balance_due) === 0 && <p>{t("estimate.paidInFull")}</p>}
           {estimate.extras.some((item) => item.status === "pending") ? <p>{t("extra.paymentHold")}</p>
-            : estimate.status === "converted" && Number(estimate.balance_due) > 0 && !paymentStage && <p>{t("estimate.balanceAfterRepair")}</p>}
+            : testCardPaymentsEnabled && estimate.status === "converted" && Number(estimate.balance_due) > 0 && !paymentStage && <p>{t("estimate.balanceAfterRepair")}</p>}
         </section>}
         {error && <div className="card-form-error" role="alert">{error}</div>}
         <CustomerWorkOrderPhotos key={`${estimateId}:${token}:${photoVersion}`} estimateId={estimateId} token={token} />

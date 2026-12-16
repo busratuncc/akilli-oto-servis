@@ -1,0 +1,25 @@
+{$APP_SITE_ADDRESS} {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+	}
+
+	handle /api/* {
+		header Cache-Control "private, no-store"
+		reverse_proxy backend:8000
+	}
+
+	@assets path /assets/* /icons/* /.well-known/* /manifest.webmanifest
+	handle @assets {
+		root * /srv
+		file_server
+	}
+
+	handle {
+		root * /srv
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

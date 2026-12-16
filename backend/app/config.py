@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     otp_max_attempts: int = 5
     session_expiry_days: int = 7
     test_3d_secure_code: str = Field(default="123456", pattern=r"^\d{6}$")
+    test_card_payments_enabled: bool = True
     test_3d_expiry_minutes: int = 5
     test_3d_max_attempts: int = 3
     smtp_host: str = "mailpit"

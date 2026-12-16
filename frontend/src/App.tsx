@@ -6,6 +6,7 @@ import { api, ApiError } from "./api";
 import { canOpenPage } from "./access";
 import { Sidebar } from "./components/Sidebar";
 import { useI18n } from "./i18n";
+import { testCardPaymentsEnabled } from "./releaseConfig";
 import { AccountInformationPage } from "./pages/AccountInformationPage";
 import { AssistantPage } from "./pages/AssistantPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -162,7 +163,7 @@ function App() {
     return <AccountInformationPage deletion={location.pathname === "/account-deletion"} />;
   }
 
-  if (location.pathname === "/test-bank/3d") {
+  if (testCardPaymentsEnabled && location.pathname === "/test-bank/3d") {
     return <TestBank3DPage />;
   }
 
@@ -210,7 +211,7 @@ function App() {
             <Route path="/estimates" element={<EstimatesPage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
             <Route path="/inventory" element={<InventoryPage readOnly={user.role === "advisor"} orders={orders} vehicles={vehicles} notify={setNotice} reportError={setError} />} />
             <Route path="/finance" element={<FinancePage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
-            <Route path="/finance/card-payment/:invoiceId" element={<CardPaymentPage reportError={setError} />} />
+            {testCardPaymentsEnabled && <Route path="/finance/card-payment/:invoiceId" element={<CardPaymentPage reportError={setError} />} />}
             <Route path="/assistant" element={<AssistantPage onUseDraft={useAssistantDraft} notify={setNotice} reportError={setError} />} />
             <Route path="/settings" element={<SettingsPage user={user} onUserUpdated={setUser} notify={setNotice} reportError={setError} />} />
             <Route path="/team" element={<TeamPage />} />

@@ -1,0 +1,6 @@
+{
+  "name": "akilli-oto-servis-android",
+  "private": true,
+  "scripts": { "generate": "node generate.mjs" },
+  "dependencies": { "@bubblewrap/core": "1.28.1" }
+}

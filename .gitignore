@@ -1,4 +1,11 @@
 .env
+.env.production
+*.jks
+*.keystore
+*.aab
+*.apk
+android/generated/
+frontend/public/.well-known/assetlinks.json
 .venv/
 __pycache__/
 *.py[cod]

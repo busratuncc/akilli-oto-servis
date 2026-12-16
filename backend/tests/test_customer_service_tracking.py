@@ -1,5 +1,6 @@
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -97,3 +98,39 @@ def test_tracking_link_visibility_and_role_concurrency(clients):
     assert cancelled["status"] == "cancelled"
     assert cancelled["next_action"] is None
     assert "refunded" in {item["event"] for item in cancelled["milestones"]}
+
+
+def test_production_disables_test_card_routes_and_keeps_cash_payments(clients, monkeypatch):
+    owner, _ = clients
+    monkeypatch.setattr(main.settings, "test_card_payments_enabled", False)
+    order, estimate_url, public, customer, access = proposal(owner)
+    public_estimate = checked(customer.post(f"{public}/details", json=access))
+    assert public_estimate["deposit_state"] == "awaiting_payment"
+    assert public_estimate["service_progress"]["next_action"] is None
+    assert customer.post(f"{public}/payment/start", json={**access, "stage": "deposit"}).status_code == 404
+
+    challenge_id = uuid4()
+    token = "x" * 64
+    for action, fields in (("details", {}), ("verify", {"code": "123456"})):
+        assert customer.post(f"{public}/payment/{challenge_id}/{action}", json={
+            **access, "challenge_token": token, **fields,
+        }).status_code == 404
+        assert owner.post(f"/api/card-payment/challenges/{challenge_id}/{action}", json={
+            "token": token, **fields,
+        }).status_code == 404
+
+    checked(owner.post(f"{estimate_url}/cash-deposit", json={"note": "Atölyede tahsil edildi"}))
+    checked(owner.patch(f"/api/work-orders/{order['id']}", json={"status": "completed"}))
+    invoice = checked(owner.post(f"{estimate_url}/invoice", json={}), 201)
+    public_estimate = checked(customer.post(f"{public}/details", json=access))
+    assert public_estimate["balance_payment_available"] is False
+    assert public_estimate["service_progress"]["next_action"] is None
+    assert customer.post(f"{public}/payment/start", json={**access, "stage": "balance"}).status_code == 404
+
+    endpoint = f"/api/invoices/{invoice['id']}"
+    amount = invoice["balance_due"]
+    assert owner.post(f"{endpoint}/card-payment/start", json={"amount": amount, "card_last4": "4242"}).status_code == 404
+    assert owner.post(f"{endpoint}/payments", json={"method": "test_card", "amount": amount}).status_code == 422
+    paid = checked(owner.post(f"{endpoint}/payments", json={"method": "cash", "amount": amount}), 201)
+    assert paid["status"] == "paid"
+    assert checked(customer.post(f"{public}/details", json=access))["service_progress"]["next_action"] == "collect_vehicle"

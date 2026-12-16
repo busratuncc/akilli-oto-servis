@@ -12,6 +12,7 @@ import {
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { api } from "../api";
+import { testCardPaymentsEnabled } from "../releaseConfig";
 import { useI18n } from "../i18n";
 import { VatBreakdown } from "../components/VatBreakdown";
 import { PdfDownloadButton } from "../components/PdfDownloadButton";
@@ -322,7 +323,7 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
 
               {canCollect && Number(selected.balance_due) > 0 && (
                 <>
-                <div className="test-card-cta"><span className="settings-card-icon"><CreditCard size={20} /></span><span><strong>{t("card.testBankPay")}</strong><small>{t("card.testBankPayHelp")}</small></span><button className="secondary-button" onClick={() => navigate(`/finance/card-payment/${selected.id}`)}>{t("card.openForm")}</button></div>
+                {testCardPaymentsEnabled && <div className="test-card-cta"><span className="settings-card-icon"><CreditCard size={20} /></span><span><strong>{t("card.testBankPay")}</strong><small>{t("card.testBankPayHelp")}</small></span><button className="secondary-button" onClick={() => navigate(`/finance/card-payment/${selected.id}`)}>{t("card.openForm")}</button></div>}
                 <form className="payment-form" onSubmit={submitPayment}>
                   <div className="panel-heading"><div><span className="section-kicker">{t("finance.payment")}</span><h3>{t("finance.recordPayment")}</h3></div></div>
                   <label>{t("finance.amount")}<div className="amount-fill"><input required type="number" min="0.01" max={selected.balance_due} step="0.01" value={payment.amount} onChange={(event) => setPayment({ ...payment, amount: event.target.value })} /><button type="button" onClick={() => setPayment({ ...payment, amount: selected.balance_due })}>{t("finance.fillBalance")}</button></div></label>
