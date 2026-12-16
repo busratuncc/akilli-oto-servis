@@ -38,6 +38,14 @@ class RegistrationConflictError(OTPError):
     pass
 
 
+class InvalidPasswordError(OTPError):
+    pass
+
+
+class PasswordRateLimitError(OTPRateLimitError):
+    pass
+
+
 def normalize_email(email: str) -> str:
     return email.strip().casefold()
 
@@ -49,6 +57,33 @@ def _otp_hash(challenge_id: uuid.UUID, email: str, code: str) -> str:
 
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _password_digest(password: str, salt: bytes) -> str:
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=3, maxmem=64 * 1024 * 1024).hex()
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    return "$".join(("scrypt-v1", salt.hex(), _password_digest(password, salt)))
+
+
+def check_account_password(db: Session, user: models.User, password: str, now: datetime) -> None:
+    if user.password_hash is None:
+        return
+    if user.password_retry_after is not None:
+        remaining = (schemas.to_utc(user.password_retry_after) - now).total_seconds()
+        if remaining > 0:
+            raise PasswordRateLimitError(math.ceil(remaining))
+        user.password_retry_after = None
+        user.password_failed_attempts = 0
+    _, salt, digest = user.password_hash.split("$")
+    if not hmac.compare_digest(digest, _password_digest(password, bytes.fromhex(salt))):
+        user.password_failed_attempts += 1
+        if user.password_failed_attempts >= 5:
+            user.password_retry_after = now + timedelta(minutes=5)
+        db.commit()
+        raise InvalidPasswordError("E-posta veya parola hatalı")
 
 
 def add_audit_event(
@@ -117,6 +152,7 @@ def register_user(db: Session, payload: schemas.RegistrationRequest) -> models.U
 
     accepted_at = datetime.now(timezone.utc)
     user = existing_user or models.User(email=email)
+    user.password_hash = hash_password(payload.password.get_secret_value())
     user.full_name = payload.full_name
     user.workshop_name = payload.workshop_name
     user.phone_country_code = payload.phone_country_code
@@ -192,20 +228,20 @@ def _send_otp_email(email: str, code: str, language: str) -> None:
         smtp.send_message(message)
 
 
-def request_otp(db: Session, email: str, language: str) -> None:
+def request_otp(db: Session, email: str, password: str, language: str) -> bool:
     normalized = normalize_email(email)
-    user_query = select(models.User).where(models.User.email == normalized)
-    if not settings.local_auth_enabled:
-        user_query = user_query.with_for_update(key_share=True)
+    user_query = select(models.User).where(models.User.email == normalized).with_for_update(key_share=True)
     user = db.scalar(user_query)
     if not is_registered(user):
         raise UserNotRegisteredError("Önce kayıt olmalısınız")
     assert user is not None
 
-    if settings.local_auth_enabled:
-        return
-
     now = datetime.now(timezone.utc)
+    check_account_password(db, user, password, now)
+    needs_password_setup = user.password_hash is None
+    if settings.local_auth_enabled:
+        return needs_password_setup
+
     latest = db.scalar(
         select(models.OTPChallenge)
         .where(models.OTPChallenge.email == normalized)
@@ -237,43 +273,44 @@ def request_otp(db: Session, email: str, language: str) -> None:
         db.delete(challenge)
         db.commit()
         raise
+    return needs_password_setup
 
 
-def verify_otp(db: Session, email: str, code: str, language: str) -> tuple[models.User, str]:
+def verify_otp(db: Session, email: str, password: str, code: str, language: str) -> tuple[models.User, str]:
     normalized = normalize_email(email)
-    user_query = select(models.User).where(models.User.email == normalized)
-    if not settings.local_auth_enabled:
-        user_query = user_query.with_for_update(key_share=True)
+    user_query = select(models.User).where(models.User.email == normalized).with_for_update(key_share=True)
     user = db.scalar(user_query)
     now = datetime.now(timezone.utc)
     if not is_registered(user):
         raise UserNotRegisteredError("Önce kayıt olmalısınız")
     assert user is not None
+    check_account_password(db, user, password, now)
 
     if settings.local_auth_enabled:
         if not hmac.compare_digest(code, settings.local_login_code):
             raise OTPInvalidError("Yerel giriş kodu geçersiz")
-        return _create_session(db, user, language, now)
-
-    challenge = db.scalar(
-        select(models.OTPChallenge)
-        .where(models.OTPChallenge.email == normalized)
-        .order_by(models.OTPChallenge.created_at.desc())
-        .limit(1)
-    )
-    if (
-        challenge is None or challenge.consumed_at is not None
-        or schemas.to_utc(challenge.expires_at) <= now
-        or challenge.attempts >= settings.otp_max_attempts
-    ):
-        raise OTPInvalidError("Kod geçersiz veya süresi dolmuş")
-
-    if not hmac.compare_digest(challenge.code_hash, _otp_hash(challenge.id, normalized, code)):
-        challenge.attempts += 1
-        db.commit()
-        raise OTPInvalidError("Kod geçersiz veya süresi dolmuş")
-
-    challenge.consumed_at = now
+    else:
+        challenge = db.scalar(
+            select(models.OTPChallenge)
+            .where(models.OTPChallenge.email == normalized)
+            .order_by(models.OTPChallenge.created_at.desc())
+            .limit(1)
+        )
+        if (
+            challenge is None or challenge.consumed_at is not None
+            or schemas.to_utc(challenge.expires_at) <= now
+            or challenge.attempts >= settings.otp_max_attempts
+        ):
+            raise OTPInvalidError("Kod geçersiz veya süresi dolmuş")
+        if not hmac.compare_digest(challenge.code_hash, _otp_hash(challenge.id, normalized, code)):
+            challenge.attempts += 1
+            db.commit()
+            raise OTPInvalidError("Kod geçersiz veya süresi dolmuş")
+        challenge.consumed_at = now
+    if user.password_hash is None:
+        user.password_hash = hash_password(password)
+    user.password_failed_attempts = 0
+    user.password_retry_after = None
     return _create_session(db, user, language, now)
 
 

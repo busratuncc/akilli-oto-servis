@@ -229,6 +229,9 @@ class User(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    password_hash: Mapped[str | None] = mapped_column(String(200))
+    password_failed_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    password_retry_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     full_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     workshop_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     phone_country_code: Mapped[str | None] = mapped_column(String(6), nullable=True)

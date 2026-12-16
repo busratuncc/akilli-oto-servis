@@ -1,9 +1,12 @@
 import { FormEvent, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   ArrowLeft,
   Building2,
   CheckCircle2,
   ClipboardList,
+  Eye,
+  EyeOff,
   KeyRound,
   Languages,
   Mail,
@@ -28,6 +31,28 @@ type Props = {
 
 type Step = "register" | "login" | "code";
 
+function PasswordField({ name, label, autocomplete }: { name: string; label: string; autocomplete: "new-password" | "current-password" }) {
+  const { t } = useI18n();
+  const [visible, setVisible] = useState(false);
+  return <div className="auth-password-field">
+    <label htmlFor={name}>{label}</label>
+    <div className="auth-password-input">
+      <input id={name} name={name} required type={visible ? "text" : "password"} autoComplete={autocomplete}
+        minLength={15} maxLength={128} autoCapitalize="none" spellCheck={false} />
+      <button type="button" className="auth-password-toggle" aria-label={t(visible ? "auth.hidePassword" : "auth.showPassword")}
+        onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</button>
+    </div>
+  </div>;
+}
+
+function AccountNotices() {
+  const { t } = useI18n();
+  return <div className="consent-details">
+    <details><summary>{t("auth.privacyTitle")}</summary><p>{t("auth.privacyText")} <Link to="/privacy" target="_blank" rel="noreferrer">{t("release.privacy")}</Link></p></details>
+    <details><summary>{t("auth.termsTitle")}</summary><p>{t("auth.termsText")}</p></details>
+  </div>;
+}
+
 const emptyRegistration = {
   full_name: "",
   workshop_name: "",
@@ -45,6 +70,7 @@ export function LoginPage({ onAuthenticated }: Props) {
   const [step, setStep] = useState<Step>("register");
   const [registration, setRegistration] = useState(emptyRegistration);
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [delivery, setDelivery] = useState<AuthMessage | null>(null);
   const localCode = delivery?.local_code;
@@ -57,6 +83,8 @@ export function LoginPage({ onAuthenticated }: Props) {
     setStep(next);
     setError("");
     setCode("");
+    setPassword("");
+    setDelivery(null);
     setRegisteredNow(false);
   }
 
@@ -75,7 +103,12 @@ export function LoginPage({ onAuthenticated }: Props) {
     const privacyAccepted = formData.has("privacy_accepted");
     const termsAccepted = formData.has("terms_accepted");
     const phoneNumber = String(formData.get("phone_number") ?? "").trim();
+    const newPassword = String(formData.get("registration-password") ?? "");
 
+    if (newPassword !== formData.get("registration-password-confirm")) {
+      setError(t("auth.passwordMismatch"));
+      return;
+    }
     if (!privacyAccepted || !termsAccepted) {
       setError(t("auth.consentRequired"));
       return;
@@ -92,6 +125,7 @@ export function LoginPage({ onAuthenticated }: Props) {
         full_name: String(formData.get("full_name") ?? "").trim(),
         workshop_name: String(formData.get("workshop_name") ?? "").trim() || null,
         email: String(formData.get("email") ?? "").trim(),
+        password: newPassword,
         phone_country_code: String(formData.get("phone_country_code") ?? "+90"),
         phone_number: phoneNumber,
         preferred_language: language,
@@ -100,8 +134,12 @@ export function LoginPage({ onAuthenticated }: Props) {
         marketing_consent: formData.has("marketing_consent"),
       };
       await api.register(payload);
-      const result = await api.requestOtp(payload.email, language);
       setEmail(payload.email);
+      const result = await api.requestOtp(payload.email, newPassword, language).catch((requestError: unknown) => {
+        switchStep("login");
+        throw requestError;
+      });
+      setPassword(newPassword);
       setDelivery(result);
       setRegisteredNow(true);
       setStep("code");
@@ -112,12 +150,15 @@ export function LoginPage({ onAuthenticated }: Props) {
     }
   }
 
-  async function continueLogin(event: FormEvent) {
+  async function continueLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const enteredPassword = String(new FormData(event.currentTarget).get("login-password") ?? "");
     setBusy(true);
     setError("");
     try {
-      const result = await api.requestOtp(email, language);
+      const result = await api.requestOtp(email.trim(), enteredPassword, language);
+      setEmail(email.trim());
+      setPassword(enteredPassword);
       setDelivery(result);
       setStep("code");
     } catch (requestError) {
@@ -132,7 +173,7 @@ export function LoginPage({ onAuthenticated }: Props) {
     setBusy(true);
     setError("");
     try {
-      const result = await api.verifyOtp(email, code, language);
+      const result = await api.verifyOtp(email, password, code, language);
       onAuthenticated(result.user);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : t("common.connectionError"));
@@ -174,8 +215,8 @@ export function LoginPage({ onAuthenticated }: Props) {
 
         <section className={`login-card ${step === "register" ? "registration-card" : ""}`}>
           <div className="auth-tabs" role="tablist">
-            <button role="tab" aria-selected={step === "register"} className={step === "register" ? "active" : ""} type="button" onClick={() => switchStep("register")}><UserPlus size={16} /> {t("auth.createAccount")}</button>
-            <button role="tab" aria-selected={step !== "register"} className={step !== "register" ? "active" : ""} type="button" onClick={() => { setEmail((current) => current || registration.email); switchStep("login"); }}><KeyRound size={16} /> {t("auth.signIn")}</button>
+            <button role="tab" aria-selected={step === "register"} className={step === "register" ? "active" : ""} type="button" disabled={busy} onClick={() => switchStep("register")}><UserPlus size={16} /> {t("auth.createAccount")}</button>
+            <button role="tab" aria-selected={step !== "register"} className={step !== "register" ? "active" : ""} type="button" disabled={busy} onClick={() => { setEmail((current) => current || registration.email); switchStep("login"); }}><KeyRound size={16} /> {t("auth.signIn")}</button>
           </div>
           <div className="login-card-icon">
             {step === "register" ? <UserPlus size={25} /> : step === "login" ? <Mail size={25} /> : <KeyRound size={25} />}
@@ -192,31 +233,32 @@ export function LoginPage({ onAuthenticated }: Props) {
                   <label><span className="field-label-row">{t("auth.workshopName")} <small>({t("auth.optional")})</small></span><span className="input-with-icon"><Building2 size={16} /><input name="workshop_name" maxLength={160} autoComplete="organization" value={registration.workshop_name} onChange={(event) => setRegistration({ ...registration, workshop_name: event.target.value })} placeholder={t("auth.workshopPlaceholder")} /></span></label>
                   <label className="span-2">{t("login.email")}<input name="email" required type="email" autoComplete="email" value={registration.email} onChange={(event) => setRegistration({ ...registration, email: event.target.value })} placeholder={t("login.emailPlaceholder")} /></label>
                   <label className="span-2">{t("auth.phone")}<span className="phone-input-row"><select name="phone_country_code" aria-label={t("auth.phone")} value={registration.phone_country_code} onChange={(event) => setRegistration({ ...registration, phone_country_code: event.target.value })}>{COUNTRY_CODES.map((country) => <option value={country.code} key={country.code}>{country.label}</option>)}</select><span className="input-with-icon"><Phone size={16} /><input name="phone_number" required type="tel" inputMode="numeric" autoComplete="tel-national" minLength={6} maxLength={15} pattern="[0-9]+" value={registration.phone_number} onChange={(event) => updatePhone(event.target.value)} onBlur={(event) => updatePhone(event.currentTarget.value.trim())} placeholder={t("auth.phonePlaceholder")} /></span></span><small className={phoneError ? "field-error" : "field-help"}>{phoneError || t("auth.phoneHelp")}</small></label>
+                  <PasswordField name="registration-password" label={t("auth.password")} autocomplete="new-password" />
+                  <PasswordField name="registration-password-confirm" label={t("auth.confirmPassword")} autocomplete="new-password" />
                 </div>
 
-                <div className="consent-details">
-                  <details><summary>{t("auth.privacyTitle")}</summary><p>{t("auth.privacyText")}</p></details>
-                  <details><summary>{t("auth.termsTitle")}</summary><p>{t("auth.termsText")}</p></details>
-                </div>
-
+                <small className="field-help">{t("auth.passwordHelp")}</small>
+                <AccountNotices />
                 <label className="consent-check"><input name="privacy_accepted" required type="checkbox" checked={registration.privacy_accepted} onChange={(event) => setRegistration({ ...registration, privacy_accepted: event.target.checked })} /><span>{t("auth.privacyAccept")}</span></label>
                 <label className="consent-check"><input name="terms_accepted" required type="checkbox" checked={registration.terms_accepted} onChange={(event) => setRegistration({ ...registration, terms_accepted: event.target.checked })} /><span>{t("auth.termsAccept")}</span></label>
                 <label className="consent-check optional-consent"><input name="marketing_consent" type="checkbox" checked={registration.marketing_consent} onChange={(event) => setRegistration({ ...registration, marketing_consent: event.target.checked })} /><span>{t("auth.marketingAccept")}</span></label>
 
                 <button className="primary-button full-button" disabled={busy}>{busy ? t("auth.registering") : t("auth.register")}</button>
-                <p className="auth-switch">{t("auth.haveAccount")} <button type="button" onClick={() => { setEmail(registration.email); switchStep("login"); }}>{t("auth.signIn")}</button></p>
+                <p className="auth-switch">{t("auth.haveAccount")} <button type="button" disabled={busy} onClick={() => { setEmail(registration.email); switchStep("login"); }}>{t("auth.signIn")}</button></p>
               </form>
             </>
           )}
 
           {step === "login" && (
             <>
-              <span className="section-kicker">{t("login.kicker")}</span>
               <h2>{t("auth.signIn")}</h2>
+              <p className="auth-subtitle">{t("auth.loginSubtitle")}</p>
               <form className="login-form" onSubmit={continueLogin}>
-                <label>{t("auth.emailLookup")}<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder={t("login.emailPlaceholder")} /></label>
+                <label>{t("auth.emailLookup")}<input required type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} placeholder={t("login.emailPlaceholder")} /></label>
+                <PasswordField name="login-password" label={t("auth.password")} autocomplete="current-password" />
+                <small className="field-help">{t("auth.existingPasswordHelp")}</small>
                 <button className="primary-button full-button" disabled={busy}>{busy ? t("auth.checking") : t("auth.continue")}</button>
-                <p className="auth-switch">{t("auth.noAccount")} <button type="button" onClick={() => switchStep("register")}>{t("auth.createAccount")}</button></p>
+                <p className="auth-switch">{t("auth.noAccount")} <button type="button" disabled={busy} onClick={() => switchStep("register")}>{t("auth.createAccount")}</button></p>
               </form>
             </>
           )}
@@ -227,18 +269,24 @@ export function LoginPage({ onAuthenticated }: Props) {
               <h2>{t("auth.enterCode")}</h2>
               <form className="login-form" onSubmit={verifyCode}>
                 {registeredNow && <div className="login-sent"><CheckCircle2 size={18} /><span>{t("auth.registered")}</span></div>}
+                {delivery?.needs_password_setup && <div className="login-sent"><KeyRound size={18} /><span>{t("auth.passwordSetupNotice")}</span></div>}
                 {localCode ? <div className="local-code-box"><span>{t("auth.localCodeHelp")}</span><strong>{localCode}</strong></div>
                   : <div><p className="auth-subtitle" role="status">{t("login.sent", { email })}</p>
                     {delivery?.mailpit_url && <a className="text-button" href={delivery.mailpit_url} target="_blank" rel="noreferrer">{t("login.localInbox")}</a>}
                   </div>}
                 <label>{t("login.code")}<input className="otp-input" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="000000" autoFocus /></label>
                 <button className="primary-button full-button" disabled={busy || code.length !== 6}>{busy ? t("login.verifying") : t("login.verify")}</button>
-                <button className="text-button" type="button" onClick={() => switchStep("login")}><ArrowLeft size={15} /> {t("login.back")}</button>
+                <button className="text-button" type="button" disabled={busy} onClick={() => switchStep("login")}><ArrowLeft size={15} /> {t("login.back")}</button>
               </form>
             </>
           )}
 
-          {error && <div className="login-error">{error}</div>}
+          {error && <div className="login-error" role="alert">{error}</div>}
+          {step !== "register" && <div className="auth-notice-footer"><AccountNotices /></div>}
+          <div className="account-information-links">
+            <Link to="/privacy" target="_blank" rel="noreferrer">{t("release.privacy")}</Link>
+            <Link to="/account-deletion" target="_blank" rel="noreferrer">{t("release.deletion")}</Link>
+          </div>
         </section>
       </section>
     </main>

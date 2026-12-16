@@ -22,7 +22,7 @@ Türkçe servis anlatımlarını iş emirlerine dönüştüren, atölye sürecin
 - Cosine benzerliği için HNSW vektör indeksi
 - Ad-soyad, işletme, e-posta, ülke kodu ve telefonla kullanıcı kaydı
 - Zorunlu gizlilik aydınlatması ve kullanım şartları onayı
-- Geliştirme ortamında `111111` yerel koduyla giriş ve sunucu taraflı oturum
+- E-posta, parola ve doğrulama koduyla giriş ve sunucu taraflı oturum
 - Kalıcı açık/koyu tema seçimi
 - Türkçe ve İngilizce arayüz seçimi
 - Araçlar, iş emirleri, dashboard ve vaka aramaları için hesap bazlı veri izolasyonu
@@ -187,12 +187,13 @@ Kart numarası, son kullanma tarihi ve CVV yalnızca React sayfasının geçici 
 
 Bu özellik gerçek banka/ödeme kuruluşu entegrasyonu değildir. Üretimde gerçek kart alanları uygulamanın kendi backend'inden geçirilmemeli; PCI uyumlu bir ödeme sağlayıcısının barındırdığı form veya tokenizasyon çözümü kullanılmalıdır. Finans kayıtları resmi e-Fatura/e-Arşiv yerine geçmez.
 
-### Kayıt ve yerel kodla giriş
+### Kayıt ve giriş
 
-Yeni kullanıcı önce kayıt ekranında profil ve iletişim bilgilerini girer. Telefon numarası ülke kodundan ayrı tutulur ve yalnızca 6-15 rakam kabul eder. Gizlilik aydınlatması ile kullanım şartları onaylanmadan kayıt tamamlanmaz.
+Yeni kullanıcı kayıt ekranında profil ve iletişim bilgilerini girer ve en az 15 karakterli bir parola belirler. Telefon numarası ülke kodundan ayrı tutulur ve yalnızca 6-15 rakam kabul eder. Gizlilik aydınlatması ve kullanım şartları giriş ekranından da okunabilir. İkisine ilişkin onay kayıt sırasında alınır.
 
 - Geliştirme giriş kodu: `111111`
-- Kod yalnızca daha önce kayıt olmuş bir e-posta adresiyle kullanılabilir.
+- Kayıtlı e-posta ve parola girildikten sonra doğrulama kodu istenir. Parolası bulunmayan mevcut hesaplar ilk doğrulamada yeni parola belirler.
+- PostgreSQL'de parolanın rastgele salt ile üretilmiş scrypt özeti saklanır.
 - Başarılı girişte rastgele oturum anahtarı `HttpOnly` çerezle taşınır; veritabanında yalnızca anahtarın hash'i saklanır.
 - `LOCAL_AUTH_ENABLED=true` ve sabit kod yalnızca yerel geliştirme içindir. Gerçek ortamda kapatılmalıdır.
 - Gerçek ortamda `AUTH_SECRET` uzun ve rastgele bir değere, `AUTH_COOKIE_SECURE=true` olarak ayarlanmalı; `SMTP_*` değerleri gerçek e-posta sağlayıcısıyla değiştirilmelidir.

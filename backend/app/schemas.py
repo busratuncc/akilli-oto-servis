@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 import re
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator, model_validator
 
 from app.scheduling import ReminderOverdueReason
 
@@ -39,12 +39,14 @@ ReminderDueState = Literal["overdue", "due_soon", "upcoming", "completed", "dism
 InspectionStatus = Literal["draft", "in_progress", "completed"]
 InspectionCondition = Literal["not_checked", "good", "attention", "critical"]
 Language = Literal["tr", "en"]
+AccountPassword = Annotated[SecretStr, Field(min_length=15, max_length=128)]
 
 
 class RegistrationRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     workshop_name: str | None = Field(default=None, max_length=160)
     email: EmailStr
+    password: AccountPassword
     phone_country_code: str = Field(pattern=r"^\+[0-9]{1,4}$")
     phone_number: str = Field(min_length=6, max_length=15, pattern=r"^[0-9]+$")
     preferred_language: Language = "tr"
@@ -70,13 +72,12 @@ class RegistrationRequest(BaseModel):
 
 class OTPRequest(BaseModel):
     email: EmailStr
+    password: AccountPassword
     language: Language = "tr"
 
 
-class OTPVerify(BaseModel):
-    email: EmailStr
+class OTPVerify(OTPRequest):
     code: str = Field(pattern=r"^\d{6}$")
-    language: Language = "tr"
 
 
 StaffRole = Literal["mechanic", "advisor"]
@@ -142,6 +143,7 @@ class AuthMessage(BaseModel):
     retry_after: int | None = None
     mailpit_url: str | None = None
     local_code: str | None = None
+    needs_password_setup: bool = False
 
 
 class UserPreferencesUpdate(BaseModel):

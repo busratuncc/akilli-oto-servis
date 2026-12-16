@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import and_, func, or_, select, text, update
@@ -31,6 +33,16 @@ PUBLIC_API_PATHS = {
     f"{settings.api_prefix}/auth/verify",
 }
 PUBLIC_API_PREFIXES = (f"{settings.api_prefix}/public/estimates/",)
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_auth_validation(request: Request, exc: RequestValidationError):
+    if request.url.path in PUBLIC_API_PATHS and request.method == "POST":
+        return JSONResponse(status_code=422, content={"detail": [
+            {"type": error["type"], "loc": error["loc"], "msg": error["msg"]}
+            for error in exc.errors()
+        ]})
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.middleware("http")
@@ -1021,9 +1033,14 @@ def request_login_otp(
     db: Session = Depends(get_db),
 ) -> schemas.AuthMessage:
     try:
-        auth.request_otp(db, str(payload.email), payload.language)
+        needs_password_setup = auth.request_otp(db, str(payload.email), payload.password.get_secret_value(), payload.language)
     except auth.UserNotRegisteredError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except auth.InvalidPasswordError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except auth.PasswordRateLimitError as exc:
+        raise HTTPException(status_code=429, detail="Parola deneme sınırına ulaşıldı. Birkaç dakika sonra tekrar deneyin",
+                            headers={"Retry-After": str(exc.retry_after)}) from exc
     except auth.OTPRateLimitError as exc:
         raise HTTPException(
             status_code=429,
@@ -1045,6 +1062,7 @@ def request_login_otp(
         message=message,
         mailpit_url=(settings.mailpit_public_url if not settings.local_auth_enabled and settings.smtp_host == "mailpit" else None),
         local_code=settings.local_login_code if settings.local_auth_enabled else None,
+        needs_password_setup=needs_password_setup,
     )
 
 
@@ -1055,11 +1073,14 @@ def verify_login_otp(
     db: Session = Depends(get_db),
 ) -> schemas.AuthResponse:
     try:
-        user, token = auth.verify_otp(db, str(payload.email), payload.code, payload.language)
+        user, token = auth.verify_otp(db, str(payload.email), payload.password.get_secret_value(), payload.code, payload.language)
     except auth.UserNotRegisteredError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except auth.OTPInvalidError as exc:
+    except (auth.OTPInvalidError, auth.InvalidPasswordError) as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except auth.PasswordRateLimitError as exc:
+        raise HTTPException(status_code=429, detail="Parola deneme sınırına ulaşıldı. Birkaç dakika sonra tekrar deneyin",
+                            headers={"Retry-After": str(exc.retry_after)}) from exc
 
     response.set_cookie(
         key=settings.auth_cookie_name,

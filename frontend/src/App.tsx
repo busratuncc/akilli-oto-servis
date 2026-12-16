@@ -6,6 +6,7 @@ import { api, ApiError } from "./api";
 import { canOpenPage } from "./access";
 import { Sidebar } from "./components/Sidebar";
 import { useI18n } from "./i18n";
+import { AccountInformationPage } from "./pages/AccountInformationPage";
 import { AssistantPage } from "./pages/AssistantPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -155,6 +156,10 @@ function App() {
 
   if (location.pathname.startsWith("/estimate-approval/")) {
     return <Suspense fallback={<div className="auth-splash"><Server size={24} /><strong>{t("common.loading")}</strong></div>}><Routes><Route path="/estimate-approval/:estimateId" element={<EstimateApprovalPage />} /><Route path="*" element={<Navigate to="/" replace />} /></Routes></Suspense>;
+  }
+
+  if (location.pathname === "/privacy" || location.pathname === "/account-deletion") {
+    return <AccountInformationPage deletion={location.pathname === "/account-deletion"} />;
   }
 
   if (location.pathname === "/test-bank/3d") {

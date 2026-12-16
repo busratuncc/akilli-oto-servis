@@ -303,6 +303,7 @@ export type RegistrationPayload = {
   full_name: string;
   workshop_name: string | null;
   email: string;
+  password: string;
   phone_country_code: string;
   phone_number: string;
   preferred_language: "tr" | "en";
@@ -321,6 +322,7 @@ export type AuthMessage = {
   retry_after?: number | null;
   mailpit_url?: string | null;
   local_code?: string | null;
+  needs_password_setup: boolean;
 };
 
 export type InvoiceItemType = "part" | "labor" | "other";

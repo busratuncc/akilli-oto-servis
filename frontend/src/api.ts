@@ -135,15 +135,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  requestOtp: (email: string, language: "tr" | "en") =>
+  requestOtp: (email: string, password: string, language: "tr" | "en") =>
     request<AuthMessage>("/auth/request-otp", {
       method: "POST",
-      body: JSON.stringify({ email, language }),
+      body: JSON.stringify({ email, password, language }),
     }),
-  verifyOtp: (email: string, code: string, language: "tr" | "en") =>
+  verifyOtp: (email: string, password: string, code: string, language: "tr" | "en") =>
     request<AuthResponse>("/auth/verify", {
       method: "POST",
-      body: JSON.stringify({ email, code, language }),
+      body: JSON.stringify({ email, password, code, language }),
     }),
   me: () => request<AuthResponse>("/auth/me"),
   teamMembers: () => request<TeamMember[]>("/team/members"),
