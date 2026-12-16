@@ -267,6 +267,7 @@ export type WorkOrderPhoto = {
 
 export type AuthUser = {
   id: string;
+  workshop_id: string | null;
   role: WorkshopRole;
   email: string;
   full_name: string;

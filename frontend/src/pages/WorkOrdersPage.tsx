@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
   CheckCircle2,
@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { canOpenPage } from "../access";
 import { CustomerProgressEditor } from "../components/CustomerProgress";
 import { RepeatFaultPanel, RepeatFaultPreview } from "../components/RepeatFaultPanel";
@@ -27,6 +27,7 @@ import { WorkOrderPartOrders } from "../components/WorkOrderPartOrders";
 import { useI18n } from "../i18n";
 import type { Technician, Vehicle, WorkOrder, WorkOrderReviewFields, WorkOrderStatus, WorkshopRole } from "../types";
 import { formatDate, formatNumber, orderCode, WORK_ORDER_STATUSES } from "../utils";
+import { createWorkOrderDraft, emptyWorkOrderForm, readWorkOrderDraft, type LocalWorkOrderDraft, type WorkOrderForm } from "../workOrderDraft";
 
 export type IntakeDraft = {
   customer_complaint?: string;
@@ -38,23 +39,8 @@ export type IntakeDraft = {
   comparison: WorkOrderReviewFields;
 };
 
-const emptyOrder = {
-  vehicle_id: "",
-  customer_complaint: "",
-  symptoms: "",
-  diagnosis: "",
-  actions: "",
-  result: "",
-  dtc_code: "",
-  voice_transcript: "",
-  mileage: "",
-  status: "inspection" as WorkOrderStatus,
-  approved_by_mechanic: false,
-  technician_id: "",
-  estimated_labor_hours: "",
-};
-
 type Props = {
+  draftKey: string;
   role: WorkshopRole;
   vehicles: Vehicle[];
   orders: WorkOrder[];
@@ -66,6 +52,7 @@ type Props = {
 };
 
 export function WorkOrdersPage({
+  draftKey,
   role,
   vehicles,
   orders,
@@ -83,11 +70,23 @@ export function WorkOrdersPage({
   const permittedStatuses = WORK_ORDER_STATUSES.filter((value) =>
     (technical || !["repairing", "waiting_parts", "completed"].includes(value)) && (intake || value !== "cancelled")
   );
-  const [form, setForm] = useState(emptyOrder);
-  const [sourceDraft, setSourceDraft] = useState<WorkOrderReviewFields | null>(null);
+  const [localDraft, setLocalDraft] = useState(() => {
+    try {
+      return { draft: readWorkOrderDraft(draftKey), storageError: false };
+    } catch {
+      return { draft: null, storageError: true };
+    }
+  });
+  const { draft, storageError } = localDraft;
+  const draftRef = useRef(draft);
+  const sendingRef = useRef(false);
+  const form = draft?.form ?? emptyWorkOrderForm;
+  const sourceDraft = draft?.comparison;
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [sendInterrupted, setSendInterrupted] = useState(false);
   const [obdSelection, setObdSelection] = useState<{ vehicleId: string; code: string } | null>(null);
   const [obdResult, setObdResult] = useState<{ orders: WorkOrder[]; error: boolean } | null>(null);
-  const [showForm, setShowForm] = useState(orders.length === 0 && !requestedOrderId);
+  const [showForm, setShowForm] = useState(Boolean(draft) || (orders.length === 0 && !requestedOrderId));
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<WorkOrderStatus | "all">("all");
   const [selectedId, setSelectedId] = useState<string | null>(orders[0]?.id ?? null);
@@ -95,6 +94,30 @@ export function WorkOrdersPage({
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [laborDraft, setLaborDraft] = useState({ estimated: "", actual: "" });
+
+  const persistDraft = useCallback((next: LocalWorkOrderDraft | null, previousId?: string) => {
+    try {
+      if (next) localStorage.setItem(draftKey, JSON.stringify(next));
+      else if (readWorkOrderDraft(draftKey)?.id === previousId) localStorage.removeItem(draftKey);
+      draftRef.current = next;
+      setLocalDraft({ draft: next, storageError: false });
+      return true;
+    } catch {
+      draftRef.current = next;
+      setLocalDraft({ draft: next, storageError: true });
+      return false;
+    }
+  }, [draftKey]);
+
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
 
   useEffect(() => {
     api.listTechnicians()
@@ -104,12 +127,15 @@ export function WorkOrdersPage({
 
   useEffect(() => {
     if (!initialDraft) return;
-    const { comparison, ...values } = initialDraft;
-    setForm({ ...emptyOrder, ...values });
-    setSourceDraft(comparison);
+    if (draftRef.current) {
+      reportError(t("orders.localDraftExists"));
+    } else {
+      const { comparison, ...values } = initialDraft;
+      persistDraft(createWorkOrderDraft({ ...emptyWorkOrderForm, ...values }, comparison));
+    }
     setShowForm(true);
     onDraftConsumed();
-  }, [initialDraft, onDraftConsumed]);
+  }, [initialDraft, onDraftConsumed, persistDraft, reportError, t]);
 
   const vehicleMap = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);
   const activeVehicles = vehicles.filter((vehicle) => !vehicle.archived_at);
@@ -164,17 +190,66 @@ export function WorkOrdersPage({
     if (requestedOrderId) setSearchParams({}, { replace: true });
   }
 
+  function setForm(next: WorkOrderForm) {
+    const current = draftRef.current;
+    if (current?.submission) return;
+    persistDraft(current ? { ...current, form: next } : createWorkOrderDraft(next));
+  }
+
+  function discardDraft() {
+    const current = draftRef.current;
+    if (!current || current.submission || !window.confirm(t("orders.confirmDiscardDraft"))) return;
+    persistDraft(null, current.id);
+    setShowForm(false);
+  }
+
+  async function sendDraft(current: LocalWorkOrderDraft) {
+    if (sendingRef.current || !current.submission || !navigator.onLine) return;
+    if (!persistDraft(current)) return;
+    sendingRef.current = true;
+    setSaving(true);
+    setSendInterrupted(false);
+    try {
+      const created = await api.createWorkOrder(current.submission, AbortSignal.timeout(45_000));
+      persistDraft(null, current.id);
+      setShowForm(false);
+      selectOrder(created.id);
+      notify(t("orders.created", { code: orderCode(created.id) }));
+      await onChanged();
+    } catch (error) {
+      if (error instanceof ApiError && [400, 403, 404, 422].includes(error.status)) {
+        persistDraft({ ...current, submission: null });
+        reportError(error.message);
+      } else if (error instanceof ApiError && error.status === 409) {
+        reportError(error.message);
+        setSendInterrupted(true);
+      } else {
+        setSendInterrupted(true);
+      }
+    } finally {
+      sendingRef.current = false;
+      setSaving(false);
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (sendingRef.current || draftRef.current?.submission) return;
     const codes = parseDtcInput(form.dtc_code);
     const invalidCode = codes.find((code) => !/^[PBCU][0-3][0-9A-F]{3}$/.test(code));
     if (invalidCode) {
       reportError(t("orders.reviewInvalidCode", { code: invalidCode }));
       return;
     }
-    setSaving(true);
-    try {
-      const created = await api.createWorkOrder({
+    const current = draftRef.current ?? createWorkOrderDraft(form);
+    if (!navigator.onLine) {
+      if (persistDraft(current)) setShowForm(false);
+      return;
+    }
+    const pending = {
+      ...current,
+      submission: {
+        client_request_id: current.id,
         vehicle_id: form.vehicle_id,
         customer_complaint: form.customer_complaint,
         mileage: form.mileage === "" ? null : Number(form.mileage),
@@ -186,18 +261,9 @@ export function WorkOrdersPage({
         dtc_codes: codes.map((code) => ({ code })),
         ...(intake && { technician_id: form.technician_id || null }),
         estimated_labor_hours: form.estimated_labor_hours || null,
-      });
-      setForm(emptyOrder);
-      setSourceDraft(null);
-      setShowForm(false);
-      selectOrder(created.id);
-      notify(t("orders.created", { code: orderCode(created.id) }));
-      await onChanged();
-    } catch (error) {
-      reportError(error instanceof Error ? error.message : t("orders.createError"));
-    } finally {
-      setSaving(false);
-    }
+      },
+    };
+    await sendDraft(pending);
   }
 
   async function deliver(id: string) {
@@ -232,18 +298,31 @@ export function WorkOrdersPage({
         <div><span className="section-kicker">{t("orders.kicker")}</span><h2>{t("orders.title")}</h2><p>{t("orders.subtitle")}</p></div>
         <div className="order-heading-actions">
           {role === "owner" && <a className="ghost-button" href={api.workOrderReviewsCsvUrl}><Download size={17} /> {t("orders.reviewExport")}</a>}
-          <button className="primary-button" onClick={() => setShowForm((value) => !value)}><Plus size={18} /> {t("orders.new")}</button>
+          <button className="primary-button" disabled={saving} onClick={() => setShowForm((value) => !value)}><Plus size={18} /> {t(draft && !showForm ? "orders.resumeLocalDraft" : "orders.new")}</button>
         </div>
       </section>
 
       {showForm && (
-        <section className="panel form-panel">
+        <section className="panel form-panel" aria-label={t("orders.create")}>
           <div className="panel-heading"><div><span className="section-kicker">{t("orders.intake")}</span><h3>{t("orders.create")}</h3></div></div>
-          {activeVehicles.length === 0 ? (
+          {storageError && <p className="inline-warning" role="alert">{t("orders.localDraftStorageError")}</p>}
+          {draft && !storageError && <p className="panel-copy" role="status">{t(online ? "orders.localDraftSaved" : "orders.localDraftOffline")}</p>}
+          {draft?.submission ? (
+            <div className="local-order-draft">
+              <p>{draft.form.customer_complaint}</p>
+              <p className="panel-copy" role="status">{t(sendInterrupted ? "orders.localDraftInterrupted" : "orders.localDraftPending")}</p>
+              <div className="form-actions">
+                <button type="button" className="ghost-button" disabled={saving} onClick={() => setShowForm(false)}>{t("orders.closeLocalDraft")}</button>
+                <button type="button" className="primary-button" disabled={!online || saving} onClick={() => void sendDraft(draft)}>
+                  {t(saving ? "common.saving" : "orders.sendLocalDraft")}
+                </button>
+              </div>
+            </div>
+          ) : activeVehicles.length === 0 ? (
             <div className="inline-warning">{t("orders.needVehicle")}</div>
           ) : (
             <form className="form-grid order-form" onSubmit={submit}>
-              <label>{t("orders.vehicle")}<select required value={activeVehicles.some((vehicle) => vehicle.id === form.vehicle_id) ? form.vehicle_id : ""} onChange={(event) => setForm({ ...form, vehicle_id: event.target.value })}><option value="">{t("orders.selectVehicle")}</option>{activeVehicles.map((vehicle) => <option value={vehicle.id} key={vehicle.id}>{vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}</option>)}</select></label>
+              <label>{t("orders.vehicle")}<select aria-label={t("orders.vehicle")} required value={activeVehicles.some((vehicle) => vehicle.id === form.vehicle_id) ? form.vehicle_id : ""} onChange={(event) => setForm({ ...form, vehicle_id: event.target.value })}><option value="">{t("orders.selectVehicle")}</option>{activeVehicles.map((vehicle) => <option value={vehicle.id} key={vehicle.id}>{vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}</option>)}</select></label>
               <label>{t("orders.initialStatus")}<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as WorkOrderStatus })}>{permittedStatuses.filter((status) => status !== "cancelled").map((status) => <option value={status} key={status}>{t(`status.${status}`)}</option>)}</select></label>
               {intake && <label>{t("orders.technician")}<select value={form.technician_id} onChange={(event) => setForm({ ...form, technician_id: event.target.value })}><option value="">{t("orders.noTechnician")}</option>{technicians.filter((item) => item.active).map((item) => <option value={item.id} key={item.id}>{item.full_name}{item.specialty ? ` · ${item.specialty}` : ""}</option>)}</select></label>}
               <label>{t("orders.estimatedHours")}<input type="number" min="0" max="10000" step="0.25" value={form.estimated_labor_hours} onChange={(event) => setForm({ ...form, estimated_labor_hours: event.target.value })} placeholder="2.5" /></label>
@@ -265,7 +344,14 @@ export function WorkOrdersPage({
                 result: form.result.trim() || null,
               }} /></div>}
               {technical && <label className="check-label span-2"><input type="checkbox" checked={form.approved_by_mechanic} onChange={(event) => setForm({ ...form, approved_by_mechanic: event.target.checked })} /><span><strong>{t("orders.approved")}</strong><small>{t("orders.approvedHelp")}</small></span></label>}
-              <div className="form-actions span-2"><button type="button" className="ghost-button" onClick={() => { setForm(emptyOrder); setSourceDraft(null); setShowForm(false); }}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("orders.submit")}</button></div>
+              <div className="form-actions span-2">
+                {draft && <button type="button" className="ghost-button" onClick={discardDraft}>{t("orders.discardLocalDraft")}</button>}
+                <button type="button" className="ghost-button" onClick={() => setShowForm(false)}>{t("orders.closeLocalDraft")}</button>
+                <button type={online ? "submit" : "button"} className="primary-button" disabled={saving}
+                  onClick={online ? undefined : () => { if (draftRef.current && persistDraft(draftRef.current)) setShowForm(false); }}>
+                  {t(online ? (draft ? "orders.sendLocalDraft" : "orders.submit") : "orders.queueLocalDraft")}
+                </button>
+              </div>
             </form>
           )}
         </section>

@@ -196,7 +196,7 @@ function App() {
             <Route path="/" element={<DashboardPage summary={summary} vehicleMap={vehicleMap} />} />
             <Route path="/vehicles" element={<VehiclesPage canManage={user.role !== "mechanic"} canDelete={user.role === "owner"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
             <Route path="/vehicles/:vehicleId" element={<VehicleHistoryPage key={location.pathname} />} />
-            <Route path="/work-orders" element={<WorkOrdersPage role={user.role} vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={setNotice} reportError={setError} />} />
+            <Route path="/work-orders" element={<WorkOrdersPage key={`${user.id}:${user.workshop_id ?? user.id}`} draftKey={`autoservis:work-order-draft:v1:${user.id}:${user.workshop_id ?? user.id}`} role={user.role} vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={setNotice} reportError={setError} />} />
             <Route path="/workshop-queue" element={<WorkshopQueuePage />} />
             <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
             <Route path="/technicians" element={<TechniciansPage readOnly={user.role !== "owner"} notify={setNotice} reportError={setError} />} />

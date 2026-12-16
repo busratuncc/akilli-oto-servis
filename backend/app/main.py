@@ -1,8 +1,10 @@
 import hmac
+import json
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
@@ -1435,6 +1437,17 @@ def delete_vehicle(vehicle_id: uuid.UUID, request: Request, db: Session = Depend
     return Response(status_code=204)
 
 
+def replay_work_order_creation(
+    db: Session, owner_id: uuid.UUID, request_id: uuid.UUID, payload_hash: str,
+) -> models.WorkOrder | None:
+    receipt = db.get(models.WorkOrderCreationRequest, (owner_id, request_id))
+    if receipt is None:
+        return None
+    if receipt.payload_hash != payload_hash:
+        raise HTTPException(status_code=409, detail="Bu gönderim kimliği farklı bir iş emri için kullanıldı")
+    return get_work_order_or_404(receipt.work_order_id, owner_id, db)
+
+
 @app.post(
     f"{settings.api_prefix}/work-orders",
     response_model=schemas.WorkOrderRead,
@@ -1445,14 +1458,22 @@ def create_work_order(
     request: Request,
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
+    owner_id = request.state.owner_id
+    request_id = payload.client_request_id
+    payload_hash = ""
+    if request_id is not None:
+        content = payload.model_dump(mode="json", exclude={"client_request_id"})
+        payload_hash = sha256(json.dumps(content, sort_keys=True).encode("utf-8")).hexdigest()
+        if existing := replay_work_order_creation(db, owner_id, request_id, payload_hash):
+            return existing
     enforce_work_order_role(request, payload)
-    ensure_owned_vehicle(payload.vehicle_id, request.state.owner_id, db, require_active=True)
+    ensure_owned_vehicle(payload.vehicle_id, owner_id, db, require_active=True)
     if payload.technician_id is not None:
         get_technician_or_404(
             payload.technician_id, request.state.owner_id, db, require_active=True
         )
 
-    data = payload.model_dump(exclude={"dtc_codes"})
+    data = payload.model_dump(exclude={"dtc_codes", "client_request_id"})
     work_order = models.WorkOrder(**data, search_text=services.build_search_text(payload))
     work_order.dtc_codes = [
         models.DtcCode(
@@ -1486,7 +1507,18 @@ def create_work_order(
         if work_order.approved_by_mechanic:
             db.flush()
             work_order_review.record_approval(db, work_order, extraction, request.state.user.id)
-    db.commit()
+    if request_id is not None:
+        db.add(models.WorkOrderCreationRequest(
+            owner_id=owner_id, request_id=request_id, payload_hash=payload_hash, work_order_id=work_order.id,
+        ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if request_id is not None:
+            if existing := replay_work_order_creation(db, owner_id, request_id, payload_hash):
+                return existing
+        raise
 
     return db.scalar(
         select(models.WorkOrder)

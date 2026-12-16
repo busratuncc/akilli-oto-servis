@@ -1,6 +1,7 @@
 import csv
 import io
 from datetime import datetime, timezone
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -66,6 +67,41 @@ def create_order(client, vehicle_id, dtc_code, **fields):
     })
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def test_work_order_create_replays_only_the_same_request_in_the_same_workshop(clients):
+    owner, other = clients
+    vehicle = create_vehicle(owner, "OFFLINE-01")
+    other_vehicle = create_vehicle(other, "OFFLINE-02")
+    path = "/api/work-orders"
+    data = {
+        "client_request_id": str(uuid4()),
+        "vehicle_id": vehicle,
+        "customer_complaint": "Yük altında tekleme",
+        "voice_transcript": "Araç yokuşta tekliyor. P0300 kodu okundu.",
+        "dtc_codes": [{"code": "p0300"}],
+    }
+    response = owner.post(path, json=data)
+    assert response.status_code == 201, response.text
+    order = response.json()
+    retry = owner.post(path, json={**data, "dtc_codes": [{"code": "P0300"}]})
+    assert retry.status_code == 201, retry.text
+    assert retry.json()["id"] == order["id"]
+    assert owner.post(path, json={**data, "customer_complaint": "Başka bir iş emri"}).status_code == 409
+    assert other.post(path, json=data).status_code == 404
+    second = other.post(path, json={**data, "vehicle_id": other_vehicle})
+    assert second.status_code == 201, second.text
+    assert second.json()["id"] != order["id"]
+    assert [row["id"] for row in owner.get(path).json()] == [order["id"]]
+    with main.SessionLocal() as db:
+        events = db.query(models.AuditEvent).filter_by(event_type="work_order.created").all()
+        assert len(events) == 2
+        assert db.query(models.AIExtraction).count() == 2
+        assert db.query(models.WorkOrderCreationRequest).count() == 2
+
+    invalid = {**data, "client_request_id": str(uuid4()), "vehicle_id": str(uuid4())}
+    assert owner.post(path, json=invalid).status_code == 404
+    assert owner.post(path, json={**invalid, "vehicle_id": vehicle}).status_code == 201
 
 
 def export_rows(client):

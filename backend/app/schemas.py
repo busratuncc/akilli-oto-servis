@@ -88,6 +88,7 @@ class AuthUser(BaseModel):
 
     id: uuid.UUID
     role: WorkshopRole = "owner"
+    workshop_id: uuid.UUID | None = None
     email: EmailStr
     full_name: str
     workshop_name: str | None
@@ -242,6 +243,7 @@ class DtcCodeRead(DtcCodeCreate):
 
 class WorkOrderCreate(BaseModel):
     vehicle_id: uuid.UUID
+    client_request_id: uuid.UUID | None = None
     technician_id: uuid.UUID | None = None
     estimated_labor_hours: Decimal | None = Field(default=None, ge=0, le=10_000, decimal_places=2)
     actual_labor_hours: Decimal | None = Field(default=None, ge=0, le=10_000, decimal_places=2)

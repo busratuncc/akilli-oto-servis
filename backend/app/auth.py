@@ -83,6 +83,7 @@ def active_team_membership(db: Session, user_id: uuid.UUID) -> models.TeamMember
 def account_response(db: Session, user: models.User) -> schemas.AuthResponse:
     member = active_team_membership(db, user.id)
     profile = schemas.AuthUser.model_validate(user)
+    profile.workshop_id = member.owner_id if member else user.id
     if member:
         profile.role = member.role
         profile.workshop_name = db.scalar(select(models.User.workshop_name).where(models.User.id == member.owner_id))

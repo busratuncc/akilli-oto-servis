@@ -245,6 +245,8 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .dtc-history-trigger { align-items: center; min-height: 34px; border: 1px solid #b8caed; }
 .dtc-history-trigger:hover, .dtc-history-trigger[aria-expanded="true"] { background: #dce9ff; border-color: #315db2; }
 .order-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.local-order-draft { display: grid; gap: 10px; overflow-wrap: anywhere; }
+.local-order-draft p { margin: 0; white-space: pre-wrap; }
 .photo-stages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .photo-stages section { min-width: 0; }
 .photo-stages h4 { margin: 0 0 8px; }

@@ -93,6 +93,17 @@ class WorkOrder(Base):
     )
 
 
+class WorkOrderCreationRequest(Base):
+    __tablename__ = "work_order_creation_requests"
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    request_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    work_order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="CASCADE"), unique=True,
+    )
+
+
 class WorkOrderPhoto(Base):
     __tablename__ = "work_order_photos"
 

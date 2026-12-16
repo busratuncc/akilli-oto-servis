@@ -230,8 +230,8 @@ export const api = {
   getVehicleObdHistory: (vehicleId: string, code: string) =>
     request<WorkOrder[]>(`/vehicles/${vehicleId}/obd/${encodeURIComponent(code)}/history`),
   workOrderReviewsCsvUrl: `${API_URL}/work-orders/reviews/export.csv`,
-  createWorkOrder: (payload: Record<string, unknown>) =>
-    request<WorkOrder>("/work-orders", { method: "POST", body: JSON.stringify(payload) }),
+  createWorkOrder: (payload: Record<string, unknown>, signal?: AbortSignal) =>
+    request<WorkOrder>("/work-orders", { method: "POST", body: JSON.stringify(payload), signal }),
   updateWorkOrder: (id: string, payload: Record<string, unknown>) =>
     request<WorkOrder>(`/work-orders/${id}`, {
       method: "PATCH",
