@@ -60,7 +60,7 @@ import type {
   CustomerPaymentStage,
 } from "./types";
 
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api";
+const API_URL = import.meta.env.VITE_API_URL ?? "/api";
 
 export class ApiError extends Error {
   constructor(message: string, public status: number, public detail?: unknown) {
@@ -107,7 +107,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-async function requestPdf(path: string): Promise<{ blob: Blob; filename: string }> {
+export async function requestPdf(path: string): Promise<{ blob: Blob; filename: string }> {
   const response = await apiResponse(path);
   const disposition = response.headers.get("Content-Disposition");
   const filename = disposition?.match(/^attachment;\s*filename="([^"]+)"$/i)?.[1] ?? "report.pdf";
@@ -175,10 +175,10 @@ export const api = {
   listVehicles: () => request<Vehicle[]>("/vehicles"),
   vehicleHistory: (id: string, startDate: string, endDate: string, signal?: AbortSignal) =>
     request<VehicleHistory>(`/vehicles/${id}/history?${vehicleHistoryQuery(startDate, endDate)}`, { signal }),
-  vehicleHistoryPdf: (id: string, language: "tr" | "en", startDate: string, endDate: string) => {
+  vehicleHistoryPdfPath: (id: string, language: "tr" | "en", startDate: string, endDate: string) => {
     const query = vehicleHistoryQuery(startDate, endDate);
     query.set("language", language);
-    return requestPdf(`/vehicles/${id}/history/pdf?${query}`);
+    return `/vehicles/${id}/history/pdf?${query}`;
   },
   createVehicle: (payload: Record<string, unknown>) =>
     request<Vehicle>("/vehicles", { method: "POST", body: JSON.stringify(payload) }),
@@ -244,8 +244,8 @@ export const api = {
   workshopQueue: (signal?: AbortSignal) => request<WorkshopQueue>("/workshop-queue", { signal }),
   listInvoices: () => request<Invoice[]>("/invoices"),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),
-  financialPdf: (resource: "estimates" | "invoices", id: string, language: "tr" | "en") =>
-    requestPdf(`/${resource}/${id}/pdf?language=${language}`),
+  financialPdfPath: (resource: "estimates" | "invoices", id: string, language: "tr" | "en") =>
+    `/${resource}/${id}/pdf?language=${language}`,
   financeSummary: () => request<FinanceSummary>("/finance/summary"),
   createInvoice: (workOrderId: string, payload: InvoiceCreatePayload) =>
     request<Invoice>(`/work-orders/${workOrderId}/invoice`, {
@@ -283,10 +283,10 @@ export const api = {
   },
   stockMovementCsvUrl: (filters: StockMovementFilters) =>
     `${API_URL}/inventory/movements/export.csv?${stockMovementQuery(filters)}`,
-  stockMovementPdf: (filters: StockMovementFilters, language: "tr" | "en") => {
+  stockMovementPdfPath: (filters: StockMovementFilters, language: "tr" | "en") => {
     const query = stockMovementQuery(filters);
     query.set("language", language);
-    return requestPdf(`/inventory/movements/export.pdf?${query}`);
+    return `/inventory/movements/export.pdf?${query}`;
   },
   createInventoryPart: (payload: Record<string, unknown>) =>
     request<InventoryPart>("/inventory/parts", {

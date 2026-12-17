@@ -319,7 +319,7 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
                 {selected.line_items.map((item) => <div key={item.id}><span><strong>{item.description}</strong><small>{t(`finance.${item.item_type}`)} · {item.quantity} × {formatCurrency(item.unit_price, language)} · {t("finance.vatAtRate", { rate: Number(item.tax_rate ?? selected.tax_rate) })}</small></span><strong>{formatCurrency(item.line_total, language)}</strong></div>)}
               </div>
               <div className="invoice-totals"><span>{t("finance.subtotal")}<strong>{formatCurrency(selected.subtotal, language)}</strong></span><span>{t("finance.discount")}<strong>-{formatCurrency(selected.discount_amount, language)}</strong></span><VatBreakdown groups={selected.tax_breakdown} /><span>{t("finance.tax")}<strong>{formatCurrency(selected.tax_amount, language)}</strong></span></div>
-              <PdfDownloadButton key={selected.id} loadPdf={(language) => api.financialPdf("invoices", selected.id, language)} fullWidth />
+              <PdfDownloadButton key={selected.id} pdfPath={(language) => api.financialPdfPath("invoices", selected.id, language)} fullWidth />
 
               {canCollect && Number(selected.balance_due) > 0 && (
                 <>

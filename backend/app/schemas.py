@@ -140,6 +140,7 @@ class TeamRoleChange(BaseModel):
 
 class AuthMessage(BaseModel):
     message: str
+    user: AuthUser | None = None
     retry_after: int | None = None
     mailpit_url: str | None = None
     local_code: str | None = None

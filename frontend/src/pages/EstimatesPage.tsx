@@ -19,6 +19,7 @@ import { api } from "../api";
 import { EstimateExtraControls } from "../components/EstimateExtras";
 import { VatBreakdown } from "../components/VatBreakdown";
 import { PdfDownloadButton } from "../components/PdfDownloadButton";
+import { hasMobilePanel } from "../mobilePanel";
 import { useI18n } from "../i18n";
 import { invoicePreview } from "../invoiceCalculation";
 import type { DepositMode, Estimate, InventoryPart, InvoiceItemType, Vehicle, WorkOrder } from "../types";
@@ -196,7 +197,8 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
       setSharedEstimate({ id: result.estimate.id, url: result.approval_url });
       setEstimates((current) => current.map((item) => item.id === result.estimate.id ? result.estimate : item));
       if (customerTab === null) {
-        window.location.assign(result.approval_url);
+        const url = new URL(result.approval_url);
+        window.location.assign(hasMobilePanel() ? `${url.pathname}${url.search}${url.hash}` : url.href);
       } else if (customerTab && !customerTab.closed) {
         customerTab.location.replace(result.approval_url);
       }
@@ -212,7 +214,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
   function openCustomerPage() {
     if (!selected || saving) return;
     // Open during the click so browsers allow navigation after the request.
-    const customerTab = window.open("about:blank", "_blank");
+    const customerTab = hasMobilePanel() ? null : window.open("about:blank", "_blank");
     if (customerTab) customerTab.opener = null;
     void sendEstimate(selected.id, customerTab);
   }
@@ -365,7 +367,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
           </button>}
           {!shareLink && <small>{t("estimate.openCustomerPageHelp")}</small>}
         </div>}
-        <PdfDownloadButton loadPdf={(language) => api.financialPdf("estimates", selected.id, language)} fullWidth />
+        <PdfDownloadButton pdfPath={(language) => api.financialPdfPath("estimates", selected.id, language)} fullWidth />
         {selected.notes && <div className="estimate-note">{selected.notes}</div>}{selected.response_note && <div className="estimate-response"><strong>{t("estimate.customerNote")}</strong><p>{selected.response_note}</p></div>}
         {shareLink && <div className="share-link-box"><span><Link2 size={16} /> {t("estimate.oneTimeLink")}</span><input readOnly value={shareLink} /><button className="secondary-button" onClick={() => void copyLink()}><ClipboardCopy size={16} /> {t("estimate.copy")}</button><small>{t("estimate.linkSecurity")}</small></div>}
         {["draft", "sent", "rejected", "expired"].includes(selected.status) && <button className="primary-button full-button" disabled={saving} onClick={() => void sendEstimate(selected.id)}><Send size={16} /> {selected.status === "sent" ? t("estimate.renewLink") : t("estimate.sendApproval")}</button>}

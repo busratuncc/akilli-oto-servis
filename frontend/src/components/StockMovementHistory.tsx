@@ -53,7 +53,7 @@ export function StockMovementHistory({ partId, parts, revision, orders, vehicleC
         <a className="ghost-button" href={api.stockMovementCsvUrl(appliedFilters)}>
           <Download size={15} aria-hidden="true" />{t("inventory.exportMovements")}
         </a>
-        {allParts && <PdfDownloadButton loadPdf={(locale) => api.stockMovementPdf(appliedFilters, locale)} />}
+        {allParts && <PdfDownloadButton pdfPath={(locale) => api.stockMovementPdfPath(appliedFilters, locale)} />}
       </div>}
     </div>
     <form className="stock-history-filters" onSubmit={(event) => {

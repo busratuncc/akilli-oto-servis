@@ -1,26 +1,12 @@
 import { useEffect, useState } from "react";
 
-import { getVehicleVariants, vehicleSpecOptions } from "../vehicleSpecs";
+import { formatVehicleFuel, getVehicleVariants, vehicleSpecOptions } from "../vehicleSpecs";
 import { useI18n } from "../i18n";
 import { vehicleSearchKey } from "../utils";
 import { VehicleCatalogInput } from "./VehicleCatalogInput";
 
 export type VehicleSpecValues = { model_year: string; engine: string; fuel_type: string };
 type SpecField = keyof VehicleSpecValues;
-
-const fuelLabels: Record<string, string> = {
-  Gasoline: "vehicles.fuelGasoline",
-  Diesel: "vehicles.fuelDiesel",
-  LPG: "vehicles.fuelLpg",
-  Electric: "vehicles.fuelElectric",
-  Hybrid: "vehicles.fuelHybrid",
-  "Mild Hybrid": "vehicles.fuelMildHybrid",
-  "Plug-in Hybrid": "vehicles.fuelPluginHybrid",
-  CNG: "vehicles.fuelCng",
-  LNG: "vehicles.fuelLng",
-  Hydrogen: "vehicles.fuelHydrogen",
-  Ethanol: "vehicles.fuelEthanol",
-};
 
 export function VehicleSpecFields({ brand, model, values, onChange, manualVehicle }: {
   brand: string;
@@ -53,7 +39,7 @@ export function VehicleSpecFields({ brand, model, values, onChange, manualVehicl
   return <>
     {fields.map(({ key, label, placeholder, options, max }) => {
       const isManual = !hasModel || manual[key] || options.length === 0;
-      const optionLabel = key === "fuel_type" ? (fuel: string) => fuelLabels[fuel] ? t(fuelLabels[fuel]) : fuel : undefined;
+      const optionLabel = key === "fuel_type" ? (fuel: string) => formatVehicleFuel(fuel, t) : undefined;
       const disabled = !hasModel && !manualVehicle;
       return <div className="vehicle-spec-field" key={key}>
         {isManual ? <label>{label}<input
@@ -79,8 +65,4 @@ export function VehicleSpecFields({ brand, model, values, onChange, manualVehicl
       </div>;
     })}
   </>;
-}
-
-export function formatVehicleFuel(fuel: string, translate: ReturnType<typeof useI18n>["t"]) {
-  return fuelLabels[fuel] ? translate(fuelLabels[fuel]) : fuel;
 }

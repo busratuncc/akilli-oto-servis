@@ -1,0 +1,163 @@
+import { fetch } from "expo/fetch";
+import { File } from "expo-file-system";
+
+import type { AuthMessage, AuthUser, DashboardSummary, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderPhoto } from "../../frontend/src/types";
+
+export type { AuthUser, Vehicle, WorkOrder, WorkOrderPhoto };
+export type PhotoStage = WorkOrderPhoto["stage"];
+export type WorkOrderDraft = {
+  vehicle_id: string;
+  client_request_id: string;
+  customer_complaint: string;
+  mileage: number | null;
+  symptoms: string | null;
+  diagnosis?: string | null;
+  actions?: string | null;
+  result?: string | null;
+  status: WorkOrder["status"];
+  dtc_codes: WorkOrder["dtc_codes"];
+  approved_by_mechanic?: boolean;
+};
+export type VehiclePayload = Pick<Vehicle, "anonymous_code" | "brand" | "model" | "model_year" | "engine" | "fuel_type" | "mileage">;
+
+const productionOrigin = "https://akilliotoservis.com.tr";
+const localPreview = __DEV__ || process.env.EXPO_PUBLIC_LOCAL_PREVIEW === "1";
+const configured = localPreview ? process.env.EXPO_PUBLIC_API_URL ?? `${productionOrigin}/api` : `${productionOrigin}/api`;
+const base = new URL(configured);
+if (base.href !== `${base.origin}/api` || (base.origin !== productionOrigin && (
+  !localPreview || base.protocol !== "http:" || !["10.0.2.2", "127.0.0.1", "localhost"].includes(base.hostname)
+))) {
+  throw new Error("Geçersiz API adresi. Canlı sunucuyu veya yerel geliştirme adresini kullanın.");
+}
+export const siteUrl = base.origin === productionOrigin ? productionOrigin : `http://${base.hostname}:5174`;
+export const sessionStorageKey = `autoservis.session.${base.host.replace(/[^a-z0-9.]/gi, "-")}`;
+
+export function mobilePanelSource(page: string, session: string) {
+  return {
+    uri: `${siteUrl}/api/auth/mobile-web?page=${encodeURIComponent(page)}`,
+    headers: { Authorization: `Bearer ${session.slice("autoservis_session=".length)}` },
+  };
+}
+
+type AuthResponse = { user: AuthUser };
+type RequestOptions = { method?: "POST" | "PATCH" | "DELETE"; json?: unknown; form?: FormData; session?: string; timeoutMs?: number };
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export const errorText = (error: unknown) =>
+  error instanceof ApiError ? error.message : "İşlem tamamlanamadı. Lütfen tekrar deneyin.";
+
+export function isSessionCookie(value: string | null): value is string {
+  return value !== null && /^autoservis_session=[A-Za-z0-9_-]{64}$/.test(value);
+}
+
+function sessionFrom(headers: Headers): string {
+  const cookie = headers.get("set-cookie")?.split(";", 1)[0].trim() ?? null;
+  if (!isSessionCookie(cookie)) {
+    throw new ApiError("Sunucu oturum bilgisi göndermedi. Tekrar giriş yapın.", 502);
+  }
+  return cookie;
+}
+
+async function request(path: string, options: RequestOptions = {}) {
+  const headers = { Accept: "application/json", ...sessionHeaders(options.session) };
+  if (options.json !== undefined) Object.assign(headers, { "Content-Type": "application/json" });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 45_000);
+  try {
+    const response = await fetch(`${base.href}${path}`, {
+      method: options.method ?? "GET",
+      body: options.form ?? (options.json === undefined ? undefined : JSON.stringify(options.json)),
+      headers,
+      signal: controller.signal,
+      credentials: "omit",
+      redirect: "error",
+    });
+    const data: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
+    if (!response.ok) {
+      const detail = (data as { detail?: unknown } | undefined)?.detail;
+      const message = typeof detail === "string" ? detail : response.status === 422
+        ? "Girilen bilgileri kontrol edip tekrar deneyin." : "Sunucu isteği tamamlayamadı.";
+      throw new ApiError(message, response.status);
+    }
+    return { data, headers: response.headers };
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError("Sunucuya bağlanılamadı. Bağlantını kontrol edip tekrar dene.", 0);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function json<T>(path: string, options?: RequestOptions): Promise<T> {
+  return (await request(path, options)).data as T;
+}
+
+export const sessionHeaders = (session?: string): Record<string, string> => session ? { Cookie: session } : {};
+
+export async function downloadPanelReport(address: URL, session: string) {
+  const response = await fetch(`${base.origin}${address.pathname}${address.search}`, {
+    credentials: "omit", redirect: "error", headers: sessionHeaders(session), signal: AbortSignal.timeout(45_000),
+  });
+  if (!response.ok) {
+    throw new ApiError("Rapor indirilemedi.", response.status);
+  }
+  const mime = response.headers.get("content-type")?.split(";")[0];
+  if (mime !== "application/pdf" && mime !== "text/csv") throw new Error("Geçersiz rapor türü.");
+  const header = response.headers.get("content-disposition");
+  const suggested = header?.match(/filename="([^"]+)"/i)?.[1];
+  const extension = mime === "application/pdf" ? "pdf" : "csv";
+  const filename = suggested && /^[\w.-]{1,120}$/.test(suggested) && suggested.endsWith(`.${extension}`)
+    ? suggested : `rapor.${extension}`;
+  return { contents: new Uint8Array(await response.arrayBuffer()), filename, mime };
+}
+
+export const api = {
+  register: (payload: RegistrationPayload) => json<AuthResponse>("/auth/register", { method: "POST", json: payload }),
+  async requestOtp(email: string, password: string, language: "tr" | "en") {
+    const response = await request("/auth/request-otp", { method: "POST", json: { email, password, language } });
+    const delivery = response.data as AuthMessage;
+    return {
+      auth: delivery.user ? { user: delivery.user, session: sessionFrom(response.headers) } : null,
+      localCode: localPreview && base.origin !== productionOrigin ? delivery.local_code : null,
+      needsPasswordSetup: delivery.needs_password_setup,
+    };
+  },
+  async verifyOtp(email: string, password: string, code: string, language: "tr" | "en") {
+    const response = await request("/auth/verify", { method: "POST", json: { email, password, code, language } });
+    return { user: (response.data as AuthResponse).user, session: sessionFrom(response.headers) };
+  },
+  me: (session: string) => json<AuthResponse>("/auth/me", { session }),
+  preferences: (session: string, language: "tr" | "en") =>
+    json<AuthResponse>("/auth/preferences", { session, method: "PATCH", json: { preferred_language: language } }),
+  logout: (session: string) => json<void>("/auth/logout", { method: "POST", session }),
+  vehicles: (session: string) => json<Vehicle[]>("/vehicles", { session }),
+  createVehicle: (session: string, payload: VehiclePayload) => json<Vehicle>("/vehicles", { session, method: "POST", json: payload }),
+  updateVehicle: (session: string, id: string, payload: Omit<VehiclePayload, "anonymous_code">) =>
+    json<Vehicle>(`/vehicles/${encodeURIComponent(id)}`, { session, method: "PATCH", json: payload }),
+  archiveVehicle: (session: string, id: string, archived: boolean) =>
+    json<Vehicle>(`/vehicles/${encodeURIComponent(id)}/archive`, { session, method: "PATCH", json: { archived } }),
+  deleteVehicle: (session: string, id: string) => json<void>(`/vehicles/${encodeURIComponent(id)}`, { session, method: "DELETE" }),
+  history: (session: string, id: string) => json<VehicleHistory>(`/vehicles/${encodeURIComponent(id)}/history`, { session }),
+  dashboard: (session: string) => json<DashboardSummary>("/dashboard/summary", { session }),
+  orders: (session: string) => json<WorkOrder[]>("/work-orders", { session }),
+  order: (session: string, orderId: string) => json<WorkOrder>(`/work-orders/${encodeURIComponent(orderId)}`, { session }),
+  createOrder: (session: string, draft: WorkOrderDraft) =>
+    json<WorkOrder>("/work-orders", { method: "POST", json: draft, session, timeoutMs: 120_000 }),
+  photos: (session: string, orderId: string) =>
+    json<WorkOrderPhoto[]>(`/work-orders/${encodeURIComponent(orderId)}/photos`, { session }),
+  photoUrl: (orderId: string, photoId: string) =>
+    `${base.href}/work-orders/${encodeURIComponent(orderId)}/photos/${encodeURIComponent(photoId)}`,
+  uploadPhoto(session: string, orderId: string, uri: string, stage: PhotoStage, caption: string) {
+    const form = new FormData();
+    form.append("image", new File(uri), "servis.jpg");
+    form.append("stage", stage);
+    if (caption) form.append("caption", caption);
+    return json<WorkOrderPhoto>(`/work-orders/${encodeURIComponent(orderId)}/photos`, { method: "POST", form, session });
+  },
+};

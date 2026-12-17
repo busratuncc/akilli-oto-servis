@@ -26,7 +26,7 @@ Canlı ortam gerçek e-posta doğrulaması, güvenli oturum çerezi ve yerel den
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "com.busratuncc.akilliservis",
+      "package_name": "tr.com.akilliotoservis.app",
       "sha256_cert_fingerprints": ["PLAY_APP_SIGNING_SHA256"]
     }
   }
@@ -34,6 +34,14 @@ Canlı ortam gerçek e-posta doğrulaması, güvenli oturum çerezi ve yerel den
 ```
 
 5. Mağaza metnini, görselleri, uygulama erişimi ve Veri Güvenliği bilgilerini tamamlayın. İnceleme ekibine gerçek atölye verilerine erişemeyen ayrı bir hesap verin. Hesap tasarımında inceleme ekibinin OTP engeline takılmadan giriş yapabilmesini sağlayın. Kişisel geliştirici hesabında kapalı test şartlarını tamamlayın.
+
+### Play inceleme hesabı
+
+İnceleme için kontrol ettiğiniz ayrı bir e-posta adresiyle yeni bir atölye hesabı açın. Hesaba rastgele ve güçlü bir parola verin. Bu atölyeye yalnızca inceleme için hazırlanmış örnek servis verileri girin.
+
+Canlı veritabanında bu hesabın UUID'sini bulun ve sunucu ortam dosyasında `PLAY_REVIEW_ACCOUNT_ID` olarak ayarlayın. Backend ve web imajlarını birlikte güncelleyin. E-posta ve parolayla inceleme hesabının açıldığını, hesabın yalnızca kendi atölyesini gördüğünü ve diğer hesaplara e-posta kodu gönderildiğini doğrulayın. İnceleme hesabının bilgilerini Play Console'daki **Oturum açma bilgileri** formuna girin.
+
+Hesap silme beyanını göndermeden önce `SUPPORT_EMAIL` olarak takip edilen destek posta kutusunu tanımlayın. Canlı `/account-deletion` sayfasını oturum açmadan açıp talep bağlantısının bu adrese yöneldiğini kontrol edin.
 
 Türkçe mağaza açıklaması [PLAY_STORE_LISTING.md](PLAY_STORE_LISTING.md) dosyasındadır.
 

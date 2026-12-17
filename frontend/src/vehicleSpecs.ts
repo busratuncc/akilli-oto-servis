@@ -38,3 +38,21 @@ export function vehicleSpecOptions(variants: readonly Variant[], year: string, e
     fuels: [...fuels],
   };
 }
+
+const fuelLabels: Record<string, string> = {
+  Gasoline: "vehicles.fuelGasoline",
+  Diesel: "vehicles.fuelDiesel",
+  LPG: "vehicles.fuelLpg",
+  Electric: "vehicles.fuelElectric",
+  Hybrid: "vehicles.fuelHybrid",
+  "Mild Hybrid": "vehicles.fuelMildHybrid",
+  "Plug-in Hybrid": "vehicles.fuelPluginHybrid",
+  CNG: "vehicles.fuelCng",
+  LNG: "vehicles.fuelLng",
+  Hydrogen: "vehicles.fuelHydrogen",
+  Ethanol: "vehicles.fuelEthanol",
+};
+
+export function formatVehicleFuel(fuel: string, translate: (key: string) => string) {
+  return fuelLabels[fuel] ? translate(fuelLabels[fuel]) : fuel;
+}

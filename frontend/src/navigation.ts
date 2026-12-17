@@ -1,0 +1,16 @@
+export const workshopPages = [
+  { path: "/", title: "nav.dashboard" },
+  { path: "/vehicles", title: "nav.vehicles" },
+  { path: "/work-orders", title: "nav.orders" },
+  { path: "/workshop-queue", title: "queue.title" },
+  { path: "/appointments", title: "nav.appointments" },
+  { path: "/technicians", title: "nav.technicians" },
+  { path: "/analytics", title: "nav.analytics" },
+  { path: "/inspections", title: "nav.inspections" },
+  { path: "/estimates", title: "nav.estimates" },
+  { path: "/inventory", title: "nav.inventory" },
+  { path: "/finance", title: "nav.finance" },
+  { path: "/assistant", title: "nav.assistant" },
+  { path: "/settings", title: "nav.settings" },
+  { path: "/team", title: "team.title" },
+] as const;

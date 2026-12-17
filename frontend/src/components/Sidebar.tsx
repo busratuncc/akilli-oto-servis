@@ -17,24 +17,15 @@ import {
 import { NavLink } from "react-router-dom";
 import { canOpenPage } from "../access";
 import { useI18n } from "../i18n";
+import { workshopPages } from "../navigation";
 import type { WorkshopRole } from "../types";
 
-const links = [
-  { to: "/", label: "nav.dashboard", icon: Gauge, end: true },
-  { to: "/vehicles", label: "nav.vehicles", icon: CarFront },
-  { to: "/work-orders", label: "nav.orders", icon: ClipboardList },
-  { to: "/workshop-queue", label: "queue.title", icon: ListTodo },
-  { to: "/appointments", label: "nav.appointments", icon: CalendarDays },
-  { to: "/technicians", label: "nav.technicians", icon: UsersRound },
-  { to: "/analytics", label: "nav.analytics", icon: ChartNoAxesCombined },
-  { to: "/inspections", label: "nav.inspections", icon: ClipboardCheck },
-  { to: "/estimates", label: "nav.estimates", icon: FileCheck2 },
-  { to: "/inventory", label: "nav.inventory", icon: Warehouse },
-  { to: "/finance", label: "nav.finance", icon: ReceiptText },
-  { to: "/assistant", label: "nav.assistant", icon: Bot },
-  { to: "/settings", label: "nav.settings", icon: Settings },
-  { to: "/team", label: "team.title", icon: UsersRound },
-];
+const icons = {
+  "/": Gauge, "/vehicles": CarFront, "/work-orders": ClipboardList, "/workshop-queue": ListTodo,
+  "/appointments": CalendarDays, "/technicians": UsersRound, "/analytics": ChartNoAxesCombined,
+  "/inspections": ClipboardCheck, "/estimates": FileCheck2, "/inventory": Warehouse,
+  "/finance": ReceiptText, "/assistant": Bot, "/settings": Settings, "/team": UsersRound,
+};
 
 export function Sidebar({ role }: { role: WorkshopRole }) {
   const { t } = useI18n();
@@ -49,12 +40,13 @@ export function Sidebar({ role }: { role: WorkshopRole }) {
       </div>
 
       <nav className="navigation" aria-label={t("nav.menu")}>
-        {links.filter(({ to }) => canOpenPage(role, to)).map(({ to, label, icon: Icon, end }) => (
-          <NavLink key={to} to={to} end={end} className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>
+        {workshopPages.filter(({ path }) => canOpenPage(role, path)).map(({ path, title }) => {
+          const Icon = icons[path];
+          return <NavLink key={path} to={path} end={path === "/"} className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>
             <Icon size={19} />
-            <span>{t(label)}</span>
-          </NavLink>
-        ))}
+            <span>{t(title)}</span>
+          </NavLink>;
+        })}
       </nav>
 
     </aside>

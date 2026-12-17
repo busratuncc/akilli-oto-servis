@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from app import auth, main, models
+from app.config import Settings
 from app.schemas import OTPVerify, RegistrationRequest, UserProfileUpdate
 from test_work_order_review import clients  # noqa: F401
 
@@ -31,6 +32,85 @@ def test_session_token_is_hashed_before_storage() -> None:
 
     assert auth._token_hash(token) != token
     assert auth._token_hash(token) == auth._token_hash(token)
+
+
+def test_mobile_panel_uses_the_native_session_without_allowing_an_external_redirect(clients) -> None:
+    native, browser = clients
+    token = native.cookies.get(main.settings.auth_cookie_name)
+    browser.cookies.clear()
+    path = "/api/auth/mobile-web"
+    headers = {"Authorization": f"Bearer {token}"}
+
+    assert browser.get(path).status_code == 401
+    assert browser.get(path, params={"page": "//example.org"}, headers=headers).status_code == 400
+    response = browser.get(path, params={"page": "/inventory"}, headers=headers, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/inventory"
+    assert "httponly" in response.headers["set-cookie"].lower()
+    assert response.headers["cache-control"] == "private, no-store"
+    assert browser.get("/api/auth/me").json()["user"]["id"] == native.get("/api/auth/me").json()["user"]["id"]
+
+    assert browser.post("/api/auth/logout").status_code == 204
+    assert native.get("/api/auth/me").status_code == 401
+    assert browser.get(path, headers=headers).status_code == 401
+
+
+def test_review_account_setting_is_optional() -> None:
+    assert Settings(play_review_account_id="").play_review_account_id is None
+    account_id = uuid.uuid4()
+    assert Settings(play_review_account_id=str(account_id)).play_review_account_id == account_id
+    with pytest.raises(ValidationError):
+        Settings(play_review_account_id="not-an-account-id")
+
+
+def test_play_reviewer_login_is_limited_to_one_workshop(clients, monkeypatch) -> None:
+    reviewer, ordinary = clients
+    reviewer_email = "shop1@example.com"
+    ordinary_email = "shop2@example.com"
+    with main.SessionLocal.begin() as db:
+        reviewer_user = db.scalar(select(models.User).where(models.User.email == reviewer_email))
+        ordinary_user = db.scalar(select(models.User).where(models.User.email == ordinary_email))
+        reviewer_user.password_hash = ordinary_user.password_hash = auth.hash_password(PASSWORD)
+        reviewer_id = reviewer_user.id
+
+    monkeypatch.setattr(auth.settings, "local_auth_enabled", False)
+    monkeypatch.setattr(auth.settings, "play_review_account_id", reviewer_id)
+    delivered = []
+    monkeypatch.setattr(auth, "_send_otp_email", lambda address, code, lang: delivered.append(address))
+    ordinary_vehicle = ordinary.post("/api/vehicles", json={
+        "anonymous_code": "ORDINARY-01", "brand": "Test", "model": "Car",
+    })
+    assert ordinary_vehicle.status_code == 201
+    reviewer.cookies.clear()
+    ordinary.cookies.clear()
+
+    sign_in = "/api/auth/request-otp"
+    review_credentials = {"email": reviewer_email, "password": PASSWORD, "language": "en"}
+    assert reviewer.post(sign_in, json={**review_credentials, "password": WRONG_PASSWORD}).status_code == 401
+    response = reviewer.post(sign_in, json=review_credentials)
+    assert response.status_code == 202
+    assert response.json()["user"]["workshop_id"] == str(reviewer_id)
+    assert response.json()["user"]["role"] == "owner"
+    assert response.json()["local_code"] is None
+    assert "HttpOnly" in response.headers["set-cookie"]
+    assert reviewer.get("/api/vehicles").json() == []
+    assert reviewer.post("/api/team/accept", json={"token": "a" * 64}).status_code == 403
+    assert delivered == []
+
+    response = ordinary.post(sign_in, json={**review_credentials, "email": ordinary_email})
+    assert response.status_code == 202
+    assert response.json()["user"] is None
+    assert "set-cookie" not in response.headers
+    assert ordinary.get("/api/vehicles").status_code == 401
+    assert delivered == [ordinary_email]
+
+    monkeypatch.setattr(auth.settings, "play_review_account_id", None)
+    reviewer.cookies.clear()
+    response = reviewer.post(sign_in, json=review_credentials)
+    assert response.status_code == 202
+    assert response.json()["user"] is None
+    assert "set-cookie" not in response.headers
+    assert delivered == [ordinary_email, reviewer_email]
 
 
 def test_otp_schema_requires_exactly_six_digits() -> None:

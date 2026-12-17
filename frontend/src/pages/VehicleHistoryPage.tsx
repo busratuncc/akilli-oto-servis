@@ -5,7 +5,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { PdfDownloadButton } from "../components/PdfDownloadButton";
 import { StatusBadge } from "../components/StatusBadge";
-import { formatVehicleFuel } from "../components/VehicleSpecFields";
+import { formatVehicleFuel } from "../vehicleSpecs";
 import { useI18n } from "../i18n";
 import type { VehicleHistory } from "../types";
 import { formatCurrency, formatDate, formatNumber, orderCode } from "../utils";
@@ -113,7 +113,7 @@ export function VehicleHistoryPage() {
         </div>
         {vehicle.archived_at && <span className="status-badge status-draft">{t("vehicles.archivedList")}</span>}
         <PdfDownloadButton key={filterKey} disabled={!history}
-          loadPdf={(locale) => api.vehicleHistoryPdf(vehicle.id, locale, startDate, endDate)} />
+          pdfPath={(locale) => api.vehicleHistoryPdfPath(vehicle.id, locale, startDate, endDate)} />
       </header>}
     {(vehicle || error === "invalidDates") && error !== "notFound" &&
       <DateFilter key={filterKey} startDate={startDate} endDate={endDate} onApply={applyDates} />}

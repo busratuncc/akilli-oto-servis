@@ -157,6 +157,10 @@ export function LoginPage({ onAuthenticated }: Props) {
     setError("");
     try {
       const result = await api.requestOtp(email.trim(), enteredPassword, language);
+      if (result.user) {
+        onAuthenticated(result.user);
+        return;
+      }
       setEmail(email.trim());
       setPassword(enteredPassword);
       setDelivery(result);

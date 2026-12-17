@@ -6,7 +6,7 @@ from fastapi.routing import APIRoute
 actor_id = ContextVar("workshop_actor_id", default=None)
 
 SHARED = {
-    "current_user", "logout", "update_user_preferences", "update_profile", "account_activity",
+    "current_user", "mobile_web_session", "logout", "update_user_preferences", "update_profile", "account_activity",
     "accept_team_invitation", "dashboard_summary", "list_vehicles", "get_vehicle", "vehicle_obd_history", "get_vehicle_history",
     "download_vehicle_history_pdf",
     "list_work_orders", "get_work_order", "create_work_order", "update_work_order", "list_work_order_reserved_parts", "list_technicians",

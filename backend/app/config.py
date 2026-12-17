@@ -1,6 +1,7 @@
 from functools import lru_cache
+from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +22,7 @@ class Settings(BaseSettings):
     auth_cookie_secure: bool = False
     local_auth_enabled: bool = True
     local_login_code: str = Field(default="111111", pattern=r"^\d{6}$")
+    play_review_account_id: UUID | None = None
     otp_expiry_minutes: int = 10
     otp_request_interval_seconds: int = 60
     otp_max_attempts: int = 5
@@ -39,6 +41,11 @@ class Settings(BaseSettings):
     frontend_public_url: str = "http://localhost:5174"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @field_validator("play_review_account_id", mode="before")
+    @classmethod
+    def empty_play_review_account(cls, value: object) -> object:
+        return None if value == "" else value
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -4,8 +4,9 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../api";
 import { VehicleCatalogInput } from "../components/VehicleCatalogInput";
-import { VehicleSpecFields, formatVehicleFuel, type VehicleSpecValues } from "../components/VehicleSpecFields";
+import { VehicleSpecFields, type VehicleSpecValues } from "../components/VehicleSpecFields";
 import catalog from "../data/vehicleCatalog.json";
+import { formatVehicleFuel } from "../vehicleSpecs";
 import { useI18n } from "../i18n";
 import type { Vehicle, WorkOrder } from "../types";
 import { formatNumber, vehicleSearchKey } from "../utils";

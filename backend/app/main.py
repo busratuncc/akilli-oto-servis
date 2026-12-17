@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request,
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, load_only, selectinload
@@ -33,6 +33,11 @@ PUBLIC_API_PATHS = {
     f"{settings.api_prefix}/auth/verify",
 }
 PUBLIC_API_PREFIXES = (f"{settings.api_prefix}/public/estimates/",)
+MOBILE_WEB_SESSION_PATH = f"{settings.api_prefix}/auth/mobile-web"
+MOBILE_WEB_PAGES = frozenset({
+    "/", "/vehicles", "/work-orders", "/workshop-queue", "/appointments", "/technicians",
+    "/analytics", "/inspections", "/estimates", "/inventory", "/finance", "/assistant", "/settings", "/team",
+})
 
 
 @app.exception_handler(RequestValidationError)
@@ -59,6 +64,14 @@ async def require_authenticated_session(request: Request, call_next):
         return await call_next(request)
 
     token = request.cookies.get(settings.auth_cookie_name)
+    if request.method == "GET" and request.url.path == MOBILE_WEB_SESSION_PATH:
+        authorization = request.headers.get("authorization", "")
+        if not authorization.startswith("Bearer "):
+            return JSONResponse(status_code=401, content={"detail": "Oturum açmanız gerekiyor"})
+        token = authorization.removeprefix("Bearer ")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{64}", token):
+            return JSONResponse(status_code=401, content={"detail": "Oturum açmanız gerekiyor"})
+        request.state.mobile_web_token = token
     with SessionLocal() as db:
         user = auth.get_user_by_session(db, token)
         if not auth.is_registered(user):
@@ -1030,10 +1043,21 @@ def register(
 )
 def request_login_otp(
     payload: schemas.OTPRequest,
+    response: Response,
     db: Session = Depends(get_db),
 ) -> schemas.AuthMessage:
     try:
-        needs_password_setup = auth.request_otp(db, str(payload.email), payload.password.get_secret_value(), payload.language)
+        email = str(payload.email)
+        password = payload.password.get_secret_value()
+        reviewer_session = auth.sign_in_play_reviewer(db, email, password, payload.language)
+        if reviewer_session:
+            user, token = reviewer_session
+            set_auth_cookie(response, token)
+            return schemas.AuthMessage(
+                message="Signed in" if payload.language == "en" else "Giriş yapıldı",
+                user=auth.account_response(db, user).user,
+            )
+        needs_password_setup = auth.request_otp(db, email, password, payload.language)
     except auth.UserNotRegisteredError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except auth.InvalidPasswordError as exc:
@@ -1082,6 +1106,11 @@ def verify_login_otp(
         raise HTTPException(status_code=429, detail="Parola deneme sınırına ulaşıldı. Birkaç dakika sonra tekrar deneyin",
                             headers={"Retry-After": str(exc.retry_after)}) from exc
 
+    set_auth_cookie(response, token)
+    return auth.account_response(db, user)
+
+
+def set_auth_cookie(response: Response, token: str) -> None:
     response.set_cookie(
         key=settings.auth_cookie_name,
         value=token,
@@ -1091,12 +1120,20 @@ def verify_login_otp(
         samesite="lax",
         path="/",
     )
-    return auth.account_response(db, user)
 
 
 @app.get(f"{settings.api_prefix}/auth/me", response_model=schemas.AuthResponse)
 def current_user(request: Request, db: Session = Depends(get_db)) -> schemas.AuthResponse:
     return auth.account_response(db, request.state.user)
+
+
+@app.get(MOBILE_WEB_SESSION_PATH, include_in_schema=False)
+def mobile_web_session(request: Request, page: str = "/") -> Response:
+    if page not in MOBILE_WEB_PAGES:
+        raise HTTPException(status_code=400, detail="Geçersiz uygulama sayfası")
+    response = RedirectResponse(page, status_code=303, headers={"Cache-Control": "private, no-store"})
+    set_auth_cookie(response, request.state.mobile_web_token)
+    return response
 
 
 @app.post(f"{settings.api_prefix}/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -1237,6 +1274,8 @@ def create_team_invitation(payload: schemas.TeamInviteCreate, request: Request, 
 @app.post(f"{settings.api_prefix}/team/accept", response_model=schemas.AuthResponse)
 def accept_team_invitation(payload: schemas.TeamInviteAccept, request: Request, db: Session = Depends(get_db)):
     actor = request.state.user
+    if actor.id == settings.play_review_account_id:
+        raise HTTPException(status_code=403, detail="İnceleme hesabı yalnızca kendi atölyesinde kullanılabilir")
     digest = test_bank.token_hash(payload.token)
     target = db.scalar(select(models.TeamInvitation.owner_id).where(models.TeamInvitation.token_hash == digest))
     if target is None or target == actor.id:

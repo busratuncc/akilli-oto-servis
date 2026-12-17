@@ -10,7 +10,7 @@ export function AccountInformationPage({ deletion }: { deletion: boolean }) {
   return (
     <main className="panel account-information-page">
       <div className="page-stack">
-        <div><Link to="/">{t("app.name")}</Link><h1>{t(deletion ? "release.deletion" : "release.privacy")}</h1></div>
+        <div><Link to="/">{t("release.appName")}</Link><h1>{t(deletion ? "release.deletion" : "release.privacy")}</h1></div>
         {dataController && <p>{t("release.controller", { name: dataController })}</p>}
         {deletion ? (
           <div>

@@ -228,6 +228,26 @@ def _send_otp_email(email: str, code: str, language: str) -> None:
         smtp.send_message(message)
 
 
+def sign_in_play_reviewer(
+    db: Session, email: str, password: str, language: str,
+) -> tuple[models.User, str] | None:
+    if settings.play_review_account_id is None:
+        return None
+    user = db.scalar(select(models.User).where(
+        models.User.id == settings.play_review_account_id,
+        models.User.email == normalize_email(email),
+    ).with_for_update())
+    if user is None:
+        return None
+    if not is_registered(user) or user.password_hash is None or active_team_membership(db, user.id):
+        raise InvalidPasswordError("E-posta veya parola hatalı")
+    now = datetime.now(timezone.utc)
+    check_account_password(db, user, password, now)
+    user.password_failed_attempts = 0
+    user.password_retry_after = None
+    return _create_session(db, user, language, now)
+
+
 def request_otp(db: Session, email: str, password: str, language: str) -> bool:
     normalized = normalize_email(email)
     user_query = select(models.User).where(models.User.email == normalized).with_for_update(key_share=True)

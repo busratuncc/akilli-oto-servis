@@ -319,6 +319,7 @@ export type AuthResponse = {
 
 export type AuthMessage = {
   message: string;
+  user?: AuthUser | null;
   retry_after?: number | null;
   mailpit_url?: string | null;
   local_code?: string | null;

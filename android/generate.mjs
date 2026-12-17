@@ -32,7 +32,7 @@ try {
   fetchUtils.setFetchEngine("node-fetch");
   const iconUrl = `http://127.0.0.1:${iconServer.address().port}/icon.png`;
   const manifest = new TwaManifest({
-    packageId: "com.busratuncc.akilliservis",
+    packageId: "tr.com.akilliotoservis.app",
     name: "Akıllı Oto Servis",
     launcherName: "Akıllı Servis",
     host: url.host,
@@ -44,7 +44,8 @@ try {
     iconUrl,
     maskableIconUrl: iconUrl,
     enableNotifications: false,
-    enableSiteSettingsShortcut: false,
+    // Android Browser Helper 2.8.0 updates this activity at launch.
+    enableSiteSettingsShortcut: true,
     minSdkVersion: 26,
     splashScreenFadeOutDuration: 300,
     ...colors,

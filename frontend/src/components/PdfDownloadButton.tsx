@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
 
+import { requestPdf } from "../api";
 import { useI18n } from "../i18n";
+import { sendToMobilePanel } from "../mobilePanel";
 
-export function PdfDownloadButton({ loadPdf, fullWidth = false, disabled = false }: {
-  loadPdf: (language: "tr" | "en") => Promise<{ blob: Blob; filename: string }>;
+export function PdfDownloadButton({ pdfPath, fullWidth = false, disabled = false }: {
+  pdfPath: (language: "tr" | "en") => string;
   fullWidth?: boolean;
   disabled?: boolean;
 }) {
@@ -13,10 +15,12 @@ export function PdfDownloadButton({ loadPdf, fullWidth = false, disabled = false
   const [failed, setFailed] = useState(false);
 
   async function download() {
+    const path = pdfPath(language);
+    if (sendToMobilePanel({ kind: "download", url: `/api${path}` })) return;
     setDownloading(true);
     setFailed(false);
     try {
-      const { blob, filename } = await loadPdf(language);
+      const { blob, filename } = await requestPdf(path);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;

@@ -6,6 +6,7 @@ import { api, ApiError } from "./api";
 import { canOpenPage } from "./access";
 import { Sidebar } from "./components/Sidebar";
 import { useI18n } from "./i18n";
+import { sendToMobilePanel } from "./mobilePanel";
 import { testCardPaymentsEnabled } from "./releaseConfig";
 import { AccountInformationPage } from "./pages/AccountInformationPage";
 import { AssistantPage } from "./pages/AssistantPage";
@@ -146,6 +147,7 @@ function App() {
     try {
       await api.logout();
     } finally {
+      sendToMobilePanel({ kind: "logout" });
       setUser(null);
       setVehicles([]);
       setOrders([]);
