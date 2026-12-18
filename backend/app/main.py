@@ -574,7 +574,7 @@ def can_refund_deposit(record: models.Estimate) -> bool:
     return (
         record.status in {"approved", "converted"}
         and record.deposit is not None
-        and record.deposit.method == "test_card"
+        and record.deposit.method in {"test_card", "cash", "card_pos", "bank_transfer"}
         and record.deposit.refund is None
         and not record.work_order.delivered_at
         and (invoice is None or (
@@ -659,6 +659,7 @@ def estimate_read(estimate_record: models.Estimate) -> schemas.EstimateRead:
         updated_at=estimate_record.updated_at,
         can_request_extra=can_request_extra(estimate_record),
         can_refund_deposit=can_refund_deposit(estimate_record),
+        deposit_payment=schemas.PaymentRead.model_validate(estimate_record.deposit) if estimate_record.deposit else None,
         line_items=[
             schemas.EstimateLineRead.model_validate(item) for item in estimate_record.line_items
         ],
@@ -4586,23 +4587,51 @@ def collect_estimate_deposit(
     )
 
 
-@app.post(f"{settings.api_prefix}/estimates/{{estimate_id}}/cash-deposit", response_model=schemas.EstimateRead)
-def record_cash_deposit(
+def record_manual_deposit(
     estimate_id: uuid.UUID,
-    payload: schemas.CashDepositRequest,
     request: Request,
-    db: Session = Depends(get_db),
+    db: Session,
+    *,
+    method: schemas.ManualDepositMethod,
+    note: str,
+    expected_amount: Decimal | None = None,
+    reference: str | None = None,
 ) -> schemas.EstimateRead:
-    user_id = request.state.owner_id
-    record = get_estimate_or_404(estimate_id, user_id, db, lock_for_update=True)
+    record = get_estimate_or_404(estimate_id, request.state.owner_id, db, lock_for_update=True)
     if deposit_state(record) != "awaiting_payment" or record.work_order.status == "cancelled":
-        raise HTTPException(status_code=409, detail="Bu teklif nakit kapora kaydına açık değil")
-    note = payload.note.strip()
+        raise HTTPException(status_code=409, detail="Bu teklif kapora kaydına açık değil")
+    if expected_amount is not None and expected_amount != record.deposit_required:
+        raise HTTPException(status_code=409, detail="Tahsil edilen tutar teklifin kapora tutarıyla eşleşmeli")
+    reference = (reference or "").strip() or None
+    if method == "bank_transfer" and reference is None:
+        raise HTTPException(status_code=422, detail="Banka transferinin işlem referansını girin")
+    note = note.strip()
     if len(note) < 3:
-        raise HTTPException(status_code=422, detail="Nakit tahsilat için açıklama girin")
-    collect_estimate_deposit(record, db, method="cash", note=note, actor_id=user_id)
+        raise HTTPException(status_code=422, detail="Kapora tahsilatı için açıklama girin")
+    collect_estimate_deposit(
+        record, db, method=method, note=note, reference=reference, actor_id=request.state.user.id,
+    )
     db.commit()
     return estimate_read(record)
+
+
+@app.post(f"{settings.api_prefix}/estimates/{{estimate_id}}/cash-deposit", response_model=schemas.EstimateRead)
+def record_cash_deposit(
+    estimate_id: uuid.UUID, payload: schemas.CashDepositRequest,
+    request: Request, db: Session = Depends(get_db),
+) -> schemas.EstimateRead:
+    return record_manual_deposit(estimate_id, request, db, method="cash", note=payload.note)
+
+
+@app.post(f"{settings.api_prefix}/estimates/{{estimate_id}}/deposit", response_model=schemas.EstimateRead)
+def record_estimate_deposit(
+    estimate_id: uuid.UUID, payload: schemas.ManualDepositRequest,
+    request: Request, db: Session = Depends(get_db),
+) -> schemas.EstimateRead:
+    return record_manual_deposit(
+        estimate_id, request, db, method=payload.method, note=payload.note,
+        expected_amount=payload.amount, reference=payload.reference,
+    )
 
 
 def customer_payment_target(
@@ -4948,12 +4977,16 @@ def cancel_and_refund_deposit(
         if record.converted_invoice_id else None
     )
     if not can_refund_deposit(record):
-        raise HTTPException(status_code=409, detail="İade, teslim öncesi ve yalnızca test kartı kaporası olan işler için kullanılabilir")
+        raise HTTPException(status_code=409, detail="Kapora iadesi teslim öncesinde ve yalnızca kapora tahsil edilmiş işler için kaydedilebilir")
+    is_test_refund = record.deposit.method == "test_card"
+    if not is_test_refund and not payload.manual_refund_confirmed:
+        raise HTTPException(status_code=422, detail="İade kaydı için paranın müşteriye iade edildiğini doğrulayın")
     reason = payload.reason.strip()
     if len(reason) < 3:
         raise HTTPException(status_code=422, detail="İade gerekçesi gerekli")
     refund = models.DepositRefund(
-        amount=record.deposit.amount, reason=reason, reference=f"TEST-REF-{uuid.uuid4().hex.upper()[:24]}",
+        amount=record.deposit.amount, reason=reason,
+        reference=f"{'TEST-REF' if is_test_refund else 'REF'}-{uuid.uuid4().hex.upper()[:24]}",
     )
     record.deposit.refund = refund
     if invoice:

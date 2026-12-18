@@ -341,7 +341,7 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
                 {selected.payments.length === 0 && <small>{t("finance.noPayments")}</small>}
                 {selected.payments.flatMap((item) => [
                   <div key={item.id}><span><Banknote size={16} /><span><strong>{t(`finance.method.${item.method}`)}</strong><small>{formatDate(item.received_at, language)}{item.reference ? ` · ${item.reference}` : ""}</small></span></span><strong>{formatCurrency(item.amount, language)}</strong></div>,
-                  ...(item.refund ? [<div key={item.refund.reference}><span><Banknote size={16} /><span><strong>{t("extra.refunded")}</strong><small>{formatDate(item.refund.created_at, language)} · {item.refund.reference}</small></span></span><strong>{formatCurrency(-Number(item.refund.amount), language)}</strong></div>] : []),
+                  ...(item.refund ? [<div key={item.refund.reference}><span><Banknote size={16} /><span><strong>{t(item.method === "test_card" ? "extra.testRefunded" : "extra.refunded")}</strong><small>{formatDate(item.refund.created_at, language)} · {item.refund.reference}</small></span></span><strong>{formatCurrency(-Number(item.refund.amount), language)}</strong></div>] : []),
                 ])}
               </div>
             </>

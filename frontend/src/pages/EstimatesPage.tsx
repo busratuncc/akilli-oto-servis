@@ -22,7 +22,7 @@ import { PdfDownloadButton } from "../components/PdfDownloadButton";
 import { hasMobilePanel } from "../mobilePanel";
 import { useI18n } from "../i18n";
 import { invoicePreview } from "../invoiceCalculation";
-import type { DepositMode, Estimate, InventoryPart, InvoiceItemType, Vehicle, WorkOrder } from "../types";
+import type { DepositMode, Estimate, InventoryPart, InvoiceItemType, ManualDepositMethod, ManualDepositPayload, Vehicle, WorkOrder } from "../types";
 import { formatCurrency, formatDate, formatDateOnly, orderCode } from "../utils";
 
 type DraftLine = {
@@ -61,6 +61,40 @@ function estimatePaymentStatus(invoice: NonNullable<Estimate["invoice_summary"]>
   return invoice.status !== "cancelled" && Number(invoice.balance_due) === 0 ? "paid" : invoice.status;
 }
 
+function DepositForm({ amount, saving, onRecord }: {
+  amount: string;
+  saving: boolean;
+  onRecord: (payload: ManualDepositPayload) => Promise<void>;
+}) {
+  const { language, t } = useI18n();
+  const [method, setMethod] = useState<ManualDepositMethod>("cash");
+  const [reference, setReference] = useState("");
+  const [note, setNote] = useState("");
+  const requiresReference = method === "bank_transfer";
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (saving || note.trim().length < 3 || (requiresReference && !reference.trim())) return;
+    void onRecord({ amount, method, reference: reference.trim() || null, note: note.trim() });
+  }
+
+  return <form className="estimate-convert" onSubmit={submit}>
+    <h4>{t("estimate.recordDeposit")} · {formatCurrency(amount, language)}</h4>
+    <label>{t("finance.method")}<select value={method} onChange={(event) => setMethod(event.target.value as ManualDepositMethod)}>
+      <option value="cash">{t("finance.method.cash")}</option>
+      <option value="bank_transfer">{t("finance.method.bank_transfer")}</option>
+      <option value="card_pos">{t("finance.method.card_pos")}</option>
+    </select></label>
+    <label>{t(requiresReference ? "estimate.transferReference" : "finance.reference")}<input
+      value={reference} maxLength={120} required={requiresReference} onChange={(event) => setReference(event.target.value)} /></label>
+    <label>{t("estimate.depositReceiptNote")}<input value={note} minLength={3} maxLength={1000} required onChange={(event) => setNote(event.target.value)} /></label>
+    {requiresReference && <small>{t("estimate.verifyTransfer")}</small>}
+    <button className="secondary-button" disabled={saving || note.trim().length < 3 || (requiresReference && !reference.trim())}>
+      {saving ? t("common.saving") : t("estimate.recordDeposit")}
+    </button>
+  </form>;
+}
+
 export function EstimatesPage({ canCollect, vehicles, orders, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const navigate = useNavigate();
@@ -81,7 +115,6 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
   const [notes, setNotes] = useState("");
   const [depositMode, setDepositMode] = useState<DepositMode>("percent");
   const [depositValue, setDepositValue] = useState("20");
-  const [cashNote, setCashNote] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -243,15 +276,13 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
     }
   }
 
-  async function recordCash(event: FormEvent) {
-    event.preventDefault();
+  async function recordDeposit(payload: ManualDepositPayload) {
     if (!selected) return;
     setSaving(true);
     try {
-      await api.recordCashDeposit(selected.id, cashNote.trim());
-      setCashNote("");
+      const updated = await api.recordDeposit(selected.id, payload);
+      setEstimates((current) => current.map((item) => item.id === updated.id ? updated : item));
       notify(t("finance.paymentSaved"));
-      await load();
     } catch (error) {
       reportError(error instanceof Error ? error.message : t("finance.paymentError"));
     } finally {
@@ -378,19 +409,21 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
             <span>{t("estimate.depositPaid")}<strong>{formatCurrency(selected.deposit_paid, language)}</strong></span>
             <span>{t("finance.balance")}<strong>{formatCurrency(selected.balance_due, language)}</strong></span>
           </div>
+          {selected.deposit_payment && <small>
+            {t(`finance.method.${selected.deposit_payment.method}`)} · {formatDate(selected.deposit_payment.received_at, language)}
+            {selected.deposit_payment.reference ? ` · ${selected.deposit_payment.reference}` : ""}
+          </small>}
           {selected.deposit_state === "awaiting_payment" && selected.deposit_due_at && <small>{t("estimate.depositDeadline", { date: formatDate(selected.deposit_due_at, language) })}</small>}
         </section>}
-        {canCollect && selected.deposit_state === "awaiting_payment" && <form className="estimate-convert" onSubmit={recordCash}>
-          <label>{t("estimate.cashNote")}<input value={cashNote} minLength={3} maxLength={1000} required onChange={(event) => setCashNote(event.target.value)} /></label>
-          <button className="secondary-button" disabled={saving || cashNote.trim().length < 3}>{t("estimate.recordCash")}</button>
-        </form>}
+        {canCollect && selected.deposit_state === "awaiting_payment" && <DepositForm
+          key={selected.id} amount={selected.deposit_required} saving={saving} onRecord={recordDeposit} />}
         {["approved", "converted"].includes(selected.status) && <button className="secondary-button full-button" disabled={saving} onClick={() => void sendEstimate(selected.id)}><Link2 size={16} /> {t("estimate.renewCustomerLink")}</button>}
         {selected.status === "approved" && ["not_required", "paid"].includes(selected.deposit_state) && !selected.extras.some((item) => item.status === "pending") && <div className="estimate-convert"><div className="quality-note"><CheckCircle2 size={17} /> {t("estimate.approvedHelp")}</div><label>{t("finance.dueDate")}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label><button className="primary-button full-button" disabled={saving} onClick={() => void convertToInvoice()}><ReceiptText size={16} /> {t("estimate.convert")}</button></div>}
         {selected.revised_total !== selected.total_amount && <div className="invoice-totals">
           <VatBreakdown groups={selected.revised_tax_breakdown} />
           <span>{t("extra.revisedTotal")}<strong>{formatCurrency(selected.revised_total, language)}</strong></span>
         </div>}
-        <EstimateExtraControls estimate={selected} parts={parts} canRefund={canCollect} busy={saving} onChange={(updated) => {
+        <EstimateExtraControls key={selected.id} estimate={selected} parts={parts} canRefund={canCollect} busy={saving} onChange={(updated) => {
           setEstimates((current) => current.map((item) => item.id === updated.id ? updated : item));
         }} />
       </Fragment>}</aside></section>

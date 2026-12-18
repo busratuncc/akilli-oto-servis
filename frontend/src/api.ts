@@ -28,6 +28,7 @@ import type {
   Invoice,
   InvoiceCreatePayload,
   PaymentCreatePayload,
+  ManualDepositPayload,
   InventoryPart,
   InventorySummary,
   StockMovementFilters,
@@ -465,9 +466,9 @@ export const api = {
     request<Estimate>(`/estimates/${id}/extras`, { method: "POST", body: JSON.stringify(payload) }),
   withdrawEstimateExtra: (id: string, extraId: string) =>
     request<Estimate>(`/estimates/${id}/extras/${extraId}/withdraw`, { method: "POST" }),
-  refundDeposit: (id: string, reason: string, returnUnusedParts: boolean) =>
+  refundDeposit: (id: string, reason: string, returnUnusedParts: boolean, manualRefundConfirmed: boolean) =>
     request<Estimate>(`/estimates/${id}/cancel-and-refund`, {
-      method: "POST", body: JSON.stringify({ reason, return_unused_parts: returnUnusedParts }),
+      method: "POST", body: JSON.stringify({ reason, return_unused_parts: returnUnusedParts, manual_refund_confirmed: manualRefundConfirmed }),
     }),
   decideEstimateExtra: (id: string, extraId: string, token: string, decision: "approved" | "rejected") =>
     request<PublicEstimate>(`/public/estimates/${id}/extras/${extraId}/decision`, {
@@ -478,10 +479,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ due_date: dueDate }),
     }),
-  recordCashDeposit: (id: string, note: string) =>
-    request<Estimate>(`/estimates/${id}/cash-deposit`, {
+  recordDeposit: (id: string, payload: ManualDepositPayload) =>
+    request<Estimate>(`/estimates/${id}/deposit`, {
       method: "POST",
-      body: JSON.stringify({ note }),
+      body: JSON.stringify(payload),
     }),
   startCustomerPayment: (id: string, token: string, stage: CustomerPaymentStage) =>
     request<CardPaymentStartResult>(`/public/estimates/${id}/payment/start`, {

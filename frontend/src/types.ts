@@ -329,6 +329,8 @@ export type AuthMessage = {
 export type InvoiceItemType = "part" | "labor" | "other";
 export type InvoiceStatus = "issued" | "partially_paid" | "paid" | "cancelled";
 export type PaymentMethod = "cash" | "card_pos" | "test_card" | "bank_transfer" | "other";
+export type ManualDepositMethod = Extract<PaymentMethod, "cash" | "card_pos" | "bank_transfer">;
+export type ManualDepositPayload = { amount: string; method: ManualDepositMethod; reference: string | null; note: string };
 
 export type InvoiceLine = {
   id: string;
@@ -709,6 +711,7 @@ export type EstimateLine = {
 export type Estimate = EstimatePaymentSummary & {
   can_request_extra: boolean;
   can_refund_deposit: boolean;
+  deposit_payment?: Payment | null;
   id: string;
   work_order_id: string;
   converted_invoice_id: string | null;

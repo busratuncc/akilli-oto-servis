@@ -952,6 +952,7 @@ class AnalyticsOverview(BaseModel):
 InvoiceItemType = Literal["part", "labor", "other"]
 InvoiceStatus = Literal["issued", "partially_paid", "paid", "cancelled"]
 PaymentMethod = Literal["cash", "card_pos", "test_card", "bank_transfer", "other"]
+ManualDepositMethod = Literal["cash", "card_pos", "bank_transfer"]
 EstimateStatus = Literal["draft", "sent", "approved", "rejected", "expired", "converted", "cancelled"]
 
 
@@ -1032,6 +1033,7 @@ class EstimateExtraRead(BaseModel):
 class DepositRefundCreate(BaseModel):
     reason: str = Field(min_length=3, max_length=1000)
     return_unused_parts: bool = False
+    manual_refund_confirmed: bool = False
 
 
 class DepositRefundRead(BaseModel):
@@ -1067,6 +1069,7 @@ class EstimateInvoiceSummary(BaseModel):
 class EstimateRead(EstimatePaymentSummary):
     can_request_extra: bool
     can_refund_deposit: bool
+    deposit_payment: "PaymentRead | None" = None
     id: uuid.UUID
     work_order_id: uuid.UUID
     converted_invoice_id: uuid.UUID | None
@@ -1151,6 +1154,12 @@ class EstimateConvertRequest(BaseModel):
 
 class CashDepositRequest(BaseModel):
     note: str = Field(min_length=3, max_length=1000)
+
+
+class ManualDepositRequest(CashDepositRequest):
+    amount: Decimal = Field(gt=0, le=100_000_000, decimal_places=2)
+    method: ManualDepositMethod
+    reference: str | None = Field(default=None, max_length=120)
 
 
 class CustomerPaymentStart(EstimatePublicAccess):

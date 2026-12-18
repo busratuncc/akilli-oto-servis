@@ -25,7 +25,7 @@ export function EstimateExtrasList({ extras, refund, defaultTaxRate, renderActio
       </article>)}
     </section>}
     {refund && <section className="estimate-response">
-      <strong>{t("extra.refunded")} · {formatCurrency(refund.amount, language)}</strong>
+      <strong>{t(refund.reference.startsWith("TEST-REF-") ? "extra.testRefunded" : "extra.refunded")} · {formatCurrency(refund.amount, language)}</strong>
       <p>{refund.reference} · {formatDate(refund.created_at, language)}</p>
       <p>{refund.reason}</p>
     </section>}
@@ -49,9 +49,11 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
   const [showRefund, setShowRefund] = useState(false);
   const [reason, setReason] = useState("");
   const [returnParts, setReturnParts] = useState(false);
+  const [manualRefundConfirmed, setManualRefundConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const disabled = busy || saving;
+  const isManualRefund = estimate.deposit_payment != null && estimate.deposit_payment.method !== "test_card";
 
   async function run(action: () => Promise<Estimate>) {
     setSaving(true);
@@ -63,6 +65,7 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
       setExtra(emptyExtra(estimate.tax_rate));
       setReason("");
       setReturnParts(false);
+      setManualRefundConfirmed(false);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : t("extra.error"));
     } finally {
@@ -102,12 +105,13 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
     {canRefund && estimate.can_refund_deposit && !showRefund && <button className="ghost-button full-button" disabled={disabled} onClick={() => { setShowExtra(false); setShowRefund(true); }}>{t("extra.cancelRefund")}</button>}
     {canRefund && estimate.can_refund_deposit && showRefund && <form className="estimate-convert" onSubmit={(event) => {
       event.preventDefault();
-      void run(() => api.refundDeposit(estimate.id, reason, returnParts));
+      void run(() => api.refundDeposit(estimate.id, reason, returnParts, isManualRefund && manualRefundConfirmed));
     }}>
-      <p>{t("extra.refundHelp", { amount: formatCurrency(estimate.deposit_paid, language) })}</p>
+      <p>{t(isManualRefund ? "extra.manualRefundHelp" : "extra.refundHelp", { amount: formatCurrency(estimate.deposit_paid, language) })}</p>
       <label>{t("extra.refundReason")}<textarea required minLength={3} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+      {isManualRefund && <label className="check-label"><input type="checkbox" required checked={manualRefundConfirmed} onChange={(event) => setManualRefundConfirmed(event.target.checked)} />{t("extra.manualRefundConfirmed")}</label>}
       {estimate.converted_invoice_id && <label className="check-label"><input type="checkbox" checked={returnParts} onChange={(event) => setReturnParts(event.target.checked)} />{t("extra.returnParts")}</label>}
-      <div className="form-actions"><button type="button" className="ghost-button" disabled={disabled} onClick={() => setShowRefund(false)}>{t("common.cancel")}</button><button className="reject-button" disabled={disabled || reason.trim().length < 3}>{t("extra.confirmRefund")}</button></div>
+      <div className="form-actions"><button type="button" className="ghost-button" disabled={disabled} onClick={() => { setShowRefund(false); setManualRefundConfirmed(false); }}>{t("common.cancel")}</button><button className="reject-button" disabled={disabled || reason.trim().length < 3 || (isManualRefund && !manualRefundConfirmed)}>{t("extra.confirmRefund")}</button></div>
     </form>}
     {error && <p className="inline-warning" role="alert">{error}</p>}
   </>;
