@@ -36,17 +36,20 @@ const emptyExtra = (taxRate: string): EstimateExtraInput => ({
   item_type: "labor", inventory_part_id: null, description: "", reason: "", quantity: "1", unit_price: "", tax_rate: taxRate,
 });
 
-export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChange }: {
+export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChange, actionPage }: {
   estimate: Estimate;
   parts: InventoryPart[];
   canRefund: boolean;
   busy: boolean;
   onChange: (value: Estimate) => void;
+  actionPage?: { form?: "extra" | "refund"; open: (form: "extra" | "refund") => void; close: () => void };
 }) {
   const { t, language } = useI18n();
   const [extra, setExtra] = useState(() => emptyExtra(estimate.tax_rate));
-  const [showExtra, setShowExtra] = useState(false);
-  const [showRefund, setShowRefund] = useState(false);
+  const [inlineForm, setInlineForm] = useState<"extra" | "refund">();
+  const form = actionPage ? actionPage.form : inlineForm;
+  const showExtra = form === "extra";
+  const showRefund = form === "refund";
   const [reason, setReason] = useState("");
   const [returnParts, setReturnParts] = useState(false);
   const [manualRefundConfirmed, setManualRefundConfirmed] = useState(false);
@@ -55,13 +58,22 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
   const disabled = busy || saving;
   const isManualRefund = estimate.deposit_payment != null && estimate.deposit_payment.method !== "test_card";
 
+  function openForm(form: "extra" | "refund") {
+    if (actionPage) actionPage.open(form);
+    else setInlineForm(form);
+  }
+
+  function closeForm() {
+    if (actionPage?.form) actionPage.close();
+    else setInlineForm(undefined);
+  }
+
   async function run(action: () => Promise<Estimate>) {
     setSaving(true);
     setError("");
     try {
       onChange(await action());
-      setShowExtra(false);
-      setShowRefund(false);
+      closeForm();
       setExtra(emptyExtra(estimate.tax_rate));
       setReason("");
       setReturnParts(false);
@@ -79,11 +91,12 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
   }
 
   return <>
-    <EstimateExtrasList extras={estimate.extras} refund={estimate.refund} defaultTaxRate={estimate.tax_rate} renderAction={(item) =>
+    {!actionPage?.form && <><EstimateExtrasList extras={estimate.extras} refund={estimate.refund} defaultTaxRate={estimate.tax_rate} renderAction={(item) =>
       <button className="ghost-button full-button" disabled={disabled} onClick={() => void run(() => api.withdrawEstimateExtra(estimate.id, item.id))}>{t("extra.withdraw")}</button>
     } />
     {estimate.extras.some((item) => item.status === "pending") && <p className="muted-text">{t("extra.shareHelp")}</p>}
-    {estimate.can_request_extra && !showExtra && <button className="secondary-button full-button" disabled={disabled} onClick={() => { setShowRefund(false); setShowExtra(true); }}>{t("extra.add")}</button>}
+    {estimate.can_request_extra && !showExtra && <button className="secondary-button full-button" disabled={disabled} onClick={() => openForm("extra")}>{t("extra.add")}</button>}
+    </>}
     {showExtra && estimate.can_request_extra && <form className="estimate-convert" onSubmit={submitExtra}>
       <h4>{t("extra.add")}</h4>
       <label>{t("finance.itemType")}<select value={extra.item_type} onChange={(event) => setExtra({ ...extra, item_type: event.target.value as EstimateExtraInput["item_type"], inventory_part_id: null })}>
@@ -100,9 +113,10 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
         <label>{t("finance.unitPrice")}<input required type="number" min="0.01" max="100000000" step="0.01" value={extra.unit_price} onChange={(event) => setExtra({ ...extra, unit_price: event.target.value })} /></label>
         <label>{t("finance.taxRate")}<input required type="number" min="0" max="100" step="0.01" value={extra.tax_rate} onChange={(event) => setExtra({ ...extra, tax_rate: event.target.value })} /></label>
       </div>
-      <div className="form-actions"><button type="button" className="ghost-button" disabled={disabled} onClick={() => setShowExtra(false)}>{t("common.cancel")}</button><button className="primary-button" disabled={disabled}>{t("extra.request")}</button></div>
+      <div className="form-actions"><button type="button" className="ghost-button" disabled={disabled} onClick={closeForm}>{t("common.cancel")}</button><button className="primary-button" disabled={disabled}>{t("extra.request")}</button></div>
     </form>}
-    {canRefund && estimate.can_refund_deposit && !showRefund && <button className="ghost-button full-button" disabled={disabled} onClick={() => { setShowExtra(false); setShowRefund(true); }}>{t("extra.cancelRefund")}</button>}
+    {canRefund && estimate.can_refund_deposit && !showRefund && !actionPage?.form && <button className="ghost-button full-button" disabled={disabled}
+      onClick={() => openForm("refund")}>{t("extra.cancelRefund")}</button>}
     {canRefund && estimate.can_refund_deposit && showRefund && <form className="estimate-convert" onSubmit={(event) => {
       event.preventDefault();
       void run(() => api.refundDeposit(estimate.id, reason, returnParts, isManualRefund && manualRefundConfirmed));
@@ -113,7 +127,7 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
       {estimate.converted_invoice_id && <label className="check-label"><input type="checkbox" checked={returnParts} onChange={(event) => setReturnParts(event.target.checked)} />{t("extra.returnParts")}</label>}
       <div className="form-actions estimate-refund-actions">
         <button type="button" className="ghost-button" disabled={disabled} onClick={() => {
-          setShowRefund(false);
+          closeForm();
           setManualRefundConfirmed(false);
         }}>{t("common.cancel")}</button>
         <button

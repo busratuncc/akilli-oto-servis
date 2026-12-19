@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 
-import type { AuthMessage, AuthUser, DashboardSummary, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderPhoto } from "../../frontend/src/types";
+import type { AuthMessage, AuthUser, DashboardSummary, Estimate, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderPhoto } from "../../frontend/src/types";
 
 export type { AuthUser, Vehicle, WorkOrder, WorkOrderPhoto };
 export type PhotoStage = WorkOrderPhoto["stage"];
@@ -146,6 +146,14 @@ export const api = {
   history: (session: string, id: string) => json<VehicleHistory>(`/vehicles/${encodeURIComponent(id)}/history`, { session }),
   dashboard: (session: string) => json<DashboardSummary>("/dashboard/summary", { session }),
   orders: (session: string) => json<WorkOrder[]>("/work-orders", { session }),
+  estimates: (session: string) => json<Estimate[]>("/estimates", { session }),
+  recordDeposit: (session: string, estimateId: string, deposit: ManualDepositPayload) =>
+    json<Estimate>(`/estimates/${encodeURIComponent(estimateId)}/deposit`, { method: "POST", json: deposit, session }),
+  refundDeposit: (session: string, estimateId: string, reason: string, returnUnusedParts: boolean) =>
+    json<Estimate>(`/estimates/${encodeURIComponent(estimateId)}/cancel-and-refund`, {
+      method: "POST", session,
+      json: { reason, return_unused_parts: returnUnusedParts, manual_refund_confirmed: true },
+    }),
   order: (session: string, orderId: string) => json<WorkOrder>(`/work-orders/${encodeURIComponent(orderId)}`, { session }),
   createOrder: (session: string, draft: WorkOrderDraft) =>
     json<WorkOrder>("/work-orders", { method: "POST", json: draft, session, timeoutMs: 120_000 }),

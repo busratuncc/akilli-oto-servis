@@ -23,6 +23,7 @@ import { parseDtcInput, WorkOrderComparison } from "../components/WorkOrderCompa
 import { WorkOrderPhotos } from "../components/WorkOrderPhotos";
 import { WorkOrderReviewPanel } from "../components/WorkOrderReviewPanel";
 import { WorkOrderReservedParts } from "../components/WorkOrderReservedParts";
+import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { WorkOrderPartOrders } from "../components/WorkOrderPartOrders";
 import { useI18n } from "../i18n";
 import type { Technician, Vehicle, WorkOrder, WorkOrderReviewFields, WorkOrderStatus, WorkshopRole } from "../types";
@@ -65,6 +66,7 @@ export function WorkOrdersPage({
   const { language, t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedOrderId = searchParams.get("order");
+  const creation = useCreationPage();
   const technical = role !== "advisor";
   const intake = role !== "mechanic";
   const permittedStatuses = WORK_ORDER_STATUSES.filter((value) =>
@@ -292,6 +294,13 @@ export function WorkOrdersPage({
     }
   }
 
+  if (creation.mode === "part-order" && creation.recordId) {
+    const order = orders.find((item) => item.id === creation.recordId);
+    return order ? <WorkOrderPartOrders key={order.id} orderId={order.id} canManage={intake}
+      canCreate={intake && !order.delivered_at && !["completed", "cancelled"].includes(order.status)} onClose={creation.close} />
+      : <CreationPage title={t("procurement.add")} onBack={creation.close}><p>{t("common.loading")}</p></CreationPage>;
+  }
+
   return (
     <div className="page-stack">
       <section className="page-title-row">
@@ -425,7 +434,8 @@ export function WorkOrdersPage({
                 <WorkOrderReservedParts key={`reservations:${selectedOrder.id}:${selectedOrder.updated_at}`}
                   orderId={selectedOrder.id} canOpenStock={canOpenPage(role, "/inventory")} />
                 <WorkOrderPartOrders key={`part-orders:${selectedOrder.id}:${role}`} orderId={selectedOrder.id}
-                  canManage={intake} canCreate={intake && !selectedOrder.delivered_at && !["completed", "cancelled"].includes(selectedOrder.status)} />
+                  canManage={intake} canCreate={intake && !selectedOrder.delivered_at && !["completed", "cancelled"].includes(selectedOrder.status)}
+                  onOpen={creation.separate ? () => creation.open("part-order", { record: selectedOrder.id }) : undefined} />
                 <RepeatFaultPanel key={`repeat-fault:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} orders={orders} readOnly={!technical} />
                 <WorkOrderPhotos key={`${selectedOrder.id}:${role}`} orderId={selectedOrder.id} role={role} />
                 <WorkOrderReviewPanel readOnly={!technical} key={`review:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} onSaved={async () => {

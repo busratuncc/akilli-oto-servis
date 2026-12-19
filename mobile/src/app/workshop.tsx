@@ -137,6 +137,7 @@ export default function Workshop() {
           const selected = path === section;
           function open() {
             if (path === "/" || path === "/vehicles" || path === "/work-orders") setSection(path);
+            else if (path === "/estimates") router.push("/estimates");
             else router.push({ pathname: "/panel", params: { page: path } });
           }
           return <Pressable key={path} accessibilityRole="tab" accessibilityState={{ selected }}

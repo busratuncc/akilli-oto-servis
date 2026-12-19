@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { api, appointmentConflictSlots } from "../api";
+import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { AppointmentSlotSuggestions } from "../components/AppointmentSlotSuggestions";
 import { useI18n } from "../i18n";
 import type {
@@ -73,6 +74,7 @@ function calendarDays(start: Date, count: number) {
 
 export function AppointmentsPage({ vehicles, orders, notify, reportError }: Props) {
   const { language, t } = useI18n();
+  const creation = useCreationPage();
   const locale = language === "tr" ? "tr-TR" : "en-US";
   const times = useMemo(initialTimes, []);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
@@ -86,13 +88,19 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
   const focusSelectedDay = useRef(false);
   const [showAppointmentForm, setShowAppointmentForm] = useState(false);
   const appointmentFormRef = useRef<HTMLFormElement>(null);
-  const [sourceReminder, setSourceReminder] = useState<MaintenanceReminder | null>(null);
+  const [linkedReminder, setLinkedReminder] = useState<MaintenanceReminder | null>(null);
+  const [preparedReminder, setPreparedReminder] = useState<string | null>(null);
+  const creatingAppointment = creation.mode === "appointment";
+  const creatingReminder = creation.mode === "reminder";
   const [conflictSlots, setConflictSlots] = useState<AppointmentSlot[] | null>(null);
   const [completingReminder, setCompletingReminder] = useState<MaintenanceReminder | null>(null);
   const [completion, setCompletion] = useState({ mileage: "", nextDate: "", nextMileage: "", addNext: false });
   const [showReminderForm, setShowReminderForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const reminderForAppointment = creatingAppointment && !loading && creation.sourceReminderId
+    ? reminders.find((item) => item.id === creation.sourceReminderId) ?? null : null;
+  const sourceReminder = creation.separate ? reminderForAppointment : linkedReminder;
   const [appointmentForm, setAppointmentForm] = useState({
     vehicle_id: "",
     work_order_id: "",
@@ -110,6 +118,28 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
     due_mileage: "",
     notes: "",
   });
+
+  const fillReminderAppointment = useCallback((reminder: MaintenanceReminder) => {
+    const start = new Date(initialTimes().start);
+    if (reminder.due_date && reminder.due_date > dateKey(start)) {
+      const target = new Date(`${reminder.due_date}T09:00`);
+      start.setTime(target.getTime());
+    }
+    setAppointmentForm({
+      vehicle_id: reminder.vehicle_id, work_order_id: "", service_type: reminder.title.slice(0, 120),
+      customer_complaint: reminder.title.length >= 3 ? reminder.title : t("schedule.maintenanceTitle"),
+      scheduled_start: localDateTimeInputValue(start),
+      scheduled_end: localDateTimeInputValue(new Date(start.getTime() + 3_600_000)),
+      technician_id: "", notes: reminder.notes ?? "",
+    });
+  }, [t]);
+
+  useEffect(() => {
+    if (reminderForAppointment) {
+      fillReminderAppointment(reminderForAppointment);
+      setPreparedReminder(reminderForAppointment.id);
+    } else setPreparedReminder(null);
+  }, [reminderForAppointment, fillReminderAppointment]);
 
   const loadSchedule = useCallback(async () => {
     try {
@@ -227,8 +257,7 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
         technician_id: "",
         notes: "",
       }));
-      setShowAppointmentForm(false);
-      setSourceReminder(null);
+      closeAppointmentForm();
       openWeek(new Date(created.scheduled_start));
       notify(t("schedule.appointmentCreated"));
       await loadSchedule();
@@ -259,22 +288,35 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
     }
   }
 
-  function planReminder(reminder: MaintenanceReminder) {
-    const start = new Date(initialTimes().start);
-    if (reminder.due_date && reminder.due_date > dateKey(start)) {
-      const target = new Date(`${reminder.due_date}T09:00`);
-      start.setTime(target.getTime());
-    }
+  function openAppointmentForm() {
     setConflictSlots(null);
-    setSourceReminder(reminder);
-    setAppointmentForm({
-      vehicle_id: reminder.vehicle_id, work_order_id: "", service_type: reminder.title.slice(0, 120),
-      customer_complaint: reminder.title.length >= 3 ? reminder.title : t("schedule.maintenanceTitle"),
-      scheduled_start: localDateTimeInputValue(start),
-      scheduled_end: localDateTimeInputValue(new Date(start.getTime() + 3_600_000)),
-      technician_id: "", notes: reminder.notes ?? "",
-    });
-    setShowAppointmentForm(true);
+    if (creation.separate) {
+      setAppointmentForm((current) => ({ ...current, service_type: "", customer_complaint: "", notes: "" }));
+      creation.open("appointment");
+    } else if (sourceReminder) {
+      setAppointmentForm((current) => ({ ...current, service_type: "", customer_complaint: "", notes: "" }));
+      setLinkedReminder(null);
+      setShowAppointmentForm(true);
+    } else setShowAppointmentForm((value) => !value);
+  }
+
+  function closeAppointmentForm() {
+    setConflictSlots(null);
+    if (creatingAppointment) creation.close();
+    else {
+      setShowAppointmentForm(false);
+      setLinkedReminder(null);
+    }
+  }
+
+  function planReminder(reminder: MaintenanceReminder) {
+    setConflictSlots(null);
+    if (creation.separate) creation.open("appointment", { sourceReminder: reminder.id });
+    else {
+      setLinkedReminder(reminder);
+      fillReminderAppointment(reminder);
+      setShowAppointmentForm(true);
+    }
   }
 
   function updateAppointmentSchedule(changes: Partial<Pick<typeof appointmentForm, "scheduled_start" | "scheduled_end" | "technician_id">>) {
@@ -345,7 +387,8 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
         notes: reminderForm.notes.trim() || null,
       });
       setReminderForm((current) => ({ ...current, title: "", due_date: "", due_mileage: "", notes: "" }));
-      setShowReminderForm(false);
+      if (creatingReminder) creation.close();
+      else setShowReminderForm(false);
       notify(t("schedule.reminderCreated"));
       await loadSchedule();
     } catch (error) {
@@ -385,30 +428,7 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
 
   if (loading) return <div className="loading-card">{t("schedule.loading")}</div>;
 
-  return (
-    <div className="page-stack schedule-page">
-      <div className="page-title-row">
-        <div><span className="section-kicker">{t("schedule.kicker")}</span><h2>{t("schedule.title")}</h2><p>{t("schedule.subtitle")}</p></div>
-        <button className="primary-button" disabled={activeVehicles.length === 0 || saving} onClick={() => {
-          setConflictSlots(null);
-          if (sourceReminder) {
-            setAppointmentForm((current) => ({ ...current, service_type: "", customer_complaint: "", notes: "" }));
-            setSourceReminder(null);
-            setShowAppointmentForm(true);
-          } else setShowAppointmentForm((value) => !value);
-        }}><Plus size={17} /> {t("schedule.newAppointment")}</button>
-      </div>
-
-      {activeVehicles.length === 0 && <div className="inline-warning"><AlertTriangle size={17} /> {t("schedule.vehicleRequired")}</div>}
-
-      <div className="metric-grid schedule-metrics">
-        <div className="metric-card"><span className="metric-icon orange"><CalendarDays size={21} /></span><div><strong>{summary?.today_appointments ?? 0}</strong><span>{t("schedule.today")}</span></div></div>
-        <div className="metric-card"><span className="metric-icon blue"><Clock3 size={21} /></span><div><strong>{summary?.upcoming_appointments ?? 0}</strong><span>{t("schedule.nextSevenDays")}</span></div></div>
-        <div className="metric-card"><span className="metric-icon green"><UserCog size={21} /></span><div><strong>{summary?.active_appointments ?? 0}</strong><span>{t("schedule.activeAppointments")}</span></div></div>
-        <div className="metric-card"><span className="metric-icon purple"><BellRing size={21} /></span><div><strong>{summary?.overdue_reminders ?? 0}</strong><span>{t("schedule.overdueMaintenance")}</span></div></div>
-      </div>
-
-      {showAppointmentForm && <form ref={appointmentFormRef} className="panel form-panel reminder-linked-form" onSubmit={createAppointment}>
+  const appointmentFields = <form ref={appointmentFormRef} className="panel form-panel reminder-linked-form" onSubmit={createAppointment}>
         <div className="panel-heading"><div><span className="section-kicker">{t("schedule.appointmentFormKicker")}</span><h3>{t("schedule.appointmentFormTitle")}</h3></div><ShieldCheck size={22} /></div>
         <div className="privacy-note"><ShieldCheck size={17} /><span>{t("schedule.privacyNote")}</span></div>
         {sourceReminder && <p className="panel-copy">{t("schedule.fromReminder", { title: sourceReminder.title })}</p>}
@@ -434,13 +454,48 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
               scheduled_end: localDateTimeInputValue(new Date(slot.scheduled_end)),
             })} />
           </div>}
-          <div className="form-actions span-2"><button type="button" className="ghost-button" disabled={saving} onClick={() => {
-            setConflictSlots(null);
-            setShowAppointmentForm(false);
-            setSourceReminder(null);
-          }}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("schedule.createAppointment")}</button></div>
+          <div className="form-actions span-2"><button type="button" className="ghost-button" disabled={saving} onClick={closeAppointmentForm}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("schedule.createAppointment")}</button></div>
         </div>
-      </form>}
+      </form>;
+  const reminderFields = <form className="reminder-form" onSubmit={createReminder}>
+          <label>{t("schedule.vehicle")}<select required value={reminderForm.vehicle_id} onChange={(event) => setReminderForm({ ...reminderForm, vehicle_id: event.target.value })}><option value="">{t("common.select")}</option>{activeVehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicleLabel(vehicle.id)}</option>)}</select></label>
+          <label>{t("schedule.reminderTitle")}<input required minLength={2} value={reminderForm.title} onChange={(event) => setReminderForm({ ...reminderForm, title: event.target.value })} placeholder={t("schedule.reminderPlaceholder")} /></label>
+          <label>{t("schedule.dueDate")}<input type="date" value={reminderForm.due_date} onChange={(event) => setReminderForm({ ...reminderForm, due_date: event.target.value })} /></label>
+          <label>{t("schedule.dueMileage")}<input type="number" min="0" value={reminderForm.due_mileage} onChange={(event) => setReminderForm({ ...reminderForm, due_mileage: event.target.value })} placeholder="50000" /></label>
+          <label>{t("schedule.notes")}<input value={reminderForm.notes} onChange={(event) => setReminderForm({ ...reminderForm, notes: event.target.value })} /></label>
+          <button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("schedule.createReminder")}</button>
+        </form>;
+
+  if (creatingAppointment) {
+    return <CreationPage title={t("schedule.newAppointment")} onBack={closeAppointmentForm} busy={saving}>
+      {creation.sourceReminderId && !sourceReminder
+        ? <div className="inline-warning">{t("schedule.loadError")}</div>
+        : !sourceReminder || preparedReminder === sourceReminder.id ? appointmentFields : null}
+    </CreationPage>;
+  }
+  if (creatingReminder) {
+    return <CreationPage title={t("schedule.newReminder")} onBack={creation.close} busy={saving}>
+      <section className="panel form-panel reminder-panel">{reminderFields}</section>
+    </CreationPage>;
+  }
+
+  return (
+    <div className="page-stack schedule-page">
+      <div className="page-title-row">
+        <div><span className="section-kicker">{t("schedule.kicker")}</span><h2>{t("schedule.title")}</h2><p>{t("schedule.subtitle")}</p></div>
+        <button className="primary-button" disabled={activeVehicles.length === 0 || saving} onClick={openAppointmentForm}><Plus size={17} /> {t("schedule.newAppointment")}</button>
+      </div>
+
+      {activeVehicles.length === 0 && <div className="inline-warning"><AlertTriangle size={17} /> {t("schedule.vehicleRequired")}</div>}
+
+      <div className="metric-grid schedule-metrics">
+        <div className="metric-card"><span className="metric-icon orange"><CalendarDays size={21} /></span><div><strong>{summary?.today_appointments ?? 0}</strong><span>{t("schedule.today")}</span></div></div>
+        <div className="metric-card"><span className="metric-icon blue"><Clock3 size={21} /></span><div><strong>{summary?.upcoming_appointments ?? 0}</strong><span>{t("schedule.nextSevenDays")}</span></div></div>
+        <div className="metric-card"><span className="metric-icon green"><UserCog size={21} /></span><div><strong>{summary?.active_appointments ?? 0}</strong><span>{t("schedule.activeAppointments")}</span></div></div>
+        <div className="metric-card"><span className="metric-icon purple"><BellRing size={21} /></span><div><strong>{summary?.overdue_reminders ?? 0}</strong><span>{t("schedule.overdueMaintenance")}</span></div></div>
+      </div>
+
+      {showAppointmentForm && appointmentFields}
 
       <section className="panel calendar-panel">
         <div className="panel-heading calendar-toolbar">
@@ -531,15 +586,8 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
       />}
 
       <section className="panel reminder-panel">
-        <div className="panel-heading"><div><span className="section-kicker">{t("schedule.maintenanceKicker")}</span><h3>{t("schedule.maintenanceTitle")}</h3><p className="panel-copy">{t("schedule.maintenanceHelp")}</p></div><button className="secondary-button" disabled={activeVehicles.length === 0} onClick={() => setShowReminderForm((value) => !value)}><Plus size={16} /> {t("schedule.newReminder")}</button></div>
-        {showReminderForm && <form className="reminder-form" onSubmit={createReminder}>
-          <label>{t("schedule.vehicle")}<select required value={reminderForm.vehicle_id} onChange={(event) => setReminderForm({ ...reminderForm, vehicle_id: event.target.value })}><option value="">{t("common.select")}</option>{activeVehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicleLabel(vehicle.id)}</option>)}</select></label>
-          <label>{t("schedule.reminderTitle")}<input required minLength={2} value={reminderForm.title} onChange={(event) => setReminderForm({ ...reminderForm, title: event.target.value })} placeholder={t("schedule.reminderPlaceholder")} /></label>
-          <label>{t("schedule.dueDate")}<input type="date" value={reminderForm.due_date} onChange={(event) => setReminderForm({ ...reminderForm, due_date: event.target.value })} /></label>
-          <label>{t("schedule.dueMileage")}<input type="number" min="0" value={reminderForm.due_mileage} onChange={(event) => setReminderForm({ ...reminderForm, due_mileage: event.target.value })} placeholder="50000" /></label>
-          <label>{t("schedule.notes")}<input value={reminderForm.notes} onChange={(event) => setReminderForm({ ...reminderForm, notes: event.target.value })} /></label>
-          <button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("schedule.createReminder")}</button>
-        </form>}
+        <div className="panel-heading"><div><span className="section-kicker">{t("schedule.maintenanceKicker")}</span><h3>{t("schedule.maintenanceTitle")}</h3><p className="panel-copy">{t("schedule.maintenanceHelp")}</p></div><button className="secondary-button" disabled={activeVehicles.length === 0} onClick={() => creation.separate ? creation.open("reminder") : setShowReminderForm((value) => !value)}><Plus size={16} /> {t("schedule.newReminder")}</button></div>
+        {showReminderForm && reminderFields}
         <div className="reminder-list">{sortedReminders.length === 0 ? <div className="empty-state"><BellRing size={30} /><p>{t("schedule.noReminders")}</p><small>{t("schedule.noRemindersHelp")}</small></div> : sortedReminders.map((reminder) => <article className={`reminder-row reminder-${reminder.due_state}`} key={reminder.id}>
           <span className="reminder-icon">{reminder.due_state === "overdue" ? <AlertTriangle size={19} /> : reminder.due_state === "completed" ? <CheckCircle2 size={19} /> : <BellRing size={19} />}</span>
           <div className="reminder-main">

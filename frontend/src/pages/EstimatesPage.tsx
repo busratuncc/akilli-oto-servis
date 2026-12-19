@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
+import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { api } from "../api";
 import { EstimateExtraControls } from "../components/EstimateExtras";
 import { VatBreakdown } from "../components/VatBreakdown";
@@ -98,6 +99,7 @@ function DepositForm({ amount, saving, onRecord }: {
 export function EstimatesPage({ canCollect, vehicles, orders, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const navigate = useNavigate();
+  const creation = useCreationPage();
   const [searchParams] = useSearchParams();
   const trackedOrderId = searchParams.get("workOrder");
   const [estimates, setEstimates] = useState<Estimate[]>([]);
@@ -150,8 +152,14 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
     () => trackedOrderId ? estimates.filter((item) => item.work_order_id === trackedOrderId) : estimates,
     [estimates, trackedOrderId],
   );
-  const selected = visibleEstimates.find((item) => item.id === selectedId) ?? null;
+  const estimateAction: "extra" | "refund" | undefined = creation.mode === "extra" || creation.mode === "refund" ? creation.mode : undefined;
+  const depositEstimateId = creation.mode === "deposit" ? creation.recordId : null;
+  const actionEstimateId = estimateAction ? creation.recordId : null;
+  const convertingEstimateId = creation.mode === "convert" ? creation.recordId : null;
+  const selected = visibleEstimates.find((item) => item.id === (depositEstimateId ?? actionEstimateId ?? convertingEstimateId ?? selectedId)) ?? null;
   const selectedOrder = selected ? orderMap.get(selected.work_order_id) : undefined;
+  const canConvert = selected?.status === "approved" && ["not_required", "paid"].includes(selected.deposit_state)
+    && !selected.extras.some((item) => item.status === "pending");
   const invoice = selected?.invoice_summary;
   const paymentStatus = invoice && estimatePaymentStatus(invoice);
   const invoicePaid = paymentStatus === "paid";
@@ -193,6 +201,11 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
     } : line));
   }
 
+  function closeForm() {
+    if (creation.mode === "estimate") creation.close();
+    else setShowForm(false);
+  }
+
   async function createEstimate(event: FormEvent) {
     event.preventDefault();
     setSaving(true);
@@ -205,7 +218,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
         deposit_mode: depositMode,
         deposit_value: depositMode === "full" ? "0" : depositValue,
       });
-      setShowForm(false);
+      closeForm();
       setWorkOrderId(trackedOrderId ?? "");
       setLines([emptyLine()]);
       setDiscount("0");
@@ -268,7 +281,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
       const invoice = await api.convertEstimateToInvoice(selected.id, dueDate || null);
       notify(t("estimate.converted"));
       await load();
-      navigate(`/finance?invoice=${invoice.id}`);
+      navigate(`/finance?invoice=${invoice.id}`, { replace: Boolean(convertingEstimateId) });
     } catch (error) {
       reportError(error instanceof Error ? error.message : t("estimate.convertError"));
     } finally {
@@ -282,6 +295,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
     try {
       const updated = await api.recordDeposit(selected.id, payload);
       setEstimates((current) => current.map((item) => item.id === updated.id ? updated : item));
+      if (depositEstimateId) creation.close();
       notify(t("finance.paymentSaved"));
     } catch (error) {
       reportError(error instanceof Error ? error.message : t("finance.paymentError"));
@@ -290,22 +304,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
     }
   }
 
-  return <div className="page-stack estimate-page">
-    <section className="page-title-row"><div><span className="section-kicker">{t("estimate.kicker")}</span><h2>{t("estimate.title")}</h2><p>{t("estimate.subtitle")}</p></div><button className="primary-button" onClick={() => setShowForm((value) => !value)}><Plus size={17} /> {t("estimate.new")}</button></section>
-
-    {trackedOrderId && <div className="filtered-estimates">
-      <strong>{t("tracking.orderFilter", { code: orderCode(trackedOrderId) })}</strong>
-      <Link to="/estimates" className="ghost-button">{t("tracking.allEstimates")}</Link>
-    </div>}
-
-    <section className="metric-grid estimate-metrics">
-      <div className="metric-card"><span className="metric-icon blue"><ReceiptText size={21} /></span><div><strong>{metrics.draft}</strong><span>{t("estimate.metricDraft")}</span></div></div>
-      <div className="metric-card"><span className="metric-icon orange"><Send size={21} /></span><div><strong>{metrics.sent}</strong><span>{t("estimate.metricSent")}</span></div></div>
-      <div className="metric-card"><span className="metric-icon green"><CheckCircle2 size={21} /></span><div><strong>{metrics.approved}</strong><span>{t("estimate.metricApproved")}</span></div></div>
-      <div className="metric-card"><span className="metric-icon purple"><XCircle size={21} /></span><div><strong>{metrics.rejected}</strong><span>{t("estimate.metricRejected")}</span></div></div>
-    </section>
-
-    {showForm && <section className="panel form-panel"><div className="panel-heading"><div><span className="section-kicker">{t("estimate.formKicker")}</span><h3>{t("estimate.formTitle")}</h3></div><ShieldCheck size={22} /></div>
+  const estimateForm = <section className="panel form-panel"><div className="panel-heading"><div><span className="section-kicker">{t("estimate.formKicker")}</span><h3>{t("estimate.formTitle")}</h3></div><ShieldCheck size={22} /></div>
       <form className="invoice-form" onSubmit={createEstimate}>
         <div className="estimate-form-top"><label>{t("estimate.workOrder")}<select required value={workOrderId} onChange={(event) => setWorkOrderId(event.target.value)}><option value="">{t("common.select")}</option>{availableOrders.map((order) => { const vehicle = vehicleMap.get(order.vehicle_id); return <option value={order.id} key={order.id}>{orderCode(order.id)} · {vehicle?.anonymous_code ?? "—"} · {order.customer_complaint}</option>; })}</select></label><label>{t("estimate.validUntil")}<input required type="date" min={new Date().toISOString().slice(0, 10)} value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></label></div>
         <div className="invoice-lines"><div className="invoice-line-head"><strong>{t("estimate.items")}</strong><button type="button" className="ghost-button" onClick={() => setLines((current) => [...current, emptyLine()])}><Plus size={15} /> {t("estimate.addItem")}</button></div>{lines.map((line, index) => <div className="invoice-line" key={index}>
@@ -337,9 +336,73 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
             <input required type="number" value={depositValue} min="0.01" step="0.01" max={depositMode === "percent" ? "100" : undefined} onChange={(event) => setDepositValue(event.target.value)} />
           </label>}
         </div>
-        <div className="form-actions"><button type="button" className="ghost-button" onClick={() => setShowForm(false)}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("estimate.create")}</button></div>
+        <div className="form-actions"><button type="button" className="ghost-button" onClick={closeForm}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("estimate.create")}</button></div>
       </form>
-    </section>}
+    </section>;
+
+  function openEstimateAction(form: "extra" | "refund") {
+    if (selected) creation.open(form, { record: selected.id });
+  }
+
+  function updateEstimate(updated: Estimate) {
+    setEstimates((current) => current.map((item) => item.id === updated.id ? updated : item));
+  }
+
+  const actionPage = creation.separate
+    ? { form: estimateAction, open: openEstimateAction, close: creation.close } : undefined;
+
+  const convertForm = <div className="estimate-convert"><div className="quality-note"><CheckCircle2 size={17} /> {t("estimate.approvedHelp")}</div><label>{t("finance.dueDate")}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label><button className="primary-button full-button" disabled={saving} onClick={() => void convertToInvoice()}><ReceiptText size={16} /> {t("estimate.convert")}</button></div>;
+
+  if (convertingEstimateId) {
+    return <CreationPage title={t("estimate.convert")} onBack={creation.close} busy={saving}>
+      <section className="panel form-panel">
+        {canConvert ? <><p>{selected.estimate_number}</p>{convertForm}</>
+          : <p>{t(loading ? "estimate.loading" : "estimate.select")}</p>}
+      </section>
+    </CreationPage>;
+  }
+
+  if (estimateAction && actionEstimateId && (estimateAction !== "refund" || canCollect)) {
+    return <CreationPage title={t(estimateAction === "extra" ? "extra.add" : "extra.cancelRefund")} onBack={creation.close}>
+      <section className="panel form-panel">
+        {selected && (estimateAction === "extra" ? selected.can_request_extra : selected.can_refund_deposit)
+          ? <><p>{selected.estimate_number}</p><EstimateExtraControls estimate={selected} parts={parts} canRefund={canCollect}
+            busy={saving} onChange={updateEstimate} actionPage={actionPage} /></>
+          : <p>{t(loading ? "estimate.loading" : "estimate.select")}</p>}
+      </section>
+    </CreationPage>;
+  }
+
+  if (depositEstimateId && canCollect) {
+    return <CreationPage title={t("estimate.recordDeposit")} onBack={creation.close} busy={saving}>
+      <section className="panel form-panel">
+        {selected?.deposit_state === "awaiting_payment"
+          ? <><p>{selected.estimate_number}</p><DepositForm amount={selected.deposit_required} saving={saving} onRecord={recordDeposit} /></>
+          : <p>{t(loading ? "estimate.loading" : "estimate.select")}</p>}
+      </section>
+    </CreationPage>;
+  }
+
+  if (creation.mode === "estimate") {
+    return <CreationPage title={t("estimate.new")} onBack={closeForm} busy={saving}>{estimateForm}</CreationPage>;
+  }
+
+  return <div className="page-stack estimate-page">
+    <section className="page-title-row"><div><span className="section-kicker">{t("estimate.kicker")}</span><h2>{t("estimate.title")}</h2><p>{t("estimate.subtitle")}</p></div><button className="primary-button" onClick={() => creation.separate ? creation.open("estimate") : setShowForm((value) => !value)}><Plus size={17} /> {t("estimate.new")}</button></section>
+
+    {trackedOrderId && <div className="filtered-estimates">
+      <strong>{t("tracking.orderFilter", { code: orderCode(trackedOrderId) })}</strong>
+      <Link to="/estimates" className="ghost-button">{t("tracking.allEstimates")}</Link>
+    </div>}
+
+    <section className="metric-grid estimate-metrics">
+      <div className="metric-card"><span className="metric-icon blue"><ReceiptText size={21} /></span><div><strong>{metrics.draft}</strong><span>{t("estimate.metricDraft")}</span></div></div>
+      <div className="metric-card"><span className="metric-icon orange"><Send size={21} /></span><div><strong>{metrics.sent}</strong><span>{t("estimate.metricSent")}</span></div></div>
+      <div className="metric-card"><span className="metric-icon green"><CheckCircle2 size={21} /></span><div><strong>{metrics.approved}</strong><span>{t("estimate.metricApproved")}</span></div></div>
+      <div className="metric-card"><span className="metric-icon purple"><XCircle size={21} /></span><div><strong>{metrics.rejected}</strong><span>{t("estimate.metricRejected")}</span></div></div>
+    </section>
+
+    {showForm && estimateForm}
 
     <section className="estimate-layout"><div className="panel"><div className="list-toolbar"><div><span className="section-kicker">{t("estimate.records", { count: visibleEstimates.length })}</span><h3>{t("estimate.listTitle")}</h3></div></div>{loading ? <div className="empty-state"><p>{t("estimate.loading")}</p></div> : <div className="estimate-list">{visibleEstimates.map((item) => {
       const order = orderMap.get(item.work_order_id);
@@ -415,17 +478,21 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
           </small>}
           {selected.deposit_state === "awaiting_payment" && selected.deposit_due_at && <small>{t("estimate.depositDeadline", { date: formatDate(selected.deposit_due_at, language) })}</small>}
         </section>}
-        {canCollect && selected.deposit_state === "awaiting_payment" && <DepositForm
-          amount={selected.deposit_required} saving={saving} onRecord={recordDeposit} />}
+        {canCollect && selected.deposit_state === "awaiting_payment" && (creation.separate
+          ? <button className="secondary-button full-button" disabled={saving}
+            onClick={() => creation.open("deposit", { record: selected.id })}>{t("estimate.recordDeposit")}</button>
+          : <DepositForm amount={selected.deposit_required} saving={saving} onRecord={recordDeposit} />)}
         {["approved", "converted"].includes(selected.status) && <button className="secondary-button full-button" disabled={saving} onClick={() => void sendEstimate(selected.id)}><Link2 size={16} /> {t("estimate.renewCustomerLink")}</button>}
-        {selected.status === "approved" && ["not_required", "paid"].includes(selected.deposit_state) && !selected.extras.some((item) => item.status === "pending") && <div className="estimate-convert"><div className="quality-note"><CheckCircle2 size={17} /> {t("estimate.approvedHelp")}</div><label>{t("finance.dueDate")}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label><button className="primary-button full-button" disabled={saving} onClick={() => void convertToInvoice()}><ReceiptText size={16} /> {t("estimate.convert")}</button></div>}
+        {canConvert && (creation.separate
+          ? <button className="primary-button full-button" disabled={saving} onClick={() => creation.open("convert", { record: selected.id })}>
+            <ReceiptText size={16} /> {t("estimate.convert")}
+          </button> : convertForm)}
         {selected.revised_total !== selected.total_amount && <div className="invoice-totals">
           <VatBreakdown groups={selected.revised_tax_breakdown} />
           <span>{t("extra.revisedTotal")}<strong>{formatCurrency(selected.revised_total, language)}</strong></span>
         </div>}
-        <EstimateExtraControls estimate={selected} parts={parts} canRefund={canCollect} busy={saving} onChange={(updated) => {
-          setEstimates((current) => current.map((item) => item.id === updated.id ? updated : item));
-        }} />
+        <EstimateExtraControls estimate={selected} parts={parts} canRefund={canCollect} busy={saving}
+          onChange={updateEstimate} actionPage={actionPage} />
       </Fragment>}</aside></section>
   </div>;
 }

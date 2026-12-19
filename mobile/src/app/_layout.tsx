@@ -34,8 +34,13 @@ function AppStack() {
         </Stack.Protected>
         <Stack.Protected guard={Boolean(account)}>
           <Stack.Screen name="workshop" options={{ headerShown: false }} />
+          <Stack.Screen name="new-vehicle" options={{ title: t("vehicles.add") }} />
           <Stack.Screen name="new-order" options={{ title: t("orders.new") }} />
           <Stack.Screen name="orders/[id]" options={{ title: t("orders.title") }} />
+          <Stack.Screen name="estimate-payment" options={({ route }) => ({
+            title: t((route.params as { action?: string } | undefined)?.action === "refund" ? "extra.cancelRefund" : "estimate.recordDeposit"),
+          })} />
+          <Stack.Screen name="estimates" options={{ title: t("estimate.title") }} />
           <Stack.Screen name="vehicles/[id]" options={{ title: t("vehicleHistory.title") }} />
           <Stack.Screen name="panel" options={{ headerShown: false }} />
         </Stack.Protected>

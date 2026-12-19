@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { CreationPage } from "./CreationPage";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { InventoryPart, PartOrder } from "../types";
@@ -8,16 +9,20 @@ import { formatDate, formatDateOnly, formatNumber } from "../utils";
 
 const emptyOrder = { part_id: "", supplier: "", expected_on: "", quantity: "1" };
 
-export function WorkOrderPartOrders({ orderId, canManage, canCreate }: {
+export function WorkOrderPartOrders({ orderId, canManage, canCreate, onOpen, onClose }: {
   orderId: string;
   canManage: boolean;
   canCreate: boolean;
+  onOpen?: () => void;
+  onClose?: () => void;
 }) {
   const { language, t } = useI18n();
   const [items, setItems] = useState<PartOrder[] | null>(null);
   const [parts, setParts] = useState<InventoryPart[]>([]);
   const [form, setForm] = useState(emptyOrder);
   const [showForm, setShowForm] = useState(false);
+  const separate = Boolean(onClose);
+  const [loadingParts, setLoadingParts] = useState(separate);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -30,6 +35,24 @@ export function WorkOrderPartOrders({ orderId, canManage, canCreate }: {
     });
     return () => controller.abort();
   }, [orderId, t]);
+
+  useEffect(() => {
+    if (!separate || !canCreate) return;
+    let active = true;
+    void api.listInventoryParts().then((data) => {
+      if (active) setParts(data.filter((part) => part.active));
+    }).catch(() => {
+      if (active) setError(t("procurement.loadError"));
+    }).finally(() => {
+      if (active) setLoadingParts(false);
+    });
+    return () => { active = false; };
+  }, [separate, canCreate, t]);
+
+  function closeForm() {
+    if (onClose) onClose();
+    else setShowForm(false);
+  }
 
   async function openForm() {
     setSaving(true);
@@ -52,7 +75,7 @@ export function WorkOrderPartOrders({ orderId, canManage, canCreate }: {
       const item = await api.createPartOrder(orderId, form);
       setItems((current) => [item, ...(current ?? [])]);
       setForm(emptyOrder);
-      setShowForm(false);
+      closeForm();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : t("procurement.saveError"));
     } finally {
@@ -73,11 +96,7 @@ export function WorkOrderPartOrders({ orderId, canManage, canCreate }: {
     }
   }
 
-  return <section className="work-order-part-orders" aria-labelledby="work-order-part-orders-title">
-    <div className="procurement-heading"><h4 id="work-order-part-orders-title">{t("procurement.title")}</h4>
-      {canCreate && !showForm && <button className="ghost-button" type="button" disabled={saving || items === null} onClick={() => void openForm()}>{t("procurement.add")}</button>}
-    </div>
-    {showForm && <form className="procurement-form" onSubmit={create}>
+  const orderForm = <form className="procurement-form" onSubmit={create}>
       <label><span id="procurement-part-label">{t("procurement.part")}</span><select aria-labelledby="procurement-part-label" required value={form.part_id} onChange={(event) => setForm({ ...form, part_id: event.target.value })}>
         <option value="">{t("common.select")}</option>
         {parts.map((part) => <option key={part.id} value={part.id}>{part.sku} · {part.name}</option>)}
@@ -86,10 +105,23 @@ export function WorkOrderPartOrders({ orderId, canManage, canCreate }: {
       <label>{t("inventory.quantity")}<input required type="number" min="0.01" step="0.01" max="9999999999.99" value={form.quantity} onChange={(event) => setForm({ ...form, quantity: event.target.value })} /></label>
       <label>{t("procurement.expected")}<input required type="date" value={form.expected_on} onChange={(event) => setForm({ ...form, expected_on: event.target.value })} /></label>
       <div className="procurement-actions">
-        <button type="button" className="ghost-button" disabled={saving} onClick={() => setShowForm(false)}>{t("common.cancel")}</button>
+        <button type="button" className="ghost-button" disabled={saving} onClick={closeForm}>{t("common.cancel")}</button>
         <button className="primary-button" disabled={saving}>{t("procurement.save")}</button>
       </div>
-    </form>}
+    </form>;
+
+  if (onClose) return <CreationPage title={t("procurement.add")} onBack={onClose} busy={saving}>
+    <section className="panel form-panel">
+      {!canCreate ? <p>{t("team.forbidden")}</p> : loadingParts ? <p>{t("common.loading")}</p> : orderForm}
+      {error && <p className="card-form-error" role="alert">{error}</p>}
+    </section>
+  </CreationPage>;
+
+  return <section className="work-order-part-orders" aria-labelledby="work-order-part-orders-title">
+    <div className="procurement-heading"><h4 id="work-order-part-orders-title">{t("procurement.title")}</h4>
+      {canCreate && !showForm && <button className="ghost-button" type="button" disabled={saving || items === null} onClick={onOpen ?? (() => void openForm())}>{t("procurement.add")}</button>}
+    </div>
+    {showForm && orderForm}
     {error && <p className="card-form-error" role="alert">{error}</p>}
     {items?.length === 0 && <p>{t("procurement.empty")}</p>}
     {items && items.length > 0 && <ul>{items.map((item) => <li key={item.id}>

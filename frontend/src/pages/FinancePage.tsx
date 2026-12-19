@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { api } from "../api";
 import { testCardPaymentsEnabled } from "../releaseConfig";
 import { useI18n } from "../i18n";
@@ -58,9 +59,11 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
   const { language, t } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
+  const creation = useCreationPage();
   const params = new URLSearchParams(location.search);
   const requestedInvoiceId = params.get("invoice");
   const requestedOrderId = params.get("newInvoiceFor");
+  const paymentInvoiceId = creation.mode === "payment" ? creation.recordId : null;
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [estimatedOrderIds, setEstimatedOrderIds] = useState<Set<string>>(() => new Set());
   const [inventoryParts, setInventoryParts] = useState<InventoryPart[]>([]);
@@ -132,7 +135,7 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
   const availableOrders = orders.filter((order) =>
     !invoicedOrderIds.has(order.id) && !estimatedOrderIds.has(order.id)
   );
-  const selected = invoices.find((invoice) => invoice.id === selectedId) ?? null;
+  const selected = invoices.find((invoice) => invoice.id === (paymentInvoiceId ?? selectedId)) ?? null;
 
   const preview = useMemo(() => invoicePreview(lines, discount), [lines, discount]);
 
@@ -172,6 +175,12 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
     setNotes("");
   }
 
+  const creatingInvoice = creation.mode === "invoice" || (creation.separate && Boolean(requestedOrderId));
+  function closeInvoiceForm() {
+    if (creatingInvoice) creation.close();
+    else setShowForm(false);
+  }
+
   async function submitInvoice(event: FormEvent) {
     event.preventDefault();
     if (!workOrderId) return;
@@ -184,7 +193,7 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
         due_date: dueDate || null,
       });
       resetInvoiceForm();
-      setShowForm(false);
+      closeInvoiceForm();
       setSelectedId(created.id);
       notify(t("finance.created", { number: created.invoice_number }));
       await loadFinance();
@@ -207,6 +216,7 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
         notes: payment.notes.trim() || null,
       });
       setPayment({ amount: "", method: "cash", reference: "", notes: "" });
+      if (paymentInvoiceId) creation.close();
       notify(t("finance.paymentSaved"));
       await loadFinance();
     } catch (error) {
@@ -221,30 +231,7 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
     setPayment((current) => ({ ...current, amount: invoice.balance_due }));
   }
 
-  return (
-    <div className="page-stack">
-      <section className="page-title-row">
-        <div>
-          <span className="section-kicker">{t("finance.kicker")}</span>
-          <h2>{t("finance.title")}</h2>
-          <p>{t("finance.subtitle")}</p>
-        </div>
-        <button className="primary-button" onClick={() => setShowForm((value) => !value)}>
-          <Plus size={18} /> {t("finance.newInvoice")}
-        </button>
-      </section>
-
-      <section className="metric-grid finance-metrics">
-        <div className="metric-card"><span className="metric-icon blue"><ReceiptText size={22} /></span><div><strong>{formatCurrency(summary?.invoiced_total ?? 0, language)}</strong><span>{t("finance.invoiced")}</span></div></div>
-        <div className="metric-card"><span className="metric-icon green"><Banknote size={22} /></span><div><strong>{formatCurrency(summary?.collected_total ?? 0, language)}</strong><span>{t("finance.collected")}</span></div></div>
-        <div className="metric-card"><span className="metric-icon orange"><WalletCards size={22} /></span><div><strong>{formatCurrency(summary?.outstanding_total ?? 0, language)}</strong><span>{t("finance.outstanding")}</span></div></div>
-        <div className="metric-card"><span className="metric-icon purple"><AlertTriangle size={22} /></span><div><strong>{summary?.overdue_invoices ?? 0}</strong><span>{t("finance.overdue")}</span></div></div>
-      </section>
-
-      <div className="payment-safety finance-scope-notice"><CreditCard size={18} /><span>{t("finance.scopeNotice")}</span></div>
-
-      {showForm && (
-        <section className="panel form-panel">
+  const invoiceForm = <section className="panel form-panel">
           <div className="panel-heading"><div><span className="section-kicker">{t("finance.invoiceForm")}</span><h3>{t("finance.invoiceDetails")}</h3></div></div>
           {availableOrders.length === 0 ? (
             <div className="inline-warning">{t("finance.noAvailableOrder")}</div>
@@ -281,11 +268,56 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
                 <label className="span-2">{t("finance.notes")}<textarea rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
                 <div className="invoice-preview"><span>{t("finance.subtotal")}<strong>{formatCurrency(preview.subtotal, language)}</strong></span><VatBreakdown groups={preview.taxBreakdown} /><span className="preview-total">{t("finance.total")}<strong>{formatCurrency(preview.total, language)}</strong></span></div>
               </div>
-              <div className="form-actions"><button type="button" className="ghost-button" onClick={() => setShowForm(false)}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("finance.createInvoice")}</button></div>
+              <div className="form-actions"><button type="button" className="ghost-button" onClick={closeInvoiceForm}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("finance.createInvoice")}</button></div>
             </form>
           )}
-        </section>
-      )}
+        </section>;
+
+  const paymentForm = selected && canCollect && Number(selected.balance_due) > 0 && <form className="payment-form" onSubmit={submitPayment}>
+                  <div className="panel-heading"><div><span className="section-kicker">{t("finance.payment")}</span><h3>{t("finance.recordPayment")}</h3></div></div>
+                  <label>{t("finance.amount")}<div className="amount-fill"><input required type="number" min="0.01" max={selected.balance_due} step="0.01" value={payment.amount} onChange={(event) => setPayment({ ...payment, amount: event.target.value })} /><button type="button" onClick={() => setPayment({ ...payment, amount: selected.balance_due })}>{t("finance.fillBalance")}</button></div></label>
+                  <label>{t("finance.method")}<select value={payment.method} onChange={(event) => setPayment({ ...payment, method: event.target.value as PaymentMethod })}><option value="cash">{t("finance.method.cash")}</option><option value="card_pos">{t("finance.method.card_pos")}</option><option value="bank_transfer">{t("finance.method.bank_transfer")}</option><option value="other">{t("finance.method.other")}</option></select></label>
+                  {payment.method === "card_pos" && <div className="payment-safety"><CreditCard size={17} /><span>{t("finance.posSafety")}</span></div>}
+                  <label>{t("finance.reference")}<input value={payment.reference} onChange={(event) => setPayment({ ...payment, reference: event.target.value })} placeholder={t("finance.referencePlaceholder")} /></label>
+                  <label>{t("finance.notes")}<textarea rows={2} value={payment.notes} onChange={(event) => setPayment({ ...payment, notes: event.target.value })} /></label>
+                  <button className="primary-button full-button" disabled={recording}>{recording ? t("common.saving") : t("finance.savePayment")}</button>
+                </form>;
+
+  if (paymentInvoiceId && canCollect) {
+    return <CreationPage title={t("finance.recordPayment")} onBack={creation.close} busy={recording}>
+      <section className="panel form-panel">
+        {paymentForm || <p>{t(loading ? "finance.loading" : "finance.selectInvoice")}</p>}
+      </section>
+    </CreationPage>;
+  }
+
+  if (creatingInvoice) {
+    return <CreationPage title={t("finance.newInvoice")} onBack={closeInvoiceForm} busy={saving}>{invoiceForm}</CreationPage>;
+  }
+
+  return (
+    <div className="page-stack">
+      <section className="page-title-row">
+        <div>
+          <span className="section-kicker">{t("finance.kicker")}</span>
+          <h2>{t("finance.title")}</h2>
+          <p>{t("finance.subtitle")}</p>
+        </div>
+        <button className="primary-button" onClick={() => creation.separate ? creation.open("invoice") : setShowForm((value) => !value)}>
+          <Plus size={18} /> {t("finance.newInvoice")}
+        </button>
+      </section>
+
+      <section className="metric-grid finance-metrics">
+        <div className="metric-card"><span className="metric-icon blue"><ReceiptText size={22} /></span><div><strong>{formatCurrency(summary?.invoiced_total ?? 0, language)}</strong><span>{t("finance.invoiced")}</span></div></div>
+        <div className="metric-card"><span className="metric-icon green"><Banknote size={22} /></span><div><strong>{formatCurrency(summary?.collected_total ?? 0, language)}</strong><span>{t("finance.collected")}</span></div></div>
+        <div className="metric-card"><span className="metric-icon orange"><WalletCards size={22} /></span><div><strong>{formatCurrency(summary?.outstanding_total ?? 0, language)}</strong><span>{t("finance.outstanding")}</span></div></div>
+        <div className="metric-card"><span className="metric-icon purple"><AlertTriangle size={22} /></span><div><strong>{summary?.overdue_invoices ?? 0}</strong><span>{t("finance.overdue")}</span></div></div>
+      </section>
+
+      <div className="payment-safety finance-scope-notice"><CreditCard size={18} /><span>{t("finance.scopeNotice")}</span></div>
+
+      {showForm && invoiceForm}
 
       <section className="finance-layout">
         <div className="panel">
@@ -324,15 +356,10 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
               {canCollect && Number(selected.balance_due) > 0 && (
                 <>
                 {testCardPaymentsEnabled && <div className="test-card-cta"><span className="settings-card-icon"><CreditCard size={20} /></span><span><strong>{t("card.testBankPay")}</strong><small>{t("card.testBankPayHelp")}</small></span><button className="secondary-button" onClick={() => navigate(`/finance/card-payment/${selected.id}`)}>{t("card.openForm")}</button></div>}
-                <form className="payment-form" onSubmit={submitPayment}>
-                  <div className="panel-heading"><div><span className="section-kicker">{t("finance.payment")}</span><h3>{t("finance.recordPayment")}</h3></div></div>
-                  <label>{t("finance.amount")}<div className="amount-fill"><input required type="number" min="0.01" max={selected.balance_due} step="0.01" value={payment.amount} onChange={(event) => setPayment({ ...payment, amount: event.target.value })} /><button type="button" onClick={() => setPayment({ ...payment, amount: selected.balance_due })}>{t("finance.fillBalance")}</button></div></label>
-                  <label>{t("finance.method")}<select value={payment.method} onChange={(event) => setPayment({ ...payment, method: event.target.value as PaymentMethod })}><option value="cash">{t("finance.method.cash")}</option><option value="card_pos">{t("finance.method.card_pos")}</option><option value="bank_transfer">{t("finance.method.bank_transfer")}</option><option value="other">{t("finance.method.other")}</option></select></label>
-                  {payment.method === "card_pos" && <div className="payment-safety"><CreditCard size={17} /><span>{t("finance.posSafety")}</span></div>}
-                  <label>{t("finance.reference")}<input value={payment.reference} onChange={(event) => setPayment({ ...payment, reference: event.target.value })} placeholder={t("finance.referencePlaceholder")} /></label>
-                  <label>{t("finance.notes")}<textarea rows={2} value={payment.notes} onChange={(event) => setPayment({ ...payment, notes: event.target.value })} /></label>
-                  <button className="primary-button full-button" disabled={recording}>{recording ? t("common.saving") : t("finance.savePayment")}</button>
-                </form>
+                {creation.separate ? <button className="primary-button full-button" disabled={recording} onClick={() => {
+                  setPayment((current) => ({ ...current, amount: selected.balance_due }));
+                  creation.open("payment", { record: selected.id });
+                }}>{t("finance.recordPayment")}</button> : paymentForm}
                 </>
               )}
 

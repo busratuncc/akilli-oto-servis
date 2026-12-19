@@ -12,6 +12,7 @@ import {
   UsersRound,
 } from "lucide-react";
 
+import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { Technician, TechnicianSummary } from "../types";
@@ -33,6 +34,7 @@ const emptyForm = {
 
 export function TechniciansPage({ readOnly, notify, reportError }: Props) {
   const { language, t } = useI18n();
+  const creation = useCreationPage();
   const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [summary, setSummary] = useState<TechnicianSummary | null>(null);
   const [form, setForm] = useState(emptyForm);
@@ -67,6 +69,11 @@ export function TechniciansPage({ readOnly, notify, reportError }: Props) {
     [summary],
   );
 
+  function closeForm() {
+    if (creation.mode === "technician") creation.close();
+    else setShowForm(false);
+  }
+
   async function createTechnician(event: FormEvent) {
     event.preventDefault();
     setSaving(true);
@@ -79,7 +86,7 @@ export function TechniciansPage({ readOnly, notify, reportError }: Props) {
         color: form.color,
       });
       setForm(emptyForm);
-      setShowForm(false);
+      closeForm();
       notify(t("technicians.created"));
       await load();
     } catch (error) {
@@ -104,11 +111,27 @@ export function TechniciansPage({ readOnly, notify, reportError }: Props) {
 
   if (loading) return <div className="loading-card">{t("technicians.loading")}</div>;
 
+  const technicianForm = <form className="panel form-panel technician-form" onSubmit={createTechnician}>
+        <div className="panel-heading"><div><span className="section-kicker">{t("technicians.newRecord")}</span><h3>{t("technicians.createTitle")}</h3></div><UserRoundCog size={23} /></div>
+        <div className="form-grid">
+          <label>{t("technicians.fullName")}<input required minLength={2} value={form.full_name} onChange={(event) => setForm({ ...form, full_name: event.target.value })} placeholder={t("technicians.namePlaceholder")} /></label>
+          <label>{t("technicians.specialty")}<input value={form.specialty} onChange={(event) => setForm({ ...form, specialty: event.target.value })} placeholder={t("technicians.specialtyPlaceholder")} /></label>
+          <label>{t("technicians.phone")}<input inputMode="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+90 555 000 00 00" /></label>
+          <label>{t("technicians.weeklyCapacity")}<input required type="number" min="1" max="168" step="0.5" value={form.weekly_capacity_hours} onChange={(event) => setForm({ ...form, weekly_capacity_hours: event.target.value })} /></label>
+          <label>{t("technicians.color")}<input className="technician-color" type="color" value={form.color} onChange={(event) => setForm({ ...form, color: event.target.value })} /></label>
+          <div className="form-actions span-2"><button type="button" className="ghost-button" onClick={closeForm}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("technicians.save")}</button></div>
+        </div>
+      </form>;
+
+  if (creation.mode === "technician" && !readOnly) {
+    return <CreationPage title={t("technicians.add")} onBack={closeForm} busy={saving}>{technicianForm}</CreationPage>;
+  }
+
   return (
     <div className="page-stack technicians-page">
       <div className="page-title-row">
         <div><span className="section-kicker">{t("technicians.kicker")}</span><h2>{t("technicians.title")}</h2><p>{t("technicians.subtitle")}</p></div>
-        {!readOnly && <button className="primary-button" onClick={() => setShowForm((value) => !value)}><Plus size={18} /> {t("technicians.add")}</button>}
+        {!readOnly && <button className="primary-button" onClick={() => creation.separate ? creation.open("technician") : setShowForm((value) => !value)}><Plus size={18} /> {t("technicians.add")}</button>}
       </div>
 
       <section className="metric-grid technician-metrics">
@@ -118,17 +141,7 @@ export function TechniciansPage({ readOnly, notify, reportError }: Props) {
         <div className="metric-card"><span className="metric-icon orange"><AlertTriangle size={21} /></span><div><strong>{unassignedWork}</strong><span>{t("technicians.unassignedWork")}</span></div></div>
       </section>
 
-      {showForm && <form className="panel form-panel technician-form" onSubmit={createTechnician}>
-        <div className="panel-heading"><div><span className="section-kicker">{t("technicians.newRecord")}</span><h3>{t("technicians.createTitle")}</h3></div><UserRoundCog size={23} /></div>
-        <div className="form-grid">
-          <label>{t("technicians.fullName")}<input required minLength={2} value={form.full_name} onChange={(event) => setForm({ ...form, full_name: event.target.value })} placeholder={t("technicians.namePlaceholder")} /></label>
-          <label>{t("technicians.specialty")}<input value={form.specialty} onChange={(event) => setForm({ ...form, specialty: event.target.value })} placeholder={t("technicians.specialtyPlaceholder")} /></label>
-          <label>{t("technicians.phone")}<input inputMode="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+90 555 000 00 00" /></label>
-          <label>{t("technicians.weeklyCapacity")}<input required type="number" min="1" max="168" step="0.5" value={form.weekly_capacity_hours} onChange={(event) => setForm({ ...form, weekly_capacity_hours: event.target.value })} /></label>
-          <label>{t("technicians.color")}<input className="technician-color" type="color" value={form.color} onChange={(event) => setForm({ ...form, color: event.target.value })} /></label>
-          <div className="form-actions span-2"><button type="button" className="ghost-button" onClick={() => setShowForm(false)}>{t("common.cancel")}</button><button className="primary-button" disabled={saving}>{saving ? t("common.saving") : t("technicians.save")}</button></div>
-        </div>
-      </form>}
+      {showForm && technicianForm}
 
       <section className="technician-grid">
         {technicians.map((item) => {

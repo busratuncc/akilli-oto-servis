@@ -1,3 +1,4 @@
+import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 import { api } from "../api";
@@ -32,6 +33,7 @@ export function TeamJoinPage({ user, onJoined }: { user: AuthUser; onJoined: (us
 
 export function TeamPage() {
   const { t, language } = useI18n();
+  const creation = useCreationPage();
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [invites, setInvites] = useState<TeamInvite[]>([]);
   const [email, setEmail] = useState("");
@@ -77,12 +79,7 @@ export function TeamPage() {
     });
   }
 
-  return <div className="page-stack">
-    <section className="page-title-row">
-      <div><h2>{t("team.title")}</h2><p>{t("team.help")}</p></div>
-      <button className="ghost-button" disabled={busy} onClick={() => void run(async () => undefined)}>{t("common.refresh")}</button>
-    </section>
-    <section className="panel form-panel">
+  const inviteForm = <section className="panel form-panel">
       <form className="settings-form" onSubmit={invite}>
         <label>{t("login.email")}<input required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
         <label>{t("team.role")}<select value={role} onChange={(event) => setRole(event.target.value as StaffRole)}>
@@ -97,7 +94,26 @@ export function TeamPage() {
         </div>}
       </form>
       {error && <p className="inline-warning" role="alert">{error}</p>}
+    </section>;
+
+  if (creation.mode === "invitation") {
+    return <CreationPage title={t("team.invite")} onBack={creation.close} busy={busy}>{inviteForm}</CreationPage>;
+  }
+
+  return <div className="page-stack">
+    <section className="page-title-row">
+      <div><h2>{t("team.title")}</h2><p>{t("team.help")}</p></div>
+      {creation.separate ? <div className="form-actions">
+        <button className="primary-button" disabled={busy} onClick={() => {
+          setLink("");
+          setCopied(false);
+          setError("");
+          creation.open("invitation");
+        }}>{t("team.invite")}</button>
+        <button className="ghost-button" disabled={busy} onClick={() => void run(async () => undefined)}>{t("common.refresh")}</button>
+      </div> : <button className="ghost-button" disabled={busy} onClick={() => void run(async () => undefined)}>{t("common.refresh")}</button>}
     </section>
+    {creation.separate ? (error && <p className="inline-warning" role="alert">{error}</p>) : inviteForm}
     <section className="panel">
       <h3>{t("team.members")}</h3>
       {members.length === 0 && <p>{t("team.empty")}</p>}

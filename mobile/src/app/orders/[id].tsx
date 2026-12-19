@@ -2,14 +2,15 @@ import { Image } from "expo-image";
 import { File } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
-import { useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import CalendarDays from "lucide-react-native/icons/calendar-days";
 import Camera from "lucide-react-native/icons/camera";
 import ImagePlus from "lucide-react-native/icons/image-plus";
 import ShieldCheck from "lucide-react-native/icons/shield-check";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 
+import { canOpenPage } from "../../../../frontend/src/access";
 import { formatDate, formatNumber, orderCode } from "../../../../frontend/src/utils";
 import { api, errorText, sessionHeaders } from "../../api";
 import type { PhotoStage, Vehicle, WorkOrder, WorkOrderPhoto } from "../../api";
@@ -30,22 +31,26 @@ export default function OrderDetails() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [reload, setReload] = useState(0);
+  const retry = useRef<(() => void) | null>(null);
   const running = useRef(false);
   const session = account?.session;
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!id || !session) return;
     let active = true;
-    Promise.all([api.order(session, id), api.photos(session, id), api.vehicles(session)]).then(([order, photos, vehicles]) => {
-      if (active) setData({ order, photos, vehicle: vehicles.find(({ id }) => id === order.vehicle_id) });
-    }).catch((requestError) => {
-      if (active) setError(errorText(requestError));
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-    return () => { active = false; };
-  }, [id, session, reload]);
+    retry.current = () => {
+      setLoading(true);
+      Promise.all([api.order(session, id), api.photos(session, id), api.vehicles(session)]).then(([order, photos, vehicles]) => {
+        if (active) setData({ order, photos, vehicle: vehicles.find(({ id }) => id === order.vehicle_id) });
+      }).catch((requestError) => {
+        if (active) setError(errorText(requestError));
+      }).finally(() => {
+        if (active) setLoading(false);
+      });
+    };
+    retry.current();
+    return () => { active = false; retry.current = null; };
+  }, [id, session]));
 
   async function choose(fromCamera: boolean) {
     if (running.current) return;
@@ -105,9 +110,8 @@ export default function OrderDetails() {
       {loading && <ActivityIndicator color={color.accent} accessibilityLabel="İş emri yükleniyor" />}
       <Notice message={error} />
       {!data && !loading && error && <Button label="Tekrar dene" secondary onPress={() => {
-        setLoading(true);
         setError("");
-        setReload((value) => value + 1);
+        retry.current?.();
       }} />}
       {data && <>
         <Card>
@@ -129,6 +133,9 @@ export default function OrderDetails() {
           ] as const).map(([key, value]) => value && <View key={key} style={[styles.detailsBlock, { borderColor: color.border }]}>
             <Text style={{ color: color.text, fontWeight: "700", fontSize: 13 }}>{t(key)}</Text><Copy small>{value}</Copy>
           </View>)}
+          {account && canOpenPage(account.user.role, "/estimates") && <Button
+            label={t("estimate.title")} secondary
+            onPress={() => router.push({ pathname: "/estimates", params: { workOrder: data.order.id } })} />}
         </Card>
         <Card>
           <Title small>{t("photos.title")}</Title>

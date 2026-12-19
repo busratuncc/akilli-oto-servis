@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
+import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type {
@@ -62,8 +63,10 @@ function calculateDraft(report: InspectionReport) {
 export function InspectionsPage({ readOnly, vehicles, orders, onChanged, notify, reportError }: Props) {
   const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
+  const creation = useCreationPage();
+  const inspectionOrderId = creation.mode === "inspection" ? creation.recordId : null;
   const [reports, setReports] = useState<InspectionReport[]>([]);
-  const [selectedOrderId, setSelectedOrderId] = useState(searchParams.get("workOrder") ?? "");
+  const [selectedOrderId, setSelectedOrderId] = useState(inspectionOrderId ?? searchParams.get("workOrder") ?? "");
   const [draft, setDraft] = useState<InspectionReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -118,6 +121,7 @@ export function InspectionsPage({ readOnly, vehicles, orders, onChanged, notify,
       const created = await api.createInspection(selectedOrder.id);
       setReports((current) => [created, ...current]);
       setDraft(cloneReport(created));
+      if (creation.separate) creation.open("inspection", { record: selectedOrder.id });
       notify(t("inspection.created"));
     } catch (error) {
       reportError(error instanceof Error ? error.message : t("inspection.createError"));
@@ -179,29 +183,7 @@ export function InspectionsPage({ readOnly, vehicles, orders, onChanged, notify,
 
   if (loading) return <div className="loading-card">{t("inspection.loading")}</div>;
 
-  return (
-    <div className="page-stack inspection-page">
-      <div className="page-title-row">
-        <div><span className="section-kicker">{t("inspection.kicker")}</span><h2>{t("inspection.title")}</h2><p>{t("inspection.subtitle")}</p></div>
-      </div>
-
-      <section className="inspection-layout">
-        <aside className="panel inspection-order-panel">
-          <div className="panel-heading"><div><span className="section-kicker">{t("inspection.workOrders", { count: orders.length })}</span><h3>{t("inspection.selectOrder")}</h3></div></div>
-          <div className="inspection-order-list">
-            {orders.map((order) => {
-              const vehicle = vehicleMap.get(order.vehicle_id);
-              const report = reportMap.get(order.id);
-              return <button className={`inspection-order-row ${order.id === selectedOrderId ? "selected" : ""}`} key={order.id} onClick={() => chooseOrder(order.id)}>
-                <span className="order-row-icon"><Wrench size={17} /></span><span><strong>{vehicle ? `${vehicle.brand} ${vehicle.model}` : t("common.unknownVehicle")}</strong><small>{orderCode(order.id)} · {vehicle?.anonymous_code}</small></span>{report ? <i className={`inspection-state inspection-state-${report.status}`}>{t(`inspection.status.${report.status}`)}</i> : <i className="inspection-state">{t("inspection.notStarted")}</i>}
-              </button>;
-            })}
-            {orders.length === 0 && <div className="empty-state"><ClipboardCheck size={30} /><p>{t("inspection.noOrders")}</p></div>}
-          </div>
-        </aside>
-
-        <main className="inspection-workspace">
-          {!selectedOrder ? <div className="panel empty-state inspection-empty"><ClipboardCheck size={38} /><p>{t("inspection.selectHelp")}</p></div> : !draft ? <div className="panel inspection-start-card"><span className="inspection-start-icon"><ClipboardCheck size={30} /></span><span className="section-kicker">{orderCode(selectedOrder.id)}</span><h3>{t("inspection.startTitle")}</h3><p>{t("inspection.startHelp")}</p><div className="quality-note"><ShieldCheck size={18} /> {t("inspection.qualityNote")}</div><button className="primary-button" disabled={readOnly || saving} onClick={() => void startInspection()}><ClipboardCheck size={17} /> {t("inspection.start")}</button></div> : <>
+  const inspectionFields = draft && selectedOrder && <>
             <section className="panel inspection-summary-panel">
               <div className="inspection-report-head"><div><span className="section-kicker">{orderCode(selectedOrder.id)}</span><h3>{t("inspection.reportTitle")}</h3></div><span className={`inspection-report-status report-status-${draft.status}`}>{t(`inspection.status.${draft.status}`)}</span></div>
               <div className="inspection-metrics">
@@ -233,7 +215,37 @@ export function InspectionsPage({ readOnly, vehicles, orders, onChanged, notify,
               {metrics && metrics.unresolvedCriticalCount > 0 && <div className="inline-warning"><AlertTriangle size={17} /> {t("inspection.unresolvedWarning", { count: metrics.unresolvedCriticalCount })}</div>}
               {!readOnly && <div className="inspection-actions"><button className="ghost-button" disabled={saving} onClick={() => selectedReport && setDraft(cloneReport(selectedReport))}>{t("inspection.undo")}</button><button className="secondary-button" disabled={saving} onClick={() => void saveInspection()}><Save size={16} /> {saving ? t("common.saving") : t("inspection.saveDraft")}</button><button className="primary-button" disabled={saving || draft.status === "completed"} onClick={() => void saveInspection("completed")}><ShieldCheck size={16} /> {t("inspection.complete")}</button></div>}
             </section>
-          </>}
+          </>;
+
+  if (inspectionOrderId && selectedOrderId === inspectionOrderId && !readOnly) {
+    return <CreationPage title={t("inspection.start")} onBack={creation.close} busy={saving}>
+      {inspectionFields || <p>{t("inspection.selectHelp")}</p>}
+    </CreationPage>;
+  }
+
+  return (
+    <div className="page-stack inspection-page">
+      <div className="page-title-row">
+        <div><span className="section-kicker">{t("inspection.kicker")}</span><h2>{t("inspection.title")}</h2><p>{t("inspection.subtitle")}</p></div>
+      </div>
+
+      <section className="inspection-layout">
+        <aside className="panel inspection-order-panel">
+          <div className="panel-heading"><div><span className="section-kicker">{t("inspection.workOrders", { count: orders.length })}</span><h3>{t("inspection.selectOrder")}</h3></div></div>
+          <div className="inspection-order-list">
+            {orders.map((order) => {
+              const vehicle = vehicleMap.get(order.vehicle_id);
+              const report = reportMap.get(order.id);
+              return <button className={`inspection-order-row ${order.id === selectedOrderId ? "selected" : ""}`} key={order.id} onClick={() => chooseOrder(order.id)}>
+                <span className="order-row-icon"><Wrench size={17} /></span><span><strong>{vehicle ? `${vehicle.brand} ${vehicle.model}` : t("common.unknownVehicle")}</strong><small>{orderCode(order.id)} · {vehicle?.anonymous_code}</small></span>{report ? <i className={`inspection-state inspection-state-${report.status}`}>{t(`inspection.status.${report.status}`)}</i> : <i className="inspection-state">{t("inspection.notStarted")}</i>}
+              </button>;
+            })}
+            {orders.length === 0 && <div className="empty-state"><ClipboardCheck size={30} /><p>{t("inspection.noOrders")}</p></div>}
+          </div>
+        </aside>
+
+        <main className="inspection-workspace">
+          {!selectedOrder ? <div className="panel empty-state inspection-empty"><ClipboardCheck size={38} /><p>{t("inspection.selectHelp")}</p></div> : !draft ? <div className="panel inspection-start-card"><span className="inspection-start-icon"><ClipboardCheck size={30} /></span><span className="section-kicker">{orderCode(selectedOrder.id)}</span><h3>{t("inspection.startTitle")}</h3><p>{t("inspection.startHelp")}</p><div className="quality-note"><ShieldCheck size={18} /> {t("inspection.qualityNote")}</div><button className="primary-button" disabled={readOnly || saving} onClick={() => void startInspection()}><ClipboardCheck size={17} /> {t("inspection.start")}</button></div> : inspectionFields}
         </main>
       </section>
     </div>
