@@ -1146,6 +1146,8 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .share-link-box small { grid-column: 1 / -1; color: var(--muted); font-size: .6rem; line-height: 1.45; }
 .estimate-convert { display: grid; gap: 10px; margin-top: 15px; }
 .estimate-convert .quality-note { margin: 0; }
+.estimate-refund-actions { align-items: stretch; flex-wrap: wrap; }
+.estimate-refund-actions .primary-button { flex: 1 1 165px; min-width: 0; padding-block: 8px; }
 
 .public-estimate-page { min-height: 100vh; padding: 32px 18px 60px; color: #182230; background: radial-gradient(circle at 10% 0%, rgba(238,108,47,.1), transparent 30%), #f2f5f7; }
 .public-estimate-shell { max-width: 900px; margin: 0 auto; overflow: hidden; border: 1px solid #dfe5ea; border-radius: 22px; background: #fff; box-shadow: 0 24px 60px rgba(20,34,49,.12); }

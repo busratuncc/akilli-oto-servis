@@ -111,7 +111,19 @@ export function EstimateExtraControls({ estimate, parts, canRefund, busy, onChan
       <label>{t("extra.refundReason")}<textarea required minLength={3} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
       {isManualRefund && <label className="check-label"><input type="checkbox" required checked={manualRefundConfirmed} onChange={(event) => setManualRefundConfirmed(event.target.checked)} />{t("extra.manualRefundConfirmed")}</label>}
       {estimate.converted_invoice_id && <label className="check-label"><input type="checkbox" checked={returnParts} onChange={(event) => setReturnParts(event.target.checked)} />{t("extra.returnParts")}</label>}
-      <div className="form-actions"><button type="button" className="ghost-button" disabled={disabled} onClick={() => { setShowRefund(false); setManualRefundConfirmed(false); }}>{t("common.cancel")}</button><button className="reject-button" disabled={disabled || reason.trim().length < 3 || (isManualRefund && !manualRefundConfirmed)}>{t("extra.confirmRefund")}</button></div>
+      <div className="form-actions estimate-refund-actions">
+        <button type="button" className="ghost-button" disabled={disabled} onClick={() => {
+          setShowRefund(false);
+          setManualRefundConfirmed(false);
+        }}>{t("common.cancel")}</button>
+        <button
+          type="submit"
+          className="primary-button"
+          disabled={disabled || reason.trim().length < 3 || (isManualRefund && !manualRefundConfirmed)}
+        >
+          {t("extra.confirmRefund")}
+        </button>
+      </div>
     </form>}
     {error && <p className="inline-warning" role="alert">{error}</p>}
   </>;
