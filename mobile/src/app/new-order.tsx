@@ -12,6 +12,7 @@ import { WORK_ORDER_STATUSES } from "../../../frontend/src/utils";
 import { api, ApiError, errorText } from "../api";
 import type { WorkOrderDraft } from "../api";
 import { useAppearance } from "../appearance";
+import { intakeDraftMessages } from "../intakeDraftMessages";
 import { emptyIntake, emptyIntakeFields, intakeStore } from "../offlineIntake";
 import type { IntakeDraft, IntakeVehicle } from "../offlineIntake";
 import { useSession } from "../session";
@@ -27,6 +28,8 @@ const intakeCopy = {
     send: "İş emrini gönder",
     retry: "Gönderimi yeniden dene",
     sending: "İş emri ve fotoğraflar gönderiliyor…",
+    sent: "İş emri gönderildi",
+    openOrder: "İş emrini aç",
     photos: "Araç kabul fotoğrafları",
     photo: "Fotoğraf",
     gallery: "Galeriden seç",
@@ -35,6 +38,7 @@ const intakeCopy = {
     cameraPermission: "Fotoğraf çekmek için kamera izni ver veya galeriden seç.",
     photoError: "Fotoğraf eklenemedi. Tekrar dene.",
     missingPhoto: "Yerel fotoğraf açılamadı.",
+    missingDraft: "Taslak bu cihazda bulunamadı.",
     permission: "Bu hesabın iş emrine fotoğraf ekleme yetkisi yok.",
   },
   en: {
@@ -46,6 +50,8 @@ const intakeCopy = {
     send: "Send work order",
     retry: "Retry sending",
     sending: "Sending the work order and photos…",
+    sent: "Work order sent",
+    openOrder: "Open work order",
     photos: "Vehicle intake photos",
     photo: "Photo",
     gallery: "Choose from gallery",
@@ -54,6 +60,7 @@ const intakeCopy = {
     cameraPermission: "Allow camera access or choose a photo from your gallery.",
     photoError: "Couldn't attach the photo. Try again.",
     missingPhoto: "Couldn't open the local photo.",
+    missingDraft: "This draft could not be found on this device.",
     permission: "This account does not have permission to add work order photos.",
   },
 };
@@ -62,7 +69,9 @@ export default function NewOrder() {
   const { account, invalidate } = useSession();
   const { color, language, t } = useAppearance();
   const copy = intakeCopy[language];
-  const { vehicleId } = useLocalSearchParams<{ vehicleId: string }>();
+  const draftCopy = intakeDraftMessages[language];
+  const { vehicleId, draftId } = useLocalSearchParams<{ vehicleId?: string; draftId?: string }>();
+  const localId = useMemo(() => draftId ?? randomUUID(), [draftId]);
   const [vehicles, setVehicles] = useState<IntakeVehicle[]>([]);
   const [draft, setDraft] = useState<IntakeDraft>();
   const [busy, setBusy] = useState(false);
@@ -80,24 +89,25 @@ export default function NewOrder() {
   usePreventRemove(busy, () => {});
 
   useEffect(() => {
-    if (completedId && !busy) router.replace({ pathname: "/orders/[id]", params: { id: completedId } });
-  }, [completedId, busy]);
-
-  useEffect(() => {
     if (!store || !session) return;
     let active = true;
     let saved: IntakeDraft | null | undefined;
     let cached: IntakeVehicle[] = [];
     try {
-      saved = store.draft.read();
+      saved = store.drafts.get(localId);
       cached = store.vehicles.read() ?? [];
     } catch {
       setError(copy.storage);
       return;
     }
+    if (draftId && !saved) {
+      setDraft(undefined);
+      setError(copy.missingDraft);
+      return;
+    }
     const preferred = cached.find((row) => row.id === vehicleId);
     setVehicles(cached);
-    setDraft((current) => current ?? saved ?? emptyIntake(preferred));
+    setDraft(saved ?? emptyIntake(preferred));
     void api.vehicles(session, 5_000).then((rows) => {
       if (!active) return;
       const available = store.cacheVehicles(rows);
@@ -106,7 +116,8 @@ export default function NewOrder() {
       if (!saved && !preferred && vehicleId) {
         const selected = available.find((row) => row.id === vehicleId);
         if (selected) {
-          setDraft((current) => current && !current.vehicle && !store.draft.read() ? emptyIntake(selected) : current);
+          const latest = store.drafts.get(localId);
+          setDraft((current) => current && !current.vehicle && !latest ? emptyIntake(selected) : current);
         }
       }
     }).catch((failure) => {
@@ -120,7 +131,14 @@ export default function NewOrder() {
       }
     });
     return () => { active = false; };
-  }, [session, store, vehicleId, reload, invalidate, copy.storage]);
+  }, [session, store, vehicleId, draftId, localId, reload, invalidate, copy.storage, copy.missingDraft]);
+
+  if (completedId) return <Screen>
+    <Heading kicker={t("orders.intake")} title={copy.sent} />
+    <Button label={copy.openOrder}
+      onPress={() => router.push({ pathname: "/orders/[id]", params: { id: completedId } })} />
+    <Button label={draftCopy.title} secondary onPress={() => router.navigate("/intake-drafts")} />
+  </Screen>;
 
   if (!store || !session || !draft) return <Screen>
     <Notice message={error} />
@@ -128,12 +146,14 @@ export default function NewOrder() {
   </Screen>;
 
   const { vehicle, values, status, approved, photos, pending } = draft;
+  const attached = photos.filter(Boolean).length;
+  const uploaded = photos.filter((photo) => photo?.uploaded).length;
   const locked = busy || Boolean(pending);
   const choices = vehicle && !vehicles.some(({ id }) => id === vehicle.id) ? [...vehicles, vehicle] : vehicles;
 
   function persist(next: IntakeDraft) {
     try {
-      store!.draft.write(next);
+      store!.drafts.save(localId, next);
     } catch {
       throw new Error(copy.storage);
     }
@@ -156,7 +176,7 @@ export default function NewOrder() {
     revised[index] = null;
     const next = { ...draft!, photos: revised };
     change(next);
-    try { store!.clearOrphanPhotos(store!.draft.read() ?? null); } catch { /* The draft remains intact. */ }
+    try { store!.clearOrphanPhotos(); } catch { /* The draft remains intact. */ }
   }
 
   async function choosePhoto(index: number, camera: boolean) {
@@ -193,7 +213,7 @@ export default function NewOrder() {
     } finally {
       try {
         if (temporary?.exists) temporary.delete();
-        store!.clearOrphanPhotos(store!.draft.read() ?? null);
+        store!.clearOrphanPhotos();
       } catch { /* Keep the committed draft if removing a temporary file fails. */ }
       running.current = false;
       setBusy(false);
@@ -257,8 +277,8 @@ export default function NewOrder() {
         revised[index] = { ...photo, uploaded: true };
         current = persist({ ...current, photos: revised });
       }
-      store!.draft.write(null);
-      try { store!.clearOrphanPhotos(null); } catch { /* The submission is already complete. */ }
+      store!.drafts.finish(localId);
+      try { store!.clearOrphanPhotos(); } catch { /* The submission is already complete. */ }
       setCompletedId(orderId);
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) {
@@ -286,12 +306,16 @@ export default function NewOrder() {
     <Card form>
       <View><Kicker>{t("orders.intake")}</Kicker><Title small>{t("orders.create")}</Title></View>
       <Copy small>{busy && pending ? copy.sending : pending ? copy.pending : copy.saved}</Copy>
+      {pending?.orderId && <Copy small>
+        {draftCopy.orderCreated}{attached > 0 ? ` · ${draftCopy.summary(uploaded, attached)}` : ""}
+      </Copy>}
       {offline && <Copy small>{copy.offline}</Copy>}
       {!choices.length && <Copy small>{copy.loadVehicles}</Copy>}
       {(offline || !choices.length) && <Button label={t("common.refresh")} secondary disabled={busy} onPress={() => {
         setError(""); setReload((value) => value + 1);
       }} />}
       <ChoiceField label={t("orders.vehicle")} value={vehicle?.id ?? ""} disabled={locked}
+        searchPlaceholder={t("vehicles.search")}
         choices={[{ value: "", label: t("orders.selectVehicle") }, ...choices.map((row) => ({
           value: row.id, label: `${row.anonymous_code} · ${row.brand} ${row.model}`,
         }))]} onChange={(value) => {

@@ -18,6 +18,9 @@ export type IntakeDraft = {
   pending?: { payload: WorkOrderDraft; orderId?: string };
 };
 
+export type SavedIntake = IntakeDraft & { savedAt?: string };
+type SavedIntakes = { entries: Record<string, SavedIntake> };
+
 export function emptyIntake(vehicle: IntakeVehicle | null = null): IntakeDraft {
   return {
     vehicle, values: { ...emptyIntakeFields, mileage: vehicle?.mileage?.toString() ?? "" },
@@ -51,10 +54,37 @@ function journal<T>(directory: Directory, name: string) {
 
 export function intakeStore(user: Pick<AuthUser, "id" | "workshop_id">) {
   const directory = new Directory(Paths.document, "intake", sessionStorageKey, user.id, user.workshop_id ?? user.id);
-  const draft = journal<IntakeDraft | null>(directory, "draft");
+  const draft = journal<SavedIntakes | IntakeDraft | null>(directory, "draft");
   const vehicles = journal<IntakeVehicle[]>(directory, "vehicles");
+  function allDrafts(): Record<string, SavedIntake> {
+    const saved = draft.read();
+    if (!saved) return {};
+    return "entries" in saved ? saved.entries : { legacy: saved };
+  }
   return {
-    draft,
+    drafts: {
+      list: () => Object.entries(allDrafts()).sort(([, a], [, b]) =>
+        (b.savedAt ?? "").localeCompare(a.savedAt ?? "")),
+      get(id: string) {
+        const entries = allDrafts();
+        return Object.hasOwn(entries, id) ? entries[id] : undefined;
+      },
+      save(id: string, value: IntakeDraft) {
+        draft.write({ entries: { ...allDrafts(), [id]: { ...value, savedAt: new Date().toISOString() } } });
+      },
+      discard(id: string) {
+        const entries = allDrafts();
+        if (!Object.hasOwn(entries, id) || entries[id].pending) return false;
+        delete entries[id];
+        draft.write({ entries });
+        return true;
+      },
+      finish(id: string) {
+        const entries = allDrafts();
+        delete entries[id];
+        draft.write({ entries });
+      },
+    },
     vehicles,
     cacheVehicles(rows: Vehicle[]) {
       const active = rows.filter((row) => !row.archived_at).map(({ id, anonymous_code, brand, model, mileage }) =>
@@ -63,9 +93,10 @@ export function intakeStore(user: Pick<AuthUser, "id" | "workshop_id">) {
       return active;
     },
     photo(id: string) { return new File(directory, `${id}.jpg`); },
-    clearOrphanPhotos(saved: IntakeDraft | null) {
-      const retained = new Set(saved?.photos.map((photo) => photo && `${photo.id}.jpg`));
+    clearOrphanPhotos() {
       if (!directory.exists) return;
+      const retained = new Set(Object.values(allDrafts()).flatMap(({ photos }) =>
+        photos.flatMap((photo) => photo ? [`${photo.id}.jpg`] : [])));
       for (const file of directory.list()) {
         if (file instanceof File && file.name.endsWith(".jpg") && !retained.has(file.name)) file.delete();
       }

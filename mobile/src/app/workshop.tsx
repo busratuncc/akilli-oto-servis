@@ -5,6 +5,7 @@ import CalendarDays from "lucide-react-native/icons/calendar-days";
 import ChartNoAxesCombined from "lucide-react-native/icons/chart-no-axes-combined";
 import ClipboardCheck from "lucide-react-native/icons/clipboard-check";
 import FileCheck2 from "lucide-react-native/icons/file-check-2";
+import FolderOpen from "lucide-react-native/icons/folder-open";
 import ListTodo from "lucide-react-native/icons/list-todo";
 import ReceiptText from "lucide-react-native/icons/receipt-text";
 import Settings from "lucide-react-native/icons/settings";
@@ -31,6 +32,7 @@ import { formatDate, orderCode, vehicleSearchKey, WORK_ORDER_STATUSES } from "..
 import { api, ApiError, errorText } from "../api";
 import type { Vehicle, WorkOrder } from "../api";
 import { useAppearance } from "../appearance";
+import { intakeDraftMessages } from "../intakeDraftMessages";
 import { intakeStore } from "../offlineIntake";
 import { useSession } from "../session";
 import {
@@ -176,6 +178,8 @@ export default function Workshop() {
     {!records && loading && <Card><ActivityIndicator color={color.accent} accessibilityLabel={t("common.loading")} /></Card>}
     {!records && error && <Button label={t("common.refresh")} secondary onPress={() => loadAgain.current?.()} />}
     {!records && section === "/" && <Button icon={Plus} label={t("orders.new")} onPress={() => router.push("/new-order")} />}
+    {section === "/" && <Button icon={FolderOpen} label={intakeDraftMessages[language].title} secondary
+      onPress={() => router.push("/intake-drafts")} />}
     {summary && section === "/" && <>
       <NavyPanel variant="welcome">
         <View style={{ gap: 7 }}>
@@ -237,6 +241,8 @@ export default function Workshop() {
     {section === "/work-orders" && <>
       <Heading kicker={t("orders.kicker")} title={t("orders.title")} subtitle={t("orders.subtitle")}>
         <Button icon={Plus} label={t("orders.new")} onPress={() => router.push("/new-order")} />
+        <Button icon={FolderOpen} label={intakeDraftMessages[language].title} secondary
+          onPress={() => router.push("/intake-drafts")} />
       </Heading>
       {records && <Card>
         <View><Kicker>{t("orders.records", { count: orders.length })}</Kicker><Title small>{t("orders.serviceOrders")}</Title></View>

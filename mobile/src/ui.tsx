@@ -11,6 +11,7 @@ import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressa
 import type { TextInputProps, ViewStyle } from "react-native";
 
 import type { WorkOrderStatus } from "../../frontend/src/types";
+import { vehicleSearchKey } from "../../frontend/src/utils";
 import { useAppearance } from "./appearance";
 
 export function Screen({ children, header, login = false }: PropsWithChildren<{ header?: ReactNode; login?: boolean }>) {
@@ -131,12 +132,19 @@ export function AppearanceControls({ changeLanguage }: { changeLanguage?: (langu
   </>;
 }
 
-export function ChoiceField({ label, value, choices, onChange, disabled, hiddenLabel }: {
+export function ChoiceField({ label, value, choices, onChange, disabled, hiddenLabel, searchPlaceholder }: {
   label: string; value: string; choices: readonly { value: string; label: string }[];
-  onChange: (value: string) => void; disabled?: boolean; hiddenLabel?: boolean;
+  onChange: (value: string) => void; disabled?: boolean; hiddenLabel?: boolean; searchPlaceholder?: string;
 }) {
   const { color, t } = useAppearance();
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const term = vehicleSearchKey(search);
+  const visible = term ? choices.filter((choice) => vehicleSearchKey(choice.label).includes(term)) : choices;
+  function close() {
+    setOpen(false);
+    setSearch("");
+  }
   return <View style={styles.field}>
     {!hiddenLabel && <Text style={[styles.label, { color: color.text }]}>{label}</Text>}
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open, disabled }}
@@ -144,18 +152,21 @@ export function ChoiceField({ label, value, choices, onChange, disabled, hiddenL
       <Text numberOfLines={1} style={{ flex: 1, color: color.text, fontSize: 15 }}>{choices.find((choice) => choice.value === value)?.label ?? label}</Text>
       <ChevronDown size={15} color={color.ghostText} />
     </Pressable>
-    <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+    <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
       <View style={styles.modal}>
         <Card style={styles.choiceCard}>
           <Title small>{label}</Title>
-          <ScrollView showsVerticalScrollIndicator={false}>
-            {choices.map((choice) => <Pressable key={choice.value} accessibilityRole="button"
+          {searchPlaceholder && <Field label={searchPlaceholder} placeholder={searchPlaceholder} hiddenLabel
+            value={search} onChangeText={setSearch} autoCorrect={false} />}
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            {visible.map((choice) => <Pressable key={choice.value} accessibilityRole="button"
               accessibilityState={{ selected: choice.value === value }} style={{ paddingVertical: 12, borderBottomWidth: 1, borderColor: color.border }}
-              onPress={() => { setOpen(false); onChange(choice.value); }}>
+                onPress={() => { close(); onChange(choice.value); }}>
               <Text style={{ color: choice.value === value ? color.accent : color.text, fontSize: 15 }}>{choice.label}</Text>
             </Pressable>)}
           </ScrollView>
-          <Button label={t("common.cancel")} onPress={() => setOpen(false)} secondary />
+          {visible.length === 0 && Boolean(term) && <Copy small>{t("vehicles.noMatch")}</Copy>}
+          <Button label={t("common.cancel")} onPress={close} secondary />
         </Card>
       </View>
     </Modal>
