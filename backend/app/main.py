@@ -2132,16 +2132,18 @@ def list_work_order_photos(work_order_id: uuid.UUID, request: Request, db: Sessi
 def upload_work_order_photo(
     work_order_id: uuid.UUID, request: Request, image: UploadFile = File(...),
     stage: str = Form(...), caption: str | None = Form(None, max_length=240),
-    inspection_item_id: uuid.UUID | None = Form(None), db: Session = Depends(get_db),
+    inspection_item_id: uuid.UUID | None = Form(None), client_photo_id: uuid.UUID | None = Form(None),
+    db: Session = Depends(get_db),
 ):
     owner_id = request.state.owner_id
     get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
     if stage not in {"before", "after"}:
         raise HTTPException(status_code=422, detail="Fotoğraf için önce veya sonra seçin")
+    existing = db.get(models.WorkOrderPhoto, client_photo_id) if client_photo_id else None
     count = db.scalar(select(func.count()).select_from(models.WorkOrderPhoto).where(
         models.WorkOrderPhoto.work_order_id == work_order_id
     ))
-    if count >= photo_processing.MAX_PHOTOS:
+    if existing is None and count >= photo_processing.MAX_PHOTOS:
         raise HTTPException(status_code=409, detail="Bir iş emrine en fazla 12 fotoğraf eklenebilir")
     label = None
     if inspection_item_id:
@@ -2157,14 +2159,31 @@ def upload_work_order_photo(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     finally:
         image.file.close()
+    caption = (caption or "").strip() or None
+
+    def replay(photo: models.WorkOrderPhoto) -> schemas.InternalWorkOrderPhotoRead:
+        if (photo.work_order_id, photo.stage, photo.caption, photo.inspection_item_id, photo.image) != (
+            work_order_id, stage, caption, inspection_item_id, content,
+        ):
+            raise HTTPException(status_code=409, detail="Fotoğraf kimliği başka bir yüklemede kullanılmış")
+        return read_photo(photo, label)
+
+    if existing is not None:
+        return replay(existing)
     photo = models.WorkOrderPhoto(
-        work_order_id=work_order_id, stage=stage, caption=(caption or "").strip() or None, image=content,
+        id=client_photo_id, work_order_id=work_order_id, stage=stage, caption=caption, image=content,
         uploader_id=request.state.user.id, inspection_item_id=inspection_item_id, shared_with_customer=False,
     )
     db.add(photo)
-    db.flush()
-    auth.add_audit_event(db, owner_id, "photo.uploaded", entity_type="work_order_photo", entity_id=photo.id)
-    db.commit()
+    try:
+        db.flush()
+        auth.add_audit_event(db, owner_id, "photo.uploaded", entity_type="work_order_photo", entity_id=photo.id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if client_photo_id and (existing := db.get(models.WorkOrderPhoto, client_photo_id)) is not None:
+            return replay(existing)
+        raise
     return read_photo(photo, label)
 
 

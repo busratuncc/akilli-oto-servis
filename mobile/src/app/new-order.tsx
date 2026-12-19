@@ -1,130 +1,344 @@
 import { randomUUID } from "expo-crypto";
+import { File } from "expo-file-system";
+import { Image } from "expo-image";
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { usePreventRemove } from "expo-router/react-navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
 
 import { WORK_ORDER_STATUSES } from "../../../frontend/src/utils";
-import { api, errorText } from "../api";
-import type { Vehicle, WorkOrderDraft } from "../api";
+import { api, ApiError, errorText } from "../api";
+import type { WorkOrderDraft } from "../api";
 import { useAppearance } from "../appearance";
+import { emptyIntake, emptyIntakeFields, intakeStore } from "../offlineIntake";
+import type { IntakeDraft, IntakeVehicle } from "../offlineIntake";
 import { useSession } from "../session";
 import { Button, Card, ChoiceField, Copy, Field, Heading, Kicker, Notice, Screen, Title } from "../ui";
 
-const empty = { complaint: "", mileage: "", symptoms: "", obd: "", diagnosis: "", actions: "", result: "" };
+const intakeCopy = {
+  tr: {
+    saved: "Taslak ve eklediğin fotoğraflar bu cihazda saklanır. İnternet geldiğinde gönder.",
+    pending: "Gönderim tamamlanmadı. Bağlanınca kaldığı yerden yeniden dene.",
+    offline: "Bağlantı yok. Daha önce yüklenen araçları kullanabilirsin.",
+    loadVehicles: "Bağlantı geldiğinde araç listesini yenile.",
+    storage: "Cihazdaki taslak kaydedilemedi veya okunamadı. Tekrar dene.",
+    send: "İş emrini gönder",
+    retry: "Gönderimi yeniden dene",
+    sending: "İş emri ve fotoğraflar gönderiliyor…",
+    photos: "Araç kabul fotoğrafları",
+    photo: "Fotoğraf",
+    gallery: "Galeriden seç",
+    camera: "Fotoğraf çek",
+    remove: "Kaldır",
+    cameraPermission: "Fotoğraf çekmek için kamera izni ver veya galeriden seç.",
+    photoError: "Fotoğraf eklenemedi. Tekrar dene.",
+    missingPhoto: "Yerel fotoğraf açılamadı.",
+    permission: "Bu hesabın iş emrine fotoğraf ekleme yetkisi yok.",
+  },
+  en: {
+    saved: "Your draft and photos are saved on this device. Send them when you reconnect.",
+    pending: "Sending is incomplete. Retry after reconnecting to resume.",
+    offline: "You're offline. You can use previously loaded vehicles.",
+    loadVehicles: "Refresh the vehicle list when you reconnect.",
+    storage: "Couldn't read or save the draft on this device. Try again.",
+    send: "Send work order",
+    retry: "Retry sending",
+    sending: "Sending the work order and photos…",
+    photos: "Vehicle intake photos",
+    photo: "Photo",
+    gallery: "Choose from gallery",
+    camera: "Take photo",
+    remove: "Remove",
+    cameraPermission: "Allow camera access or choose a photo from your gallery.",
+    photoError: "Couldn't attach the photo. Try again.",
+    missingPhoto: "Couldn't open the local photo.",
+    permission: "This account does not have permission to add work order photos.",
+  },
+};
 
 export default function NewOrder() {
-  const { account } = useSession();
-  const { color, t } = useAppearance();
+  const { account, invalidate } = useSession();
+  const { color, language, t } = useAppearance();
+  const copy = intakeCopy[language];
   const { vehicleId } = useLocalSearchParams<{ vehicleId: string }>();
-  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
-  const [selected, setSelected] = useState("");
-  const [values, setValues] = useState(empty);
-  const [status, setStatus] = useState<WorkOrderDraft["status"]>("draft");
-  const [approved, setApproved] = useState(false);
+  const [vehicles, setVehicles] = useState<IntakeVehicle[]>([]);
+  const [draft, setDraft] = useState<IntakeDraft>();
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [offline, setOffline] = useState(false);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
-  const request = useRef<{ id: string; values: string } | null>(null);
-  const submitting = useRef(false);
+  const [completedId, setCompletedId] = useState<string>();
+  const running = useRef(false);
   const session = account?.session;
+  const userId = account?.user.id;
+  const workshopId = account?.user.workshop_id ?? null;
   const advisor = account?.user.role === "advisor";
+  const store = useMemo(() => userId ? intakeStore({ id: userId, workshop_id: workshopId }) : null, [userId, workshopId]);
+
+  usePreventRemove(busy, () => {});
 
   useEffect(() => {
-    if (!session) return;
-    let active = true;
-    void api.vehicles(session).then((rows) => {
-      if (!active) return;
-      const available = rows.filter((row) => !row.archived_at);
-      setVehicles(available);
-      const vehicle = available.find((row) => row.id === vehicleId);
-      setSelected(vehicle?.id ?? "");
-      if (vehicle) setValues((current) => ({ ...current, mileage: vehicle.mileage?.toString() ?? "" }));
-    }).catch((requestError) => {
-      if (active) setError(errorText(requestError));
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-    return () => { active = false; };
-  }, [session, vehicleId, reload]);
+    if (completedId && !busy) router.replace({ pathname: "/orders/[id]", params: { id: completedId } });
+  }, [completedId, busy]);
 
-  async function save() {
-    if (!session || !selected || submitting.current) return;
-    const description = values.complaint.trim();
-    const distance = values.mileage ? Number(values.mileage) : null;
-    const codes = [...new Set(values.obd.toUpperCase().split(/[\s,;]+/).filter(Boolean))];
-    if (description.length < 3 || (distance !== null && (!/^\d+$/.test(values.mileage) || distance > 5_000_000))
-      || codes.some((code) => !/^[PCBU][0-3][A-F0-9]{3}$/.test(code))) {
-      setError(t("orders.createError"));
+  useEffect(() => {
+    if (!store || !session) return;
+    let active = true;
+    let saved: IntakeDraft | null | undefined;
+    let cached: IntakeVehicle[] = [];
+    try {
+      saved = store.draft.read();
+      cached = store.vehicles.read() ?? [];
+    } catch {
+      setError(copy.storage);
       return;
     }
-    const payload = {
-      vehicle_id: selected, customer_complaint: description, mileage: distance,
-      symptoms: values.symptoms.trim() || null, status, dtc_codes: codes.map((code) => ({ code })),
-      ...(!advisor && {
-        diagnosis: values.diagnosis.trim() || null, actions: values.actions.trim() || null,
-        result: values.result.trim() || null, approved_by_mechanic: approved,
-      }),
-    };
-    submitting.current = true;
+    const preferred = cached.find((row) => row.id === vehicleId);
+    setVehicles(cached);
+    setDraft((current) => current ?? saved ?? emptyIntake(preferred));
+    void api.vehicles(session, 5_000).then((rows) => {
+      if (!active) return;
+      const available = store.cacheVehicles(rows);
+      setVehicles(available);
+      setOffline(false);
+      if (!saved && !preferred && vehicleId) {
+        const selected = available.find((row) => row.id === vehicleId);
+        if (selected) {
+          setDraft((current) => current && !current.vehicle && !store.draft.read() ? emptyIntake(selected) : current);
+        }
+      }
+    }).catch((failure) => {
+      if (!active) return;
+      if (failure instanceof ApiError && failure.status === 401) {
+        void invalidate().catch(() => setError(errorText(failure)));
+      } else if (failure instanceof ApiError && failure.status === 0) {
+        setOffline(true);
+      } else {
+        setError(failure instanceof ApiError ? errorText(failure) : copy.storage);
+      }
+    });
+    return () => { active = false; };
+  }, [session, store, vehicleId, reload, invalidate, copy.storage]);
+
+  if (!store || !session || !draft) return <Screen>
+    <Notice message={error} />
+    {error && <Button label={t("common.refresh")} secondary onPress={() => { setError(""); setReload((value) => value + 1); }} />}
+  </Screen>;
+
+  const { vehicle, values, status, approved, photos, pending } = draft;
+  const locked = busy || Boolean(pending);
+  const choices = vehicle && !vehicles.some(({ id }) => id === vehicle.id) ? [...vehicles, vehicle] : vehicles;
+
+  function persist(next: IntakeDraft) {
+    try {
+      store!.draft.write(next);
+    } catch {
+      throw new Error(copy.storage);
+    }
+    setDraft(next);
+    return next;
+  }
+
+  function change(next: IntakeDraft) {
+    try {
+      persist(next);
+      setError("");
+    } catch {
+      setError(copy.storage);
+    }
+  }
+
+  function removePhoto(index: number) {
+    if (running.current || locked) return;
+    const revised: IntakeDraft["photos"] = [...photos];
+    revised[index] = null;
+    const next = { ...draft!, photos: revised };
+    change(next);
+    try { store!.clearOrphanPhotos(store!.draft.read() ?? null); } catch { /* The draft remains intact. */ }
+  }
+
+  async function choosePhoto(index: number, camera: boolean) {
+    if (running.current || locked) return;
+    running.current = true;
     setBusy(true);
     setError("");
+    let temporary: File | undefined;
     try {
-      const serialized = JSON.stringify(payload);
-      if (request.current?.values !== serialized) request.current = { id: randomUUID(), values: serialized };
-      const order = await api.createOrder(session, { ...payload, client_request_id: request.current.id });
-      router.replace({ pathname: "/orders/[id]", params: { id: order.id } });
-    } catch (requestError) {
-      setError(errorText(requestError));
+      if (camera && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
+        setError(copy.cameraPermission);
+        return;
+      }
+      const options: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], exif: false };
+      const selection = camera ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
+      if (selection.canceled) return;
+      const asset = selection.assets[0];
+      const editor = ImageManipulator.manipulate(asset.uri);
+      if (Math.max(asset.width, asset.height) > 1920) {
+        editor.resize(asset.width >= asset.height ? { width: 1920 } : { height: 1920 });
+      }
+      const image = await editor.renderAsync();
+      const result = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.82 });
+      temporary = new File(result.uri);
+      const id = randomUUID();
+      const photoFile = store!.photo(id);
+      photoFile.parentDirectory.create({ intermediates: true, idempotent: true });
+      temporary.copySync(photoFile);
+      const revised: IntakeDraft["photos"] = [...photos];
+      revised[index] = { id };
+      persist({ ...draft!, photos: revised });
+    } catch {
+      setError(copy.photoError);
     } finally {
-      submitting.current = false;
+      try {
+        if (temporary?.exists) temporary.delete();
+        store!.clearOrphanPhotos(store!.draft.read() ?? null);
+      } catch { /* Keep the committed draft if removing a temporary file fails. */ }
+      running.current = false;
       setBusy(false);
     }
   }
 
-  function edit(key: keyof typeof empty, value: string) {
-    setValues((current) => ({ ...current, [key]: value }));
+  async function send() {
+    if (!vehicle || running.current) return;
+    const complaint = values.complaint.trim();
+    const mileage = values.mileage ? Number(values.mileage) : null;
+    const codes = [...new Set(values.obd.toUpperCase().split(/[\s,;]+/).filter(Boolean))];
+    if (!pending && (complaint.length < 3 || (mileage !== null && (!/^\d+$/.test(values.mileage) || mileage > 5_000_000))
+      || codes.some((code) => !/^[PCBU][0-3][A-F0-9]{3}$/.test(code)))) {
+      setError(t("orders.createError"));
+      return;
+    }
+
+    running.current = true;
+    setBusy(true);
+    setError("");
+    let current = draft!;
+    let creating = false;
+    try {
+      const { user } = await api.me(session!, 5_000);
+      if ((user.workshop_id ?? user.id) !== (workshopId ?? userId) || user.id !== userId) {
+        await invalidate();
+        return;
+      }
+      if (user.role === "advisor" && photos.some((photo) => photo && !photo.uploaded)) {
+        setError(copy.permission);
+        return;
+      }
+      setOffline(false);
+      let submission = current.pending;
+      if (!submission) {
+        const payload = {
+          client_request_id: randomUUID(), vehicle_id: vehicle.id, customer_complaint: complaint, mileage,
+          symptoms: values.symptoms.trim() || null, status, dtc_codes: codes.map((code) => ({ code })),
+          ...(!advisor && {
+            diagnosis: values.diagnosis.trim() || null, actions: values.actions.trim() || null,
+            result: values.result.trim() || null, approved_by_mechanic: approved,
+          }),
+        };
+        submission = { payload };
+        current = persist({ ...current, pending: submission });
+      }
+      let orderId = submission.orderId;
+      if (!orderId) {
+        creating = true;
+        const order = await api.createOrder(session!, submission.payload);
+        creating = false;
+        orderId = order.id;
+        current = persist({ ...current, pending: { ...submission, orderId } });
+      }
+      for (const [index, photo] of current.photos.entries()) {
+        if (!photo || photo.uploaded) continue;
+        const file = store!.photo(photo.id);
+        if (!file.exists) throw new Error(copy.missingPhoto);
+        await api.uploadPhoto(session!, orderId, file.uri, "before", "", photo.id);
+        const revised: IntakeDraft["photos"] = [...current.photos];
+        revised[index] = { ...photo, uploaded: true };
+        current = persist({ ...current, photos: revised });
+      }
+      store!.draft.write(null);
+      try { store!.clearOrphanPhotos(null); } catch { /* The submission is already complete. */ }
+      setCompletedId(orderId);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) {
+        await invalidate().catch(() => setError(errorText(failure)));
+      } else {
+        if (failure instanceof ApiError && failure.status === 0) setOffline(true);
+        setError(failure instanceof Error ? failure.message : errorText(failure));
+        // These validation failures happen before creation. Timeouts and conflicts retain the request.
+        if (creating && failure instanceof ApiError && [403, 404, 422].includes(failure.status)) {
+          try { persist({ ...current, pending: undefined }); } catch { setError(copy.storage); }
+        }
+      }
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+
+  function edit(key: keyof typeof emptyIntakeFields, value: string) {
+    change({ ...draft!, values: { ...values, [key]: value } });
   }
 
   return <Screen>
     <Heading kicker={t("orders.kicker")} title={t("orders.title")} subtitle={t("orders.subtitle")} />
-    <Notice message={error} />
-    {loading && <ActivityIndicator color={color.accent} accessibilityLabel={t("common.loading")} />}
-    {!loading && vehicles.length === 0 && <Card>
-      <Copy>{t("orders.needVehicle")}</Copy>
-      {error && <Button label={t("common.refresh")} secondary onPress={() => {
-        setLoading(true); setError(""); setReload((value) => value + 1);
-      }} />}
-    </Card>}
-    {!loading && vehicles.length > 0 && <Card form>
+    <Card form>
       <View><Kicker>{t("orders.intake")}</Kicker><Title small>{t("orders.create")}</Title></View>
-      <ChoiceField label={t("orders.vehicle")} value={selected} disabled={busy}
-        choices={[{ value: "", label: t("orders.selectVehicle") }, ...vehicles.map((vehicle) => ({
-          value: vehicle.id, label: `${vehicle.anonymous_code} · ${vehicle.brand} ${vehicle.model}`,
-        }))]} onChange={(value) => { setSelected(value); edit("mileage", vehicles.find(({ id }) => id === value)?.mileage?.toString() ?? ""); }} />
-      <ChoiceField label={t("orders.initialStatus")} value={status} disabled={busy}
+      <Copy small>{busy && pending ? copy.sending : pending ? copy.pending : copy.saved}</Copy>
+      {offline && <Copy small>{copy.offline}</Copy>}
+      {!choices.length && <Copy small>{copy.loadVehicles}</Copy>}
+      {(offline || !choices.length) && <Button label={t("common.refresh")} secondary disabled={busy} onPress={() => {
+        setError(""); setReload((value) => value + 1);
+      }} />}
+      <ChoiceField label={t("orders.vehicle")} value={vehicle?.id ?? ""} disabled={locked}
+        choices={[{ value: "", label: t("orders.selectVehicle") }, ...choices.map((row) => ({
+          value: row.id, label: `${row.anonymous_code} · ${row.brand} ${row.model}`,
+        }))]} onChange={(value) => {
+          const selected = choices.find(({ id }) => id === value) ?? null;
+          change({ ...draft, vehicle: selected, values: { ...values, mileage: selected?.mileage?.toString() ?? "" } });
+        }} />
+      <ChoiceField label={t("orders.initialStatus")} value={status} disabled={locked}
         choices={WORK_ORDER_STATUSES.filter((value) => value !== "cancelled" && (!advisor || ["draft", "inspection"].includes(value)))
-          .map((value) => ({ value, label: t(`status.${value}`) }))} onChange={(value) => setStatus(value as WorkOrderDraft["status"])} />
+          .map((value) => ({ value, label: t(`status.${value}`) }))}
+        onChange={(value) => change({ ...draft, status: value as WorkOrderDraft["status"] })} />
       <Field label={t("orders.mileage")} value={values.mileage} maxLength={7} keyboardType="number-pad"
-        onChangeText={(value) => edit("mileage", value)} editable={!busy} />
+        onChangeText={(value) => edit("mileage", value)} editable={!locked} />
       <Field label={t("orders.complaint")} placeholder={t("orders.complaintPlaceholder")} value={values.complaint}
-        onChangeText={(value) => edit("complaint", value)} multiline editable={!busy} />
+        onChangeText={(value) => edit("complaint", value)} multiline editable={!locked} />
       <Field label={t("orders.symptoms")} placeholder={t("orders.symptomsPlaceholder")} value={values.symptoms}
-        onChangeText={(value) => edit("symptoms", value)} multiline editable={!busy} />
+        onChangeText={(value) => edit("symptoms", value)} multiline editable={!locked} />
       <Field label={t("orders.dtc")} placeholder="P0299, U0100" value={values.obd}
-        onChangeText={(value) => edit("obd", value)} autoCapitalize="characters" editable={!busy} />
+        onChangeText={(value) => edit("obd", value)} autoCapitalize="characters" editable={!locked} />
       {!advisor && <>
         <Field label={t("orders.diagnosis")} placeholder={t("orders.diagnosisPlaceholder")} value={values.diagnosis}
-          onChangeText={(value) => edit("diagnosis", value)} multiline editable={!busy} />
-        <Field label={t("orders.actions")} value={values.actions} onChangeText={(value) => edit("actions", value)} multiline editable={!busy} />
-        <Field label={t("orders.result")} value={values.result} onChangeText={(value) => edit("result", value)} multiline editable={!busy} />
-        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: approved, disabled: busy }} disabled={busy}
-          onPress={() => setApproved(!approved)} style={{ gap: 5, padding: 10, borderRadius: 11, borderWidth: 1, borderColor: color.border, backgroundColor: color.input }}>
+          onChangeText={(value) => edit("diagnosis", value)} multiline editable={!locked} />
+        <Field label={t("orders.actions")} value={values.actions} onChangeText={(value) => edit("actions", value)} multiline editable={!locked} />
+        <Field label={t("orders.result")} value={values.result} onChangeText={(value) => edit("result", value)} multiline editable={!locked} />
+        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: approved, disabled: locked }} disabled={locked}
+          onPress={() => change({ ...draft, approved: !approved })}
+          style={{ gap: 5, padding: 10, borderRadius: 11, borderWidth: 1, borderColor: color.border, backgroundColor: color.input }}>
           <Text style={{ color: color.text, fontWeight: "700" }}>{approved ? "☑" : "☐"} {t("orders.approved")}</Text>
           <Copy small>{t("orders.approvedHelp")}</Copy>
         </Pressable>
       </>}
-      <Button label={t("orders.submit")} busy={busy} disabled={!selected || values.complaint.trim().length < 3} onPress={() => void save()} />
-    </Card>}
+      {(!advisor || photos.some(Boolean)) && <>
+        <Title small>{copy.photos}</Title>
+        {photos.map((photo, index) => <View key={index} style={{ gap: 8 }}>
+          <Copy>{copy.photo} {index + 1}</Copy>
+          {photo && <Image source={store.photo(photo.id).uri} contentFit="cover" accessibilityLabel={`${copy.photo} ${index + 1}`}
+            style={{ height: 145, borderRadius: 10, backgroundColor: color.input }} />}
+          {!locked && <>
+            {!advisor && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              <Button label={`${copy.gallery} · ${index + 1}`} secondary onPress={() => void choosePhoto(index, false)} />
+              <Button label={`${copy.camera} · ${index + 1}`} secondary onPress={() => void choosePhoto(index, true)} />
+            </View>}
+            {photo && <Button label={`${copy.remove} · ${index + 1}`} secondary onPress={() => removePhoto(index)} />}
+          </>}
+        </View>)}
+      </>}
+      <Button label={pending ? copy.retry : copy.send} busy={busy} disabled={!vehicle || values.complaint.trim().length < 3} onPress={() => void send()} />
+      <Notice message={error} />
+    </Card>
   </Screen>;
 }

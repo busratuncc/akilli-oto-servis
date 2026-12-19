@@ -1,11 +1,12 @@
 from datetime import timedelta
 from io import BytesIO
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import main, scheduling
+from app import main, models, photo_processing, scheduling
 from test_work_order_review import clients, create_vehicle, create_order  # noqa: F401
 
 
@@ -136,3 +137,35 @@ def test_staff_photo_action_boundaries(clients):
     assert employee.post(photos, data={"stage": "after"}, files=file).status_code == 403
     checked(employee.patch(path, json={"shared_with_customer": True}), 204)
     assert employee.delete(path).status_code == 403
+
+
+def test_intake_replays_order_and_two_photo_uploads_without_duplicates(clients, monkeypatch):
+    owner, outsider = clients
+    vehicle = create_vehicle(owner, "INTAKE-01")
+    order_request = {"client_request_id": str(uuid4())}
+    order = create_order(owner, vehicle, "P0299", **order_request)
+    photos = f"/api/work-orders/{order['id']}/photos"
+    first, second = str(uuid4()), str(uuid4())
+
+    def upload(target, key, stage="before"):
+        return owner.post(target, data={"stage": stage, "client_photo_id": key}, files={
+            "image": ("intake.jpg", sample_image(), "image/jpeg"),
+        })
+
+    assert checked(upload(photos, first), 201)["id"] == first
+    # The order and first upload have committed even if the device lost both responses.
+    assert create_order(owner, vehicle, "P0299", **order_request)["id"] == order["id"]
+    assert checked(upload(photos, first), 201)["id"] == first
+    assert checked(upload(photos, second), 201)["id"] == second
+    monkeypatch.setattr(photo_processing, "MAX_PHOTOS", 2)
+    assert checked(upload(photos, second), 201)["id"] == second
+    assert upload(photos, str(uuid4())).status_code == 409
+    assert upload(photos, first, "after").status_code == 409
+    other_order = create_order(owner, vehicle, "P0401")
+    assert upload(f"/api/work-orders/{other_order['id']}/photos", first).status_code == 409
+    assert outsider.post(photos, data={"stage": "before", "client_photo_id": first}, files={
+        "image": ("intake.jpg", sample_image(), "image/jpeg"),
+    }).status_code == 404
+    assert {row["id"] for row in checked(owner.get(photos))} == {first, second}
+    with main.SessionLocal() as db:
+        assert db.query(models.AuditEvent).filter_by(event_type="photo.uploaded").count() == 2

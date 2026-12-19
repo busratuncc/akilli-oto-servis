@@ -5,7 +5,28 @@ import type { PropsWithChildren } from "react";
 import { api, ApiError, isSessionCookie, sessionStorageKey } from "./api";
 import type { AuthUser } from "./api";
 
-type Account = { user: AuthUser; session: string };
+type Account = { user: Pick<AuthUser, "id" | "workshop_id" | "role" | "preferred_language">; session: string };
+const offlineAccountKey = `${sessionStorageKey}.offline`;
+const offlineAccountLifetime = 7 * 24 * 60 * 60 * 1000;
+
+function cacheAccount({ session, user: { id, workshop_id, role, preferred_language } }: Account) {
+  return SecureStore.setItemAsync(offlineAccountKey, JSON.stringify({
+    session, user: { id, workshop_id, role, preferred_language }, savedAt: Date.now(),
+  }));
+}
+
+async function cachedAccount(session: string): Promise<Account | null> {
+  const raw = await SecureStore.getItemAsync(offlineAccountKey);
+  if (!raw) return null;
+  const cached = JSON.parse(raw) as Account & { savedAt: number };
+  const age = Date.now() - cached.savedAt;
+  return cached.session === session && cached.user?.id && age >= 0 && age < offlineAccountLifetime ? cached : null;
+}
+
+async function clearAccount() {
+  await SecureStore.deleteItemAsync(sessionStorageKey);
+  await SecureStore.deleteItemAsync(offlineAccountKey).catch(() => {});
+}
 type SessionContext = {
   account: Account | null;
   loading: boolean;
@@ -32,12 +53,21 @@ export function SessionProvider({ children }: PropsWithChildren) {
       try {
         const session = await SecureStore.getItemAsync(sessionStorageKey);
         if (!isSessionCookie(session)) return;
-        const { user } = await api.me(session);
-        if (active) setAccount({ user, session });
+        try {
+          const { user } = await api.me(session, 5_000);
+          if (!active) return;
+          await cacheAccount({ user, session }).catch(() => {});
+          if (active) setAccount({ user, session });
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 0)) throw error;
+          const cached = await cachedAccount(session);
+          if (!cached) throw error;
+          if (active) setAccount(cached);
+        }
       } catch (error) {
         if (!active) return;
         if (error instanceof ApiError && error.status === 401) {
-          await SecureStore.deleteItemAsync(sessionStorageKey).catch(() => {});
+          await clearAccount().catch(() => {});
         } else {
           setRestoreError("Oturum kontrol edilemedi. Bağlantını kontrol edip tekrar dene.");
         }
@@ -51,7 +81,7 @@ export function SessionProvider({ children }: PropsWithChildren) {
   }, [attempt]);
 
   const invalidate = useCallback(async () => {
-    await SecureStore.deleteItemAsync(sessionStorageKey);
+    await clearAccount();
     setAccount(null);
     setRestoreError("");
   }, []);
@@ -75,11 +105,17 @@ export function SessionProvider({ children }: PropsWithChildren) {
       retryRestore: () => { setRestoreError(""); setLoading(true); setAttempt((current) => current + 1); },
       async signIn(next) {
         await SecureStore.setItemAsync(sessionStorageKey, next.session);
+        await cacheAccount(next).catch(() => {});
         setAccount(next);
       },
       signOut,
       invalidate,
-      updateUser: (user) => setAccount((current) => current?.user.id === user.id ? { ...current, user } : current),
+      updateUser(user) {
+        if (account?.user.id !== user.id) return;
+        const next = { ...account, user };
+        setAccount(next);
+        void cacheAccount(next).catch(() => {});
+      },
     }}>
       {children}
     </Context.Provider>

@@ -21,7 +21,7 @@ import RefreshCw from "lucide-react-native/icons/refresh-cw";
 import Search from "lucide-react-native/icons/search";
 import ShieldCheck from "lucide-react-native/icons/shield-check";
 import Wrench from "lucide-react-native/icons/wrench";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import type { DashboardSummary, WorkOrderStatus } from "../../../frontend/src/types";
@@ -31,6 +31,7 @@ import { formatDate, orderCode, vehicleSearchKey, WORK_ORDER_STATUSES } from "..
 import { api, ApiError, errorText } from "../api";
 import type { Vehicle, WorkOrder } from "../api";
 import { useAppearance } from "../appearance";
+import { intakeStore } from "../offlineIntake";
 import { useSession } from "../session";
 import {
   AppearanceControls, Brand, Button, Card, ChoiceField, Copy, Field, Heading, IconButton, Kicker,
@@ -62,6 +63,9 @@ export default function Workshop() {
   const [error, setError] = useState("");
   const loadAgain = useRef<(() => void) | null>(null);
   const session = account?.session;
+  const userId = account?.user.id;
+  const workshopId = account?.user.workshop_id ?? null;
+  const intake = useMemo(() => userId ? intakeStore({ id: userId, workshop_id: workshopId }) : null, [userId, workshopId]);
 
   useFocusEffect(useCallback(() => {
     if (!session) return;
@@ -71,7 +75,13 @@ export default function Workshop() {
       const requestId = ++latest;
       setLoading(true);
       setError("");
-      Promise.all([api.vehicles(session), api.orders(session), api.dashboard(session)]).then(([vehicles, orders, summary]) => {
+      const availableVehicles = api.vehicles(session).then((rows) => {
+        if (active && requestId === latest) {
+          try { intake?.cacheVehicles(rows); } catch { /* Online vehicle management still works. */ }
+        }
+        return rows;
+      });
+      Promise.all([availableVehicles, api.orders(session), api.dashboard(session)]).then(([vehicles, orders, summary]) => {
         if (active && requestId === latest) setRecords({ vehicles, orders, summary });
       }).catch(async (requestError) => {
         if (!active || requestId !== latest) return;
@@ -87,7 +97,7 @@ export default function Workshop() {
     loadAgain.current = load;
     load();
     return () => { active = false; loadAgain.current = null; };
-  }, [session, invalidate]));
+  }, [session, invalidate, intake]));
 
   async function logout() {
     if (busy) return;
@@ -165,6 +175,7 @@ export default function Workshop() {
     <Notice message={error} />
     {!records && loading && <Card><ActivityIndicator color={color.accent} accessibilityLabel={t("common.loading")} /></Card>}
     {!records && error && <Button label={t("common.refresh")} secondary onPress={() => loadAgain.current?.()} />}
+    {!records && section === "/" && <Button icon={Plus} label={t("orders.new")} onPress={() => router.push("/new-order")} />}
     {summary && section === "/" && <>
       <NavyPanel variant="welcome">
         <View style={{ gap: 7 }}>
@@ -223,11 +234,11 @@ export default function Workshop() {
     </>}
     {records && session && account && section === "/vehicles" && <Vehicles vehicles={vehicles} orders={orders} user={account.user}
       session={session} refresh={() => loadAgain.current?.()} />}
-    {records && section === "/work-orders" && <>
+    {section === "/work-orders" && <>
       <Heading kicker={t("orders.kicker")} title={t("orders.title")} subtitle={t("orders.subtitle")}>
         <Button icon={Plus} label={t("orders.new")} onPress={() => router.push("/new-order")} />
       </Heading>
-      <Card>
+      {records && <Card>
         <View><Kicker>{t("orders.records", { count: orders.length })}</Kicker><Title small>{t("orders.serviceOrders")}</Title></View>
         <Field label={t("orders.search")} placeholder={t("orders.search")} hiddenLabel icon={Search} value={query} onChangeText={setQuery} />
         <ChoiceField label={t("orders.status")} value={status} hiddenLabel
@@ -246,7 +257,7 @@ export default function Workshop() {
           </Pressable>;
         })}
         {visibleOrders.length === 0 && <Copy small>{t("orders.noMatch")}</Copy>}
-      </Card>
+      </Card>}
     </>}
   </Screen>;
 }

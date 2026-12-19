@@ -111,7 +111,7 @@ export function VehicleForm({ editing, busy, onSave, onCancel, onError }: {
 }
 
 export function Vehicles({ vehicles, orders, user, session, refresh }: {
-  vehicles: Vehicle[]; orders: WorkOrder[]; user: AuthUser; session: string; refresh: () => void;
+  vehicles: Vehicle[]; orders: WorkOrder[]; user: Pick<AuthUser, "role">; session: string; refresh: () => void;
 }) {
   const { color, t, language } = useAppearance();
   const [archived, setArchived] = useState(false);

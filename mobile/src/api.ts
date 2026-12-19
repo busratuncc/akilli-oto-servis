@@ -132,11 +132,11 @@ export const api = {
     const response = await request("/auth/verify", { method: "POST", json: { email, password, code, language } });
     return { user: (response.data as AuthResponse).user, session: sessionFrom(response.headers) };
   },
-  me: (session: string) => json<AuthResponse>("/auth/me", { session }),
+  me: (session: string, timeoutMs?: number) => json<AuthResponse>("/auth/me", { session, timeoutMs }),
   preferences: (session: string, language: "tr" | "en") =>
     json<AuthResponse>("/auth/preferences", { session, method: "PATCH", json: { preferred_language: language } }),
   logout: (session: string) => json<void>("/auth/logout", { method: "POST", session }),
-  vehicles: (session: string) => json<Vehicle[]>("/vehicles", { session }),
+  vehicles: (session: string, timeoutMs?: number) => json<Vehicle[]>("/vehicles", { session, timeoutMs }),
   createVehicle: (session: string, payload: VehiclePayload) => json<Vehicle>("/vehicles", { session, method: "POST", json: payload }),
   updateVehicle: (session: string, id: string, payload: Omit<VehiclePayload, "anonymous_code">) =>
     json<Vehicle>(`/vehicles/${encodeURIComponent(id)}`, { session, method: "PATCH", json: payload }),
@@ -161,11 +161,12 @@ export const api = {
     json<WorkOrderPhoto[]>(`/work-orders/${encodeURIComponent(orderId)}/photos`, { session }),
   photoUrl: (orderId: string, photoId: string) =>
     `${base.href}/work-orders/${encodeURIComponent(orderId)}/photos/${encodeURIComponent(photoId)}`,
-  uploadPhoto(session: string, orderId: string, uri: string, stage: PhotoStage, caption: string) {
+  uploadPhoto(session: string, orderId: string, uri: string, stage: PhotoStage, caption: string, clientPhotoId?: string) {
     const form = new FormData();
     form.append("image", new File(uri), "servis.jpg");
     form.append("stage", stage);
     if (caption) form.append("caption", caption);
+    if (clientPhotoId) form.append("client_photo_id", clientPhotoId);
     return json<WorkOrderPhoto>(`/work-orders/${encodeURIComponent(orderId)}/photos`, { method: "POST", form, session });
   },
 };
