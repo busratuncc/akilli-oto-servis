@@ -416,14 +416,14 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
           {selected.deposit_state === "awaiting_payment" && selected.deposit_due_at && <small>{t("estimate.depositDeadline", { date: formatDate(selected.deposit_due_at, language) })}</small>}
         </section>}
         {canCollect && selected.deposit_state === "awaiting_payment" && <DepositForm
-          key={selected.id} amount={selected.deposit_required} saving={saving} onRecord={recordDeposit} />}
+          amount={selected.deposit_required} saving={saving} onRecord={recordDeposit} />}
         {["approved", "converted"].includes(selected.status) && <button className="secondary-button full-button" disabled={saving} onClick={() => void sendEstimate(selected.id)}><Link2 size={16} /> {t("estimate.renewCustomerLink")}</button>}
         {selected.status === "approved" && ["not_required", "paid"].includes(selected.deposit_state) && !selected.extras.some((item) => item.status === "pending") && <div className="estimate-convert"><div className="quality-note"><CheckCircle2 size={17} /> {t("estimate.approvedHelp")}</div><label>{t("finance.dueDate")}<input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label><button className="primary-button full-button" disabled={saving} onClick={() => void convertToInvoice()}><ReceiptText size={16} /> {t("estimate.convert")}</button></div>}
         {selected.revised_total !== selected.total_amount && <div className="invoice-totals">
           <VatBreakdown groups={selected.revised_tax_breakdown} />
           <span>{t("extra.revisedTotal")}<strong>{formatCurrency(selected.revised_total, language)}</strong></span>
         </div>}
-        <EstimateExtraControls key={selected.id} estimate={selected} parts={parts} canRefund={canCollect} busy={saving} onChange={(updated) => {
+        <EstimateExtraControls estimate={selected} parts={parts} canRefund={canCollect} busy={saving} onChange={(updated) => {
           setEstimates((current) => current.map((item) => item.id === updated.id ? updated : item));
         }} />
       </Fragment>}</aside></section>
