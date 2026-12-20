@@ -63,6 +63,7 @@ export type WorkOrder = {
   completed_at: string | null;
   delivered_at: string | null;
   expected_delivery_on: string | null;
+  expected_delivery_time: string | null;
   customer_update_note: string | null;
   customer_updated_at: string | null;
   dtc_codes: DtcCode[];
@@ -87,6 +88,7 @@ export type RepeatFault = {
 };
 
 export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "customer_update_note"> & {
+  expected_delivery_time?: string | null;
   version: string | null;
 };
 
@@ -98,10 +100,13 @@ export type WorkshopQueueItem = {
   work_order_id: string;
   vehicle_code: string;
   vehicle_description: string;
+  technician_id: string | null;
   technician_name: string | null;
   status: WorkOrderStatus;
   action: WorkshopAction;
   expected_delivery_on: string | null;
+  expected_delivery_time: string | null;
+  delivery_state: "unscheduled" | "planned" | "today" | "overdue";
   invoice_id: string | null;
   has_estimate: boolean;
   balance_due: string | null;

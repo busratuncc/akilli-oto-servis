@@ -68,13 +68,15 @@ export function CustomerProgressEditor({ order, onSaved, onReload }: {
 }) {
   const { t } = useI18n();
   const [date, setDate] = useState(order.expected_delivery_on ?? "");
+  const [time, setTime] = useState(order.expected_delivery_time?.slice(0, 5) ?? "");
   const [note, setNote] = useState(order.customer_update_note ?? "");
   const [version, setVersion] = useState(order.customer_updated_at);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const closed = Boolean(order.delivered_at) || order.status === "cancelled";
   const stale = version !== order.customer_updated_at;
-  const changed = (date || null) !== order.expected_delivery_on || (note.trim() || null) !== order.customer_update_note;
+  const changed = (date || null) !== order.expected_delivery_on || time !== (order.expected_delivery_time?.slice(0, 5) ?? "")
+    || (note.trim() || null) !== order.customer_update_note;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -83,6 +85,7 @@ export function CustomerProgressEditor({ order, onSaved, onReload }: {
     try {
       const saved = await api.updateCustomerProgress(order.id, {
         expected_delivery_on: date || null,
+        expected_delivery_time: time || null,
         customer_update_note: note.trim() || null,
         version,
       });
@@ -101,11 +104,18 @@ export function CustomerProgressEditor({ order, onSaved, onReload }: {
     {closed ? <p className="muted-text">{t("tracking.closed")}</p> : <>
       <p className="muted-text">{t("tracking.editorHelp")}</p>
       <form onSubmit={save} className="settings-form">
-        <label>{t("tracking.expected")}<input type="date" value={date} disabled={saving} onChange={(event) => setDate(event.target.value)} /></label>
+        <label>{t("tracking.expected")}<input type="date" value={date} disabled={saving} onChange={(event) => {
+          setDate(event.target.value);
+          if (!event.target.value) setTime("");
+        }} /></label>
+        <label>{t("queue.deliveryTime")}
+          <input type="time" value={time} disabled={saving || !date} onChange={(event) => setTime(event.target.value)} />
+        </label>
         <label>{t("tracking.note")}<textarea rows={3} maxLength={600} value={note} disabled={saving} onChange={(event) => setNote(event.target.value)} /></label>
         {error && <p className="inline-warning" role="alert">{error}</p>}
         {stale ? <button type="button" className="secondary-button" disabled={saving} onClick={() => {
           setDate(order.expected_delivery_on ?? "");
+          setTime(order.expected_delivery_time?.slice(0, 5) ?? "");
           setNote(order.customer_update_note ?? "");
           setVersion(order.customer_updated_at);
           setError("");

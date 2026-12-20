@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, ListTodo, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { ArrowUpRight, CalendarClock, ListTodo, RefreshCw, UserRound } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 import type { WorkshopAction, WorkshopQueue, WorkshopQueueItem } from "../types";
-import { formatCurrency, formatDateOnly, orderCode } from "../utils";
+import { formatCurrency, formatDateOnly, orderCode, vehicleSearchKey } from "../utils";
 
 const groups = ["all", "estimate", "parts", "payment", "pickup", "workshop"] as const;
 type Group = typeof groups[number];
@@ -41,12 +41,21 @@ function nextLink(order: WorkshopQueueItem) {
   return { url: `/work-orders?order=${order.work_order_id}`, label: "queue.openOrder" };
 }
 
+function reasonKey(order: WorkshopQueueItem) {
+  if (order.action === "in_workshop" && ["draft", "inspection", "repairing"].includes(order.status)) {
+    return `queue.workshop.${order.status}`;
+  }
+  return `queue.action.${order.action}`;
+}
+
 export function WorkshopQueuePage() {
   const { language, t } = useI18n();
   const [queue, setQueue] = useState<WorkshopQueue | null>(null);
   const [group, setGroup] = useState<Group>("all");
   const [query, setQuery] = useState("");
   const [overdueOnly, setOverdueOnly] = useState(false);
+  const [technician, setTechnician] = useState("");
+  const technicianFilterId = useId();
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
 
@@ -74,20 +83,26 @@ export function WorkshopQueuePage() {
     const rows = [];
     let overdueCount = 0;
     const locale = language === "tr" ? "tr-TR" : "en-GB";
-    const normalized = query.trim().toLocaleLowerCase(locale);
+    const normalized = vehicleSearchKey(query);
+    const technicians = new Map<string, string>();
     for (const order of queue?.orders ?? []) {
       const category = actionGroup[order.action];
-      const overdue = Boolean(order.expected_delivery_on && queue && order.expected_delivery_on < queue.workshop_date);
+      const overdue = order.delivery_state === "overdue";
+      if (order.technician_id && order.technician_name) technicians.set(order.technician_id, order.technician_name);
       counts.all++;
       counts[category]++;
       if (overdue) overdueCount++;
       if ((group !== "all" && category !== group) || (overdueOnly && !overdue)) continue;
-      const matches = [orderCode(order.work_order_id), order.vehicle_code, order.vehicle_description, order.technician_name]
-        .some((value) => value?.toLocaleLowerCase(locale).includes(normalized));
-      if (matches) rows.push({ order, overdue, next: nextLink(order) });
+      if (technician && (order.technician_id ?? "unassigned") !== technician) continue;
+      const matches = [orderCode(order.work_order_id), order.vehicle_code, order.vehicle_description, order.technician_name, t(reasonKey(order))]
+        .some((value) => value && vehicleSearchKey(value).includes(normalized));
+      if (matches) rows.push({ order, next: nextLink(order) });
     }
-    return { counts, rows, overdueCount };
-  }, [queue, query, group, overdueOnly, language]);
+    return {
+      counts, rows, overdueCount,
+      technicians: [...technicians].sort(([, a], [, b]) => a.localeCompare(b, locale)),
+    };
+  }, [queue, query, group, overdueOnly, language, technician, t]);
 
   return <div className="page-stack">
     <section className="page-title-row">
@@ -106,35 +121,58 @@ export function WorkshopQueuePage() {
       </div>
       <div className="queue-search">
         <label>{t("queue.search")}<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <div className="queue-technician-filter">
+          <label htmlFor={technicianFilterId}>{t("queue.technician")}</label>
+          <select id={technicianFilterId} value={technician} onChange={(event) => setTechnician(event.target.value)}>
+            <option value="">{t("queue.allTechnicians")}</option>
+            <option value="unassigned">{t("orders.noTechnician")}</option>
+            {technician && technician !== "unassigned" && !view.technicians.some(([id]) => id === technician) &&
+              <option value={technician}>{t("queue.previousTechnician")}</option>}
+            {view.technicians.map(([id, name]) => <option value={id} key={id}>{name}</option>)}
+          </select>
+        </div>
         <label className="queue-overdue-filter">
           <input type="checkbox" checked={overdueOnly} onChange={(event) => setOverdueOnly(event.target.checked)} />
           {t("queue.overdueOnly", { count: view.overdueCount })}
         </label>
       </div>
       {view.rows.length > 0 ? <ul className="queue-list">
-        {view.rows.map(({ order, overdue, next }) => <li className="queue-row" key={order.work_order_id}>
-          <div>
+        {view.rows.map(({ order, next }) => <li className={`queue-row${order.delivery_state === "overdue" ? " queue-row-overdue" : ""}`} key={order.work_order_id}>
+          <div className="queue-vehicle">
             <Link className="queue-order-link" to={`/work-orders?order=${order.work_order_id}`}>
               {order.vehicle_description}
             </Link>
             <small>{orderCode(order.work_order_id)} · {order.vehicle_code}</small>
-            <small>{order.technician_name ?? t("orders.noTechnician")}</small>
+            <StatusBadge status={order.status} />
           </div>
-          <div><StatusBadge status={order.status} /><strong>{t(`queue.action.${order.action}`)}</strong></div>
-          <div>
+          <div className="queue-reason">
+            <small>{t("queue.reason")}</small>
+            <strong>{t(reasonKey(order))}</strong>
+            {order.ordered_parts_count > 0 && <small>{t("queue.partsExpected", { count: order.ordered_parts_count })}</small>}
             {order.parts_expected_on && <span>
-              <small>{t("queue.partsExpected", { count: order.ordered_parts_count })}</small>
+              <small>{t("queue.partsDate")}</small>
               <time dateTime={order.parts_expected_on}>{formatDateOnly(order.parts_expected_on, language)}</time>
-            </span>}
-            {order.expected_delivery_on && <span>
-              <small>{t("tracking.expected")}</small>
-              <time dateTime={order.expected_delivery_on}>{formatDateOnly(order.expected_delivery_on, language)}</time>
-              {overdue && <small className="queue-overdue">{t("queue.overdue")}</small>}
             </span>}
             {order.action === "await_balance" && order.balance_due != null && <span>
               <small>{t("finance.balance")}</small>
               <strong>{formatCurrency(order.balance_due, language)}</strong>
             </span>}
+          </div>
+          <div className="queue-technical">
+            <small className="queue-field-label"><UserRound size={15} aria-hidden="true" />{t("queue.technician")}</small>
+            <strong>{order.technician_name ?? t("orders.noTechnician")}</strong>
+          </div>
+          <div className="queue-delivery">
+            <small className="queue-field-label"><CalendarClock size={15} aria-hidden="true" />{t("queue.delivery")}</small>
+            {order.expected_delivery_on ? <>
+              <time dateTime={order.expected_delivery_time ? `${order.expected_delivery_on}T${order.expected_delivery_time}` : order.expected_delivery_on}>
+                {formatDateOnly(order.expected_delivery_on, language)}
+                {order.expected_delivery_time && ` · ${order.expected_delivery_time.slice(0, 5)}`}
+              </time>
+              {!order.expected_delivery_time && <small>{t("queue.noDeliveryTime")}</small>}
+              {order.delivery_state === "today" && <small className="queue-today">{t("queue.today")}</small>}
+              {order.delivery_state === "overdue" && <small className="queue-overdue">{t("queue.overdue")}</small>}
+            </> : <strong>{t("queue.unscheduled")}</strong>}
           </div>
           <Link className="ghost-button" to={next.url}>{t(next.label)} <ArrowUpRight size={15} /></Link>
         </li>)}

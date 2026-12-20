@@ -1679,6 +1679,8 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
     order, vehicle, technician = models.WorkOrder, models.Vehicle, models.Technician
     record, invoice = models.Estimate, models.Invoice
     owner_id = request.state.owner_id
+    local_now = datetime.now(scheduling.WORKSHOP_TIMEZONE)
+    today = local_now.date()
     part_order = models.PartOrder
     part_summary = select(
         part_order.work_order_id,
@@ -1695,7 +1697,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
     )
     query = (
         select(
-            order, vehicle.anonymous_code, vehicle.brand, vehicle.model, technician.full_name, record, invoice,
+            order, vehicle.anonymous_code, vehicle.brand, vehicle.model, technician.id, technician.full_name, record, invoice,
             part_summary.c.ordered, part_summary.c.received, part_summary.c.expected_on,
         )
         .join(vehicle, vehicle.id == order.vehicle_id)
@@ -1704,14 +1706,17 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
         .outerjoin(invoice, (invoice.work_order_id == order.id) & (invoice.owner_id == owner_id))
         .outerjoin(part_summary, part_summary.c.work_order_id == order.id)
         .options(
-            load_only(order.id, order.status, order.expected_delivery_on),
+            load_only(order.id, order.status, order.expected_delivery_on, order.expected_delivery_time),
             selectinload(invoice.payments),
         )
         .where(vehicle.owner_id == owner_id, order.delivered_at.is_(None), order.status != "cancelled")
-        .order_by(order.expected_delivery_on.asc().nulls_last(), order.created_at, order.id)
+        .order_by(
+            order.expected_delivery_on.asc().nulls_last(), order.expected_delivery_time.asc().nulls_last(),
+            order.created_at, order.id,
+        )
     )
     jobs = []
-    for job, code, brand, model, technician_name, active_estimate, current_invoice, ordered, received, expected in db.execute(query):
+    for job, code, brand, model, technician_id, technician_name, active_estimate, current_invoice, ordered, received, expected in db.execute(query):
         balance = (
             finance.balance_due(current_invoice)
             if current_invoice is not None and current_invoice.status != "cancelled" else None
@@ -1720,17 +1725,20 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
             work_order_id=job.id,
             vehicle_code=code,
             vehicle_description=f"{brand} {model}",
+            technician_id=technician_id,
             technician_name=technician_name,
             status=job.status,
             action=workshop_action(job, active_estimate, current_invoice, balance, ordered or 0, received or 0),
             expected_delivery_on=job.expected_delivery_on,
+            expected_delivery_time=job.expected_delivery_time,
+            delivery_state=scheduling.delivery_state(job.expected_delivery_on, job.expected_delivery_time, local_now),
             invoice_id=current_invoice.id if current_invoice else None,
             has_estimate=active_estimate is not None,
             balance_due=balance,
             ordered_parts_count=ordered or 0,
             parts_expected_on=expected,
         ))
-    return schemas.WorkshopQueueRead(workshop_date=scheduling.workshop_today(), orders=jobs)
+    return schemas.WorkshopQueueRead(workshop_date=today, orders=jobs)
 
 
 @app.get(
@@ -2073,6 +2081,8 @@ def update_customer_progress(
         "expected_delivery_on": payload.expected_delivery_on,
         "customer_update_note": (payload.customer_update_note or "").strip() or None,
     }
+    if "expected_delivery_time" in payload.model_fields_set or payload.expected_delivery_on != order.expected_delivery_on:
+        changes["expected_delivery_time"] = payload.expected_delivery_time
     changes = {field: value for field, value in changes.items() if getattr(order, field) != value}
     if not changes:
         return order
@@ -2082,6 +2092,10 @@ def update_customer_progress(
     delivery_date_changed = "expected_delivery_on" in changes and payload.expected_delivery_on is not None
     if delivery_date_changed and payload.expected_delivery_on < scheduling.workshop_today():
         raise HTTPException(status_code=422, detail="Tahmini teslim tarihi geçmişte olamaz")
+    if "expected_delivery_time" in changes and payload.expected_delivery_time is not None and scheduling.delivery_state(
+        payload.expected_delivery_on, payload.expected_delivery_time, datetime.now(scheduling.WORKSHOP_TIMEZONE),
+    ) == "overdue":
+        raise HTTPException(status_code=422, detail="Planlanan teslim saati geçmişte olamaz")
 
     for field, value in changes.items():
         setattr(order, field, value)

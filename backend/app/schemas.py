@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -7,7 +7,7 @@ import re
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator, model_validator
 
-from app.scheduling import ReminderOverdueReason
+from app.scheduling import DeliveryState, ReminderOverdueReason
 
 
 def to_utc(value: datetime) -> datetime:
@@ -301,6 +301,7 @@ class WorkOrderRead(BaseModel):
     completed_at: datetime | None
     delivered_at: datetime | None
     expected_delivery_on: date | None
+    expected_delivery_time: time | None = None
     customer_update_note: str | None
     customer_updated_at: UtcTimestamp | None
     dtc_codes: list[DtcCodeRead]
@@ -310,8 +311,18 @@ class CustomerProgressUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_delivery_on: date | None
+    expected_delivery_time: time | None = None
     customer_update_note: str | None = Field(max_length=600)
     version: UtcTimestamp | None
+
+    @model_validator(mode="after")
+    def validate_delivery_time(self) -> "CustomerProgressUpdate":
+        if self.expected_delivery_time is not None:
+            if self.expected_delivery_on is None:
+                raise ValueError("Teslim saati için teslim tarihi seçin")
+            if self.expected_delivery_time.tzinfo is not None or self.expected_delivery_time.second or self.expected_delivery_time.microsecond:
+                raise ValueError("Teslim saatini saat ve dakika olarak girin")
+        return self
 
 
 WorkshopAction = Literal[
@@ -325,10 +336,13 @@ class WorkshopQueueItem(BaseModel):
     work_order_id: uuid.UUID
     vehicle_code: str
     vehicle_description: str
+    technician_id: uuid.UUID | None
     technician_name: str | None
     status: WorkOrderStatus
     action: WorkshopAction
     expected_delivery_on: date | None
+    expected_delivery_time: time | None
+    delivery_state: DeliveryState
     invoice_id: uuid.UUID | None
     has_estimate: bool
     balance_due: Decimal | None

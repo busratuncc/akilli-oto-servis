@@ -9,6 +9,16 @@ SUGGESTION_HORIZON = timedelta(days=7)
 SUGGESTION_STEP = timedelta(minutes=15)
 ReminderState = Literal["overdue", "due_soon", "upcoming", "completed", "dismissed"]
 ReminderOverdueReason = Literal["date", "mileage", "both"]
+DeliveryState = Literal["unscheduled", "planned", "today", "overdue"]
+
+
+def delivery_state(day: date | None, hour: time | None, now: datetime) -> DeliveryState:
+    if day is None:
+        return "unscheduled"
+    today = now.date()
+    if day < today or (day == today and hour is not None and hour < now.time().replace(second=0, microsecond=0)):
+        return "overdue"
+    return "today" if day == today else "planned"
 
 
 def normalize_interval(start: datetime, end: datetime) -> tuple[datetime, datetime]:

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -12,6 +12,60 @@ from test_work_order_review import clients, create_order, create_vehicle  # noqa
 
 
 QUEUE = "/api/workshop-queue"
+
+
+def test_queue_shows_technician_and_orders_pickups_by_local_time(clients, monkeypatch):
+    owner, _ = clients
+    now = datetime(2026, 12, 20, 13, 35, 20, tzinfo=scheduling.WORKSHOP_TIMEZONE)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(main, "datetime", Clock)
+    monkeypatch.setattr(scheduling, "workshop_today", now.date)
+    vehicle = create_vehicle(owner, "Q-TIME")
+    technician = checked(owner.post("/api/technicians", json={"full_name": "Sorumlu Usta"}), 201)
+    late = create_order(owner, vehicle, "P0300", technician_id=technician["id"])
+    today = create_order(owner, vehicle, "P0300", status="repairing")
+    date_only = create_order(owner, vehicle, "P0300", status="inspection")
+    missing = create_order(owner, vehicle, "P0300")
+
+    def path(item):
+        return f"/api/work-orders/{item['id']}/customer-progress"
+
+    plan = {"expected_delivery_on": str(now.date()), "customer_update_note": None, "version": None}
+    assert owner.put(path(today), json={**plan, "expected_delivery_time": "12:10"}).status_code == 422
+    assert owner.put(path(today), json={**plan, "expected_delivery_on": None, "expected_delivery_time": "15:00"}).status_code == 422
+    assert owner.put(path(today), json={**plan, "expected_delivery_time": "15:00:30"}).status_code == 422
+    with main.SessionLocal.begin() as db:
+        order = db.get(models.WorkOrder, UUID(late["id"]))
+        order.expected_delivery_on, order.expected_delivery_time = now.date(), time(13, 30)
+    saved = checked(owner.put(path(today), json={**plan, "expected_delivery_time": "15:10"}))
+    checked(owner.put(path(date_only), json=plan))
+    rows = checked(owner.get(QUEUE))["orders"]
+    assert [row["work_order_id"] for row in rows] == [late["id"], today["id"], date_only["id"], missing["id"]]
+    assert [row["delivery_state"] for row in rows] == ["overdue", "today", "today", "unscheduled"]
+    assert (rows[0]["technician_name"], rows[0]["technician_id"], rows[0]["expected_delivery_time"]) == (
+        "Sorumlu Usta", technician["id"], "13:30:00",
+    )
+    assert rows[1]["technician_name"] is None and rows[2]["expected_delivery_time"] is None
+    # Date-only clients can edit the public note without clearing an existing time.
+    now += timedelta(seconds=1)
+    note = checked(owner.put(path(today), json={
+        **plan, "version": saved["customer_updated_at"], "customer_update_note": "Güncel bilgi",
+    }))
+    assert note["expected_delivery_time"] == "15:10:00"
+    assert owner.put(path(today), json={
+        **plan, "version": saved["customer_updated_at"], "expected_delivery_time": "16:10",
+    }).status_code == 409
+    moved = checked(owner.put(path(today), json={
+        **plan, "version": note["customer_updated_at"], "expected_delivery_on": str(now.date() + timedelta(days=1)),
+    }))
+    assert moved["expected_delivery_time"] is None
+    row = next(item for item in checked(owner.get(QUEUE))["orders"] if item["work_order_id"] == today["id"])
+    assert row["delivery_state"] == "planned"
 
 
 def test_queue_tracks_approved_job_until_delivery_and_isolates_workshops(clients):

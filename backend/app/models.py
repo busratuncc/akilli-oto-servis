@@ -1,9 +1,9 @@
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, Text, UniqueConstraint, func, select, text, true
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, Text, Time, UniqueConstraint, func, select, text, true
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
@@ -74,6 +74,7 @@ class WorkOrder(Base):
     actual_labor_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expected_delivery_on: Mapped[date | None] = mapped_column(Date)
+    expected_delivery_time: Mapped[time | None] = mapped_column(Time)
     customer_update_note: Mapped[str | None] = mapped_column(String(600))
     customer_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
