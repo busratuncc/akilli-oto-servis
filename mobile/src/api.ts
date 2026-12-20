@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 
-import type { AuthMessage, AuthUser, DashboardSummary, Estimate, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderPhoto } from "../../frontend/src/types";
+import type { Appointment, AuthMessage, AuthUser, DashboardSummary, Estimate, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderPhoto } from "../../frontend/src/types";
 
 export type { AuthUser, Vehicle, WorkOrder, WorkOrderPhoto };
 export type PhotoStage = WorkOrderPhoto["stage"];
@@ -19,6 +19,15 @@ export type WorkOrderDraft = {
   approved_by_mechanic?: boolean;
 };
 export type VehiclePayload = Pick<Vehicle, "anonymous_code" | "brand" | "model" | "model_year" | "engine" | "fuel_type" | "mileage">;
+export type IntakeVehicle = Pick<Vehicle, "id" | "anonymous_code" | "brand" | "model" | "mileage">;
+export type IntakeAppointment = Pick<Appointment, "id" | "vehicle_id" | "work_order_id" | "scheduled_start" |
+  "service_type" | "customer_complaint" | "status">;
+export type IntakeHistory = {
+  vehicle: IntakeVehicle;
+  last_maintenance: { title: string; completed_at: string; mileage: number | null } | null;
+  open_orders: Pick<WorkOrder, "id" | "status" | "customer_complaint" | "created_at">[];
+};
+export type IntakeSchedule = { appointments: IntakeAppointment[]; histories: IntakeHistory[] };
 
 const productionOrigin = "https://akilliotoservis.com.tr";
 const localPreview = __DEV__ || process.env.EXPO_PUBLIC_LOCAL_PREVIEW === "1";
@@ -144,6 +153,12 @@ export const api = {
     json<Vehicle>(`/vehicles/${encodeURIComponent(id)}/archive`, { session, method: "PATCH", json: { archived } }),
   deleteVehicle: (session: string, id: string) => json<void>(`/vehicles/${encodeURIComponent(id)}`, { session, method: "DELETE" }),
   history: (session: string, id: string) => json<VehicleHistory>(`/vehicles/${encodeURIComponent(id)}/history`, { session }),
+  intakeHistory: (session: string, id: string) =>
+    json<IntakeHistory>(`/vehicles/${encodeURIComponent(id)}/intake-history`, { session, timeoutMs: 5_000 }),
+  intakeSchedule: (session: string, appointmentId?: string) =>
+    json<IntakeSchedule>(`/appointments/intake${appointmentId ? `?appointment_id=${encodeURIComponent(appointmentId)}` : ""}`, {
+      session, timeoutMs: 5_000,
+    }),
   dashboard: (session: string) => json<DashboardSummary>("/dashboard/summary", { session }),
   orders: (session: string) => json<WorkOrder[]>("/work-orders", { session }),
   estimates: (session: string) => json<Estimate[]>("/estimates", { session }),
@@ -157,6 +172,10 @@ export const api = {
   order: (session: string, orderId: string) => json<WorkOrder>(`/work-orders/${encodeURIComponent(orderId)}`, { session }),
   createOrder: (session: string, draft: WorkOrderDraft) =>
     json<WorkOrder>("/work-orders", { method: "POST", json: draft, session, timeoutMs: 120_000 }),
+  createAppointmentOrder: (session: string, appointmentId: string, draft: WorkOrderDraft) =>
+    json<{ order: WorkOrder; already_linked: boolean }>(`/appointments/${encodeURIComponent(appointmentId)}/intake`, {
+      method: "POST", json: draft, session, timeoutMs: 120_000,
+    }),
   photos: (session: string, orderId: string) =>
     json<WorkOrderPhoto[]>(`/work-orders/${encodeURIComponent(orderId)}/photos`, { session }),
   photoUrl: (orderId: string, photoId: string) =>

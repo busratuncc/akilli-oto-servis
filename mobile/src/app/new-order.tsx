@@ -8,11 +8,12 @@ import { usePreventRemove } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
-import { WORK_ORDER_STATUSES } from "../../../frontend/src/utils";
+import { formatDate, WORK_ORDER_STATUSES } from "../../../frontend/src/utils";
 import { api, ApiError, errorText } from "../api";
 import type { WorkOrderDraft } from "../api";
 import { useAppearance } from "../appearance";
-import { intakeDraftMessages } from "../intakeDraftMessages";
+import { appointmentIntakeMessages, intakeDraftMessages } from "../intakeDraftMessages";
+import { IntakeHistoryCard } from "../intakeHistory";
 import { emptyIntake, emptyIntakeFields, intakeStore } from "../offlineIntake";
 import type { IntakeDraft, IntakeVehicle } from "../offlineIntake";
 import { useSession } from "../session";
@@ -70,6 +71,7 @@ export default function NewOrder() {
   const { color, language, t } = useAppearance();
   const copy = intakeCopy[language];
   const draftCopy = intakeDraftMessages[language];
+  const appointmentCopy = appointmentIntakeMessages[language];
   const { vehicleId, draftId } = useLocalSearchParams<{ vehicleId?: string; draftId?: string }>();
   const localId = useMemo(() => draftId ?? randomUUID(), [draftId]);
   const [vehicles, setVehicles] = useState<IntakeVehicle[]>([]);
@@ -108,6 +110,7 @@ export default function NewOrder() {
     const preferred = cached.find((row) => row.id === vehicleId);
     setVehicles(cached);
     setDraft(saved ?? emptyIntake(preferred));
+    if (saved?.appointment) return;
     void api.vehicles(session, 5_000).then((rows) => {
       if (!active) return;
       const available = store.cacheVehicles(rows);
@@ -145,10 +148,10 @@ export default function NewOrder() {
     {error && <Button label={t("common.refresh")} secondary onPress={() => { setError(""); setReload((value) => value + 1); }} />}
   </Screen>;
 
-  const { vehicle, values, status, approved, photos, pending } = draft;
+  const { vehicle, values, status, approved, photos, pending, appointment, existingOrderId } = draft;
   const attached = photos.filter(Boolean).length;
   const uploaded = photos.filter((photo) => photo?.uploaded).length;
-  const locked = busy || Boolean(pending);
+  const locked = busy || Boolean(pending || existingOrderId);
   const choices = vehicle && !vehicles.some(({ id }) => id === vehicle.id) ? [...vehicles, vehicle] : vehicles;
 
   function persist(next: IntakeDraft) {
@@ -221,7 +224,7 @@ export default function NewOrder() {
   }
 
   async function send() {
-    if (!vehicle || running.current) return;
+    if (!vehicle || existingOrderId || running.current) return;
     const complaint = values.complaint.trim();
     const mileage = values.mileage ? Number(values.mileage) : null;
     const codes = [...new Set(values.obd.toUpperCase().split(/[\s,;]+/).filter(Boolean))];
@@ -240,6 +243,10 @@ export default function NewOrder() {
       const { user } = await api.me(session!, 5_000);
       if ((user.workshop_id ?? user.id) !== (workshopId ?? userId) || user.id !== userId) {
         await invalidate();
+        return;
+      }
+      if (appointment && user.role === "mechanic") {
+        setError(t("team.forbidden"));
         return;
       }
       if (user.role === "advisor" && photos.some((photo) => photo && !photo.uploaded)) {
@@ -263,9 +270,14 @@ export default function NewOrder() {
       let orderId = submission.orderId;
       if (!orderId) {
         creating = true;
-        const order = await api.createOrder(session!, submission.payload);
+        const result = appointment ? await api.createAppointmentOrder(session!, appointment.id, submission.payload)
+          : { order: await api.createOrder(session!, submission.payload), already_linked: false };
         creating = false;
-        orderId = order.id;
+        if (result.already_linked) {
+          persist({ ...current, pending: undefined, existingOrderId: result.order.id });
+          return;
+        }
+        orderId = result.order.id;
         current = persist({ ...current, pending: { ...submission, orderId } });
       }
       for (const [index, photo] of current.photos.entries()) {
@@ -303,6 +315,19 @@ export default function NewOrder() {
 
   return <Screen>
     <Heading kicker={t("orders.kicker")} title={t("orders.title")} subtitle={t("orders.subtitle")} />
+    {appointment && <Card>
+      <Kicker>{appointmentCopy.source}</Kicker>
+      <Title small>{appointment.service_type}</Title>
+      <Copy small>{formatDate(appointment.scheduled_start, language, "Europe/Istanbul")}</Copy>
+    </Card>}
+    {existingOrderId && <Card>
+      <Title small>{appointmentCopy.linked}</Title>
+      <Copy>{appointmentCopy.kept}</Copy>
+      <Button label={appointmentCopy.openOrder}
+        onPress={() => router.push({ pathname: "/orders/[id]", params: { id: existingOrderId } })} />
+      <Button label={draftCopy.title} secondary onPress={() => router.navigate("/intake-drafts")} />
+    </Card>}
+    {vehicle && <IntakeHistoryCard key={vehicle.id} vehicleId={vehicle.id} store={store} reload={reload} />}
     <Card form>
       <View><Kicker>{t("orders.intake")}</Kicker><Title small>{t("orders.create")}</Title></View>
       <Copy small>{busy && pending ? copy.sending : pending ? copy.pending : copy.saved}</Copy>
@@ -311,10 +336,10 @@ export default function NewOrder() {
       </Copy>}
       {offline && <Copy small>{copy.offline}</Copy>}
       {!choices.length && <Copy small>{copy.loadVehicles}</Copy>}
-      {(offline || !choices.length) && <Button label={t("common.refresh")} secondary disabled={busy} onPress={() => {
+      {(Boolean(appointment) || offline || !choices.length) && <Button label={t("common.refresh")} secondary disabled={busy} onPress={() => {
         setError(""); setReload((value) => value + 1);
       }} />}
-      <ChoiceField label={t("orders.vehicle")} value={vehicle?.id ?? ""} disabled={locked}
+      <ChoiceField label={t("orders.vehicle")} value={vehicle?.id ?? ""} disabled={locked || Boolean(appointment)}
         searchPlaceholder={t("vehicles.search")}
         choices={[{ value: "", label: t("orders.selectVehicle") }, ...choices.map((row) => ({
           value: row.id, label: `${row.anonymous_code} · ${row.brand} ${row.model}`,
@@ -361,7 +386,8 @@ export default function NewOrder() {
           </>}
         </View>)}
       </>}
-      <Button label={pending ? copy.retry : copy.send} busy={busy} disabled={!vehicle || values.complaint.trim().length < 3} onPress={() => void send()} />
+      {!existingOrderId && <Button label={pending ? copy.retry : copy.send} busy={busy}
+        disabled={!vehicle || values.complaint.trim().length < 3} onPress={() => void send()} />}
       <Notice message={error} />
     </Card>
   </Screen>;

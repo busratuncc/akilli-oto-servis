@@ -1424,6 +1424,12 @@ def get_vehicle_history(
     return read_vehicle_history(vehicle_id, request, db, date_range)
 
 
+@app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/intake-history", response_model=schemas.IntakeVehicleHistory)
+def get_vehicle_intake_history(vehicle_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    vehicle = ensure_owned_vehicle(vehicle_id, request.state.owner_id, db)
+    return vehicle_history.intake_summaries(db, [vehicle], include_maintenance=request.state.role != "mechanic")[0]
+
+
 @app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/history/pdf")
 def download_vehicle_history_pdf(
     vehicle_id: uuid.UUID, request: Request, language: schemas.Language = "tr", db: Session = Depends(get_db),
@@ -1509,6 +1515,13 @@ def replay_work_order_creation(
     return get_work_order_or_404(receipt.work_order_id, owner_id, db)
 
 
+def work_order_request_hash(payload: schemas.WorkOrderCreate, appointment_id: uuid.UUID | None = None) -> str:
+    content = payload.model_dump(mode="json", exclude={"client_request_id"})
+    if appointment_id is not None:
+        content["appointment_id"] = str(appointment_id)
+    return sha256(json.dumps(content, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 @app.post(
     f"{settings.api_prefix}/work-orders",
     response_model=schemas.WorkOrderRead,
@@ -1520,13 +1533,19 @@ def create_work_order(
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
     owner_id = request.state.owner_id
-    request_id = payload.client_request_id
-    payload_hash = ""
-    if request_id is not None:
-        content = payload.model_dump(mode="json", exclude={"client_request_id"})
-        payload_hash = sha256(json.dumps(content, sort_keys=True).encode("utf-8")).hexdigest()
-        if existing := replay_work_order_creation(db, owner_id, request_id, payload_hash):
+    payload_hash = work_order_request_hash(payload) if payload.client_request_id else ""
+    if payload.client_request_id:
+        if existing := replay_work_order_creation(db, owner_id, payload.client_request_id, payload_hash):
             return existing
+    return save_work_order(payload, request, db, payload_hash)
+
+
+def save_work_order(
+    payload: schemas.WorkOrderCreate, request: Request, db: Session, payload_hash: str,
+    *, appointment: models.Appointment | None = None,
+) -> models.WorkOrder:
+    owner_id = request.state.owner_id
+    request_id = payload.client_request_id
     enforce_work_order_role(request, payload)
     ensure_owned_vehicle(payload.vehicle_id, owner_id, db, require_active=True)
     if payload.technician_id is not None:
@@ -1535,6 +1554,8 @@ def create_work_order(
         )
 
     data = payload.model_dump(exclude={"dtc_codes", "client_request_id"})
+    if appointment is not None:
+        data["technician_id"] = appointment.technician_id
     work_order = models.WorkOrder(**data, search_text=services.build_search_text(payload))
     work_order.dtc_codes = [
         models.DtcCode(
@@ -1572,6 +1593,14 @@ def create_work_order(
         db.add(models.WorkOrderCreationRequest(
             owner_id=owner_id, request_id=request_id, payload_hash=payload_hash, work_order_id=work_order.id,
         ))
+    if appointment is not None:
+        appointment.work_order_id = work_order.id
+        if appointment.status in {"scheduled", "confirmed"}:
+            appointment.status = "checked_in"
+        auth.add_audit_event(
+            db, owner_id, "appointment.checked_in", entity_type="appointment", entity_id=appointment.id,
+            event_data={"work_order_id": str(work_order.id), "status": appointment.status},
+        )
     try:
         db.commit()
     except IntegrityError:
@@ -3736,6 +3765,64 @@ def list_appointments(request: Request, db: Session = Depends(get_db)) -> list[m
             .order_by(models.Appointment.scheduled_start.asc())
         ).all()
     )
+
+
+@app.get(f"{settings.api_prefix}/appointments/intake", response_model=schemas.AppointmentIntakeContext)
+def list_appointment_intake(
+    request: Request, appointment_id: uuid.UUID | None = None, db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    today = scheduling.workshop_today()
+    start, _ = scheduling.local_day_bounds(today - timedelta(days=7))
+    _, end = scheduling.local_day_bounds(today + timedelta(days=30))
+    window = (models.Appointment.id == appointment_id,) if appointment_id else (
+        models.Appointment.scheduled_start >= start, models.Appointment.scheduled_start < end,
+    )
+    rows = db.execute(
+        select(models.Appointment, models.Vehicle)
+        .join(models.Vehicle, models.Vehicle.id == models.Appointment.vehicle_id)
+        .where(
+            models.Appointment.owner_id == owner_id, models.Vehicle.owner_id == owner_id,
+            or_(models.Vehicle.archived_at.is_(None), models.Appointment.work_order_id.is_not(None)), *window,
+            models.Appointment.status.not_in(("cancelled", "no_show")),
+            or_(models.Appointment.status != "completed", models.Appointment.work_order_id.is_not(None)),
+        )
+        .order_by(models.Appointment.scheduled_start, models.Appointment.id)
+    ).all()
+    vehicles = {vehicle.id: vehicle for _, vehicle in rows}
+    return schemas.AppointmentIntakeContext(
+        appointments=[schemas.IntakeAppointment.model_validate(appointment) for appointment, _ in rows],
+        histories=vehicle_history.intake_summaries(db, list(vehicles.values()), include_maintenance=True),
+    )
+
+
+@app.post(
+    f"{settings.api_prefix}/appointments/{{appointment_id}}/intake",
+    response_model=schemas.AppointmentIntakeResult,
+)
+def create_appointment_intake(
+    appointment_id: uuid.UUID, payload: schemas.WorkOrderCreate, request: Request, db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    if payload.client_request_id is None:
+        raise HTTPException(status_code=422, detail="Araç kabulü için gönderim kimliği gerekir")
+    if payload.technician_id is not None:
+        raise HTTPException(status_code=422, detail="Araç kabulünde randevuya atanmış usta kullanılır")
+    # The appointment holds the canonical link. Serialize even clients with different request IDs.
+    appointment = get_appointment_or_404(appointment_id, owner_id, db, lock_for_update=True)
+    if payload.vehicle_id != appointment.vehicle_id:
+        raise HTTPException(status_code=422, detail="Randevudaki araç değişti. Randevuyu yenileyip aracı kontrol edin")
+    payload_hash = work_order_request_hash(payload, appointment_id)
+    if existing := replay_work_order_creation(db, owner_id, payload.client_request_id, payload_hash):
+        return schemas.AppointmentIntakeResult(order=schemas.WorkOrderRead.model_validate(existing))
+    if appointment.work_order_id:
+        order = get_work_order_or_404(appointment.work_order_id, owner_id, db)
+        return schemas.AppointmentIntakeResult(order=schemas.WorkOrderRead.model_validate(order), already_linked=True)
+    if appointment.status in {"cancelled", "no_show", "completed"}:
+        raise HTTPException(status_code=422, detail="Bu randevu artık araç kabulüne açık değil")
+    # Assign the technician currently on the appointment, including when it changed while offline.
+    order = save_work_order(payload, request, db, payload_hash, appointment=appointment)
+    return schemas.AppointmentIntakeResult(order=schemas.WorkOrderRead.model_validate(order))
 
 
 @app.get(

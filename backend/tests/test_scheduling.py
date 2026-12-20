@@ -1,10 +1,101 @@
 from datetime import date, datetime, timedelta, timezone
+from uuid import uuid4
 
 import pytest
 
 from app import scheduling
 from test_team_and_photos import checked, create_invite
 from test_work_order_review import clients, create_vehicle  # noqa: F401
+
+
+def test_appointment_intake_reuses_link_and_serves_owned_vehicle_history(clients):
+    owner, outsider = clients
+    vehicle = create_vehicle(owner, "INTAKE-CALENDAR")
+    wrong_vehicle = create_vehicle(owner, "INTAKE-OTHER")
+    start = datetime.now(timezone.utc) + timedelta(hours=1)
+    appointment_data = {
+        "vehicle_id": vehicle, "scheduled_start": start.isoformat(),
+        "scheduled_end": (start + timedelta(hours=1)).isoformat(),
+        "service_type": "Periyodik bakım", "customer_complaint": "Yağ değişimi isteniyor",
+    }
+    reminder = checked(owner.post("/api/maintenance-reminders", json={
+        "vehicle_id": vehicle, "title": "Önceki bakım", "due_mileage": 75_000,
+    }), 201)
+    checked(owner.patch(f"/api/maintenance-reminders/{reminder['id']}", json={
+        "status": "completed", "completed_mileage": 76_000,
+    }))
+    technician = checked(owner.post("/api/technicians", json={"full_name": "Test Ustası"}), 201)
+    appointment = checked(owner.post("/api/appointments", json={
+        **appointment_data, "technician_id": technician["id"], "status": "confirmed",
+    }), 201)
+    endpoint = f"/api/appointments/{appointment['id']}/intake"
+    payload = {
+        "vehicle_id": vehicle, "customer_complaint": "Yağ değişimi ve fren kontrolü",
+        "client_request_id": str(uuid4()), "status": "inspection", "mileage": 76_300,
+    }
+    context = checked(owner.get("/api/appointments/intake"))
+    assert [item["id"] for item in context["appointments"]] == [appointment["id"]]
+    assert context["histories"][0]["last_maintenance"]["mileage"] == 76_000
+    assert context["histories"][0]["vehicle"]["mileage"] == 76_000
+    assert context["histories"][0]["open_orders"] == []
+    assert checked(outsider.get("/api/appointments/intake"))["appointments"] == []
+    assert outsider.post(endpoint, json=payload).status_code == 404
+    assert owner.post(endpoint, json={**payload, "vehicle_id": wrong_vehicle}).status_code == 422
+    assert checked(owner.get("/api/work-orders")) == []
+
+    result = checked(owner.post(endpoint, json=payload))
+    assert result["already_linked"] is False and result["order"]["technician_id"] == technician["id"]
+    assert checked(owner.post(endpoint, json=payload)) == result
+    assert owner.post(endpoint, json={**payload, "mileage": 76_400}).status_code == 409
+    second_device = checked(owner.post(endpoint, json={
+        **payload, "client_request_id": str(uuid4()), "customer_complaint": "İkinci cihaz",
+    }))
+    assert second_device == {"order": result["order"], "already_linked": True}
+    assert [row["id"] for row in checked(owner.get("/api/work-orders"))] == [result["order"]["id"]]
+    history = checked(owner.get(f"/api/vehicles/{vehicle}/intake-history"))
+    assert [row["id"] for row in history["open_orders"]] == [result["order"]["id"]]
+    assert outsider.get(f"/api/vehicles/{vehicle}/intake-history").status_code == 404
+    [linked] = checked(owner.get(f"/api/appointments/intake?appointment_id={appointment['id']}"))["appointments"]
+    assert (linked["status"], linked["work_order_id"]) == ("checked_in", result["order"]["id"])
+
+    cancelled = checked(owner.post("/api/appointments", json={**appointment_data, "status": "cancelled"}), 201)
+    assert owner.post(f"/api/appointments/{cancelled['id']}/intake", json={
+        **payload, "client_request_id": str(uuid4()),
+    }).status_code == 422
+    existing = checked(owner.post("/api/appointments", json={
+        **appointment_data, "work_order_id": result["order"]["id"],
+    }), 201)
+    assert checked(owner.post(f"/api/appointments/{existing['id']}/intake", json={
+        **payload, "client_request_id": str(uuid4()),
+    })) == second_device
+
+
+def test_appointment_intake_uses_current_schedule_and_preserves_staff_roles(clients):
+    owner, colleague = clients
+    vehicle = create_vehicle(owner, "INTAKE-TEAM")
+    technician = checked(owner.post("/api/technicians", json={"full_name": "Atanan Usta"}), 201)
+    start = datetime.now(timezone.utc) + timedelta(days=2)
+    appointment = checked(owner.post("/api/appointments", json={
+        "vehicle_id": vehicle, "scheduled_start": start.isoformat(),
+        "scheduled_end": (start + timedelta(hours=1)).isoformat(),
+        "service_type": "Kontrol", "customer_complaint": "Ses geliyor",
+    }), 201)
+    endpoint = f"/api/appointments/{appointment['id']}/intake"
+    _, invite = create_invite(owner, "shop2@example.com", "advisor")
+    checked(colleague.post("/api/team/accept", json=invite))
+    payload = {
+        "vehicle_id": vehicle, "customer_complaint": "Ses geliyor", "status": "inspection",
+        "client_request_id": str(uuid4()),
+    }
+    assert colleague.post(endpoint, json={**payload, "diagnosis": "Danışman teknik sonuç giremez"}).status_code == 403
+    checked(owner.patch(f"/api/appointments/{appointment['id']}", json={"technician_id": technician["id"]}))
+    saved = checked(colleague.post(endpoint, json=payload))
+    assert saved["order"]["technician_id"] == technician["id"]
+    member = checked(owner.get("/api/team/members"))[0]
+    checked(owner.patch(f"/api/team/members/{member['id']}", json={"role": "mechanic"}), 204)
+    assert colleague.get("/api/appointments/intake").status_code == 403
+    assert colleague.post(endpoint, json=payload).status_code == 403
+    assert checked(colleague.get(f"/api/vehicles/{vehicle}/intake-history"))["last_maintenance"] is None
 
 
 def test_normalizes_valid_interval_to_utc():

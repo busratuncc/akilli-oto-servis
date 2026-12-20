@@ -32,7 +32,7 @@ import { formatDate, orderCode, vehicleSearchKey, WORK_ORDER_STATUSES } from "..
 import { api, ApiError, errorText } from "../api";
 import type { Vehicle, WorkOrder } from "../api";
 import { useAppearance } from "../appearance";
-import { intakeDraftMessages } from "../intakeDraftMessages";
+import { appointmentIntakeMessages, intakeDraftMessages } from "../intakeDraftMessages";
 import { intakeStore } from "../offlineIntake";
 import { useSession } from "../session";
 import {
@@ -65,6 +65,7 @@ export default function Workshop() {
   const [error, setError] = useState("");
   const loadAgain = useRef<(() => void) | null>(null);
   const session = account?.session;
+  const canSchedule = Boolean(account && canOpenPage(account.user.role, "/appointments"));
   const userId = account?.user.id;
   const workshopId = account?.user.workshop_id ?? null;
   const intake = useMemo(() => userId ? intakeStore({ id: userId, workshop_id: workshopId }) : null, [userId, workshopId]);
@@ -83,6 +84,12 @@ export default function Workshop() {
         }
         return rows;
       });
+      if (canSchedule && intake) {
+        const fetchedAt = new Date().toISOString();
+        void api.intakeSchedule(session).then((data) => {
+          if (active && requestId === latest) intake.cacheSchedule(data, fetchedAt);
+        }).catch(() => { /* Opening appointment intake can retry the refresh. */ });
+      }
       Promise.all([availableVehicles, api.orders(session), api.dashboard(session)]).then(([vehicles, orders, summary]) => {
         if (active && requestId === latest) setRecords({ vehicles, orders, summary });
       }).catch(async (requestError) => {
@@ -99,7 +106,7 @@ export default function Workshop() {
     loadAgain.current = load;
     load();
     return () => { active = false; loadAgain.current = null; };
-  }, [session, invalidate, intake]));
+  }, [session, invalidate, intake, canSchedule]));
 
   async function logout() {
     if (busy) return;
@@ -180,6 +187,9 @@ export default function Workshop() {
     {!records && section === "/" && <Button icon={Plus} label={t("orders.new")} onPress={() => router.push("/new-order")} />}
     {section === "/" && <Button icon={FolderOpen} label={intakeDraftMessages[language].title} secondary
       onPress={() => router.push("/intake-drafts")} />}
+    {section === "/" && canSchedule &&
+      <Button icon={CalendarDays} label={appointmentIntakeMessages[language].title} secondary
+        onPress={() => router.push("/appointment-intake")} />}
     {summary && section === "/" && <>
       <NavyPanel variant="welcome">
         <View style={{ gap: 7 }}>
@@ -243,6 +253,9 @@ export default function Workshop() {
         <Button icon={Plus} label={t("orders.new")} onPress={() => router.push("/new-order")} />
         <Button icon={FolderOpen} label={intakeDraftMessages[language].title} secondary
           onPress={() => router.push("/intake-drafts")} />
+        {canSchedule &&
+          <Button icon={CalendarDays} label={appointmentIntakeMessages[language].title} secondary
+            onPress={() => router.push("/appointment-intake")} />}
       </Heading>
       {records && <Card>
         <View><Kicker>{t("orders.records", { count: orders.length })}</Kicker><Title small>{t("orders.serviceOrders")}</Title></View>

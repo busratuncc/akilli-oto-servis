@@ -1,9 +1,9 @@
 import { Directory, File, Paths } from "expo-file-system";
 
 import { sessionStorageKey } from "./api";
-import type { AuthUser, Vehicle, WorkOrderDraft } from "./api";
+import type { AuthUser, IntakeAppointment, IntakeHistory, IntakeSchedule, IntakeVehicle, Vehicle, WorkOrderDraft } from "./api";
 
-export type IntakeVehicle = Pick<Vehicle, "id" | "anonymous_code" | "brand" | "model" | "mileage">;
+export type { IntakeVehicle };
 export type IntakePhoto = { id: string; uploaded?: true };
 export const emptyIntakeFields = {
   complaint: "", mileage: "", symptoms: "", obd: "", diagnosis: "", actions: "", result: "",
@@ -15,6 +15,8 @@ export type IntakeDraft = {
   status: WorkOrderDraft["status"];
   approved: boolean;
   photos: [IntakePhoto | null, IntakePhoto | null];
+  appointment?: Pick<IntakeAppointment, "id" | "scheduled_start" | "service_type">;
+  existingOrderId?: string;
   pending?: { payload: WorkOrderDraft; orderId?: string };
 };
 
@@ -29,6 +31,7 @@ export function emptyIntake(vehicle: IntakeVehicle | null = null): IntakeDraft {
 }
 
 type Manifest<T> = { revision: number; value: T };
+export type IntakeSnapshot<T> = { fetchedAt: string; value: T };
 
 // Rename a complete file into the inactive slot. A killed app leaves the last committed slot intact.
 function journal<T>(directory: Directory, name: string) {
@@ -56,6 +59,11 @@ export function intakeStore(user: Pick<AuthUser, "id" | "workshop_id">) {
   const directory = new Directory(Paths.document, "intake", sessionStorageKey, user.id, user.workshop_id ?? user.id);
   const draft = journal<SavedIntakes | IntakeDraft | null>(directory, "draft");
   const vehicles = journal<IntakeVehicle[]>(directory, "vehicles");
+  const schedule = journal<IntakeSnapshot<IntakeSchedule>>(directory, "appointments");
+  function keyedSnapshot<T>(prefix: string, id: string) {
+    if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) throw new Error("Invalid record ID");
+    return journal<IntakeSnapshot<T>>(directory, `${prefix}-${id}`);
+  }
   function allDrafts(): Record<string, SavedIntake> {
     const saved = draft.read();
     if (!saved) return {};
@@ -86,6 +94,27 @@ export function intakeStore(user: Pick<AuthUser, "id" | "workshop_id">) {
       },
     },
     vehicles,
+    schedule,
+    appointment: (id: string) => keyedSnapshot<IntakeSchedule>("appointment", id),
+    readHistory(id: string) {
+      const direct = keyedSnapshot<IntakeHistory>("history", id).read();
+      const cached = schedule.read();
+      const scheduled = cached?.value.histories.find((entry) => entry.vehicle.id === id);
+      return cached && scheduled && (!direct || cached.fetchedAt > direct.fetchedAt)
+        ? { value: scheduled, fetchedAt: cached.fetchedAt } : direct;
+    },
+    cacheHistory(value: IntakeHistory, fetchedAt: string) {
+      const history = keyedSnapshot<IntakeHistory>("history", value.vehicle.id);
+      const previous = history.read();
+      if (!previous || previous.fetchedAt <= fetchedAt) history.write({ value, fetchedAt });
+    },
+    cacheSchedule(value: IntakeSchedule, fetchedAt: string) {
+      const latest = schedule.read();
+      if (latest && latest.fetchedAt > fetchedAt) return latest;
+      const snapshot = { value, fetchedAt };
+      schedule.write(snapshot);
+      return snapshot;
+    },
     cacheVehicles(rows: Vehicle[]) {
       const active = rows.filter((row) => !row.archived_at).map(({ id, anonymous_code, brand, model, mileage }) =>
         ({ id, anonymous_code, brand, model, mileage }));

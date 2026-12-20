@@ -8,6 +8,43 @@ from app import finance, models, schemas
 from app.date_range import DateRange
 
 
+def intake_summaries(
+    db: Session, vehicles: list[models.Vehicle], *, include_maintenance: bool,
+) -> list[schemas.IntakeVehicleHistory]:
+    histories = {
+        vehicle.id: schemas.IntakeVehicleHistory(
+            vehicle=schemas.IntakeVehicle.model_validate(vehicle), last_maintenance=None, open_orders=[],
+        )
+        for vehicle in vehicles
+    }
+    if not histories:
+        return []
+    order = models.WorkOrder
+    rows = db.execute(
+        select(order.vehicle_id, order.id, order.status, order.customer_complaint, order.created_at)
+        .where(order.vehicle_id.in_(histories), order.status.not_in(("completed", "cancelled")))
+        .order_by(order.created_at.desc(), order.id)
+    )
+    for row in rows:
+        histories[row.vehicle_id].open_orders.append(schemas.IntakeOpenOrder.model_validate(row))
+
+    if include_maintenance:
+        reminder = models.MaintenanceReminder
+        latest = select(
+            reminder.vehicle_id, reminder.title, reminder.completed_at, reminder.completed_mileage,
+            func.row_number().over(
+                partition_by=reminder.vehicle_id, order_by=(reminder.completed_at.desc(), reminder.id),
+            ).label("position"),
+        ).where(
+            reminder.vehicle_id.in_(histories), reminder.status == "completed", reminder.completed_at.is_not(None),
+        ).subquery()
+        for row in db.execute(select(latest).where(latest.c.position == 1)):
+            histories[row.vehicle_id].last_maintenance = schemas.IntakeMaintenance(
+                title=row.title, completed_at=row.completed_at, mileage=row.completed_mileage,
+            )
+    return list(histories.values())
+
+
 def read(
     db: Session, vehicle: schemas.VehicleRead, owner_id: UUID, *,
     include_administration: bool, date_range: DateRange,

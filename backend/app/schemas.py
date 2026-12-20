@@ -1273,6 +1273,59 @@ class VehicleHistoryRead(BaseModel):
     invoices: list[VehicleHistoryInvoice] | None
 
 
+class IntakeVehicle(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    anonymous_code: str
+    brand: str
+    model: str
+    mileage: int | None
+
+
+class IntakeMaintenance(BaseModel):
+    title: str
+    completed_at: UtcTimestamp
+    mileage: int | None
+
+
+class IntakeOpenOrder(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    status: WorkOrderStatus
+    customer_complaint: str
+    created_at: UtcTimestamp
+
+
+class IntakeVehicleHistory(BaseModel):
+    vehicle: IntakeVehicle
+    last_maintenance: IntakeMaintenance | None
+    open_orders: list[IntakeOpenOrder]
+
+
+class IntakeAppointment(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    vehicle_id: uuid.UUID
+    work_order_id: uuid.UUID | None
+    scheduled_start: UtcTimestamp
+    service_type: str
+    customer_complaint: str
+    status: AppointmentStatus
+
+
+class AppointmentIntakeContext(BaseModel):
+    appointments: list[IntakeAppointment]
+    histories: list[IntakeVehicleHistory]
+
+
+class AppointmentIntakeResult(BaseModel):
+    order: WorkOrderRead
+    already_linked: bool = False
+
+
 class FinanceSummary(BaseModel):
     invoiced_total: Decimal
     collected_total: Decimal

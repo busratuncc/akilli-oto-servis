@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { api, appointmentConflictSlots } from "../api";
+import { hasMobilePanel, sendToMobilePanel } from "../mobilePanel";
 import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { AppointmentSlotSuggestions } from "../components/AppointmentSlotSuggestions";
 import { useI18n } from "../i18n";
@@ -569,6 +570,11 @@ export function AppointmentsPage({ vehicles, orders, notify, reportError }: Prop
                 </button>
                 <span>{vehicleLabel(item.vehicle_id)}</span>
                 {item.assigned_technician && <small><UserCog size={12} /> {item.assigned_technician}</small>}
+                {hasMobilePanel() && (item.work_order_id || !["completed", "cancelled", "no_show"].includes(item.status)) &&
+                  <button type="button" className="ghost-button" onClick={() => {
+                    sendToMobilePanel({ kind: "appointment-intake", appointmentId: item.id });
+                  }}>{language === "tr" ? (item.work_order_id ? "İş emrini aç" : "Aracı kabul et")
+                    : (item.work_order_id ? "Open work order" : "Check in vehicle")}</button>}
                 <select aria-label={t("schedule.status")} value={item.status} onChange={(event) => void updateAppointmentStatus(item.id, event.target.value as AppointmentStatus)}>{appointmentStatuses.map((status) => <option key={status} value={status}>{t(`schedule.status.${status}`)}</option>)}</select>
               </article>)}</div>
             </div>;

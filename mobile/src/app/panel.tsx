@@ -94,7 +94,7 @@ export default function WorkshopPanel() {
 
   function receiveMessage({ nativeEvent }: WebViewMessageEvent) {
     if (getUrl(nativeEvent.url)?.origin !== siteUrl) return;
-    let message: { kind?: string; url?: unknown } | null;
+    let message: { kind?: string; url?: unknown; appointmentId?: unknown } | null;
     try { message = JSON.parse(nativeEvent.data); } catch { return; }
     if (message?.kind === "logout" && session) {
       void api.me(session).catch((error: unknown) => {
@@ -104,6 +104,10 @@ export default function WorkshopPanel() {
     if (message?.kind === "download" && typeof message.url === "string") {
       const url = getUrl(message.url);
       if (url) void saveReport(url);
+    }
+    if (message?.kind === "appointment-intake" && page === "/appointments" && valid
+      && typeof message.appointmentId === "string" && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(message.appointmentId)) {
+      router.push({ pathname: "/appointment-intake", params: { appointmentId: message.appointmentId } });
     }
   }
 

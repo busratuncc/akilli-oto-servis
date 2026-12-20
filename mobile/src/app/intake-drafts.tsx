@@ -6,7 +6,7 @@ import { Alert, View } from "react-native";
 
 import { formatDate } from "../../../frontend/src/utils";
 import { useAppearance } from "../appearance";
-import { intakeDraftMessages } from "../intakeDraftMessages";
+import { appointmentIntakeMessages, intakeDraftMessages } from "../intakeDraftMessages";
 import { intakeStore } from "../offlineIntake";
 import type { SavedIntake } from "../offlineIntake";
 import { useSession } from "../session";
@@ -16,6 +16,7 @@ export default function IntakeDrafts() {
   const { account } = useSession();
   const { language, t } = useAppearance();
   const copy = intakeDraftMessages[language];
+  const appointmentCopy = appointmentIntakeMessages[language];
   const [rows, setRows] = useState<[string, SavedIntake][]>();
   const [error, setError] = useState("");
   const userId = account?.user.id;
@@ -66,6 +67,8 @@ export default function IntakeDrafts() {
         <View style={{ gap: 4 }}>
           <Kicker>{draft.pending ? copy.pending : copy.saved}</Kicker>
           <Title small>{vehicle ? `${vehicle.anonymous_code} · ${vehicle.brand} ${vehicle.model}` : t("orders.selectVehicle")}</Title>
+          {draft.appointment && <Copy small>{appointmentCopy.source} · {draft.appointment.service_type}</Copy>}
+          {draft.existingOrderId && <Copy small>{appointmentCopy.linked}</Copy>}
           {Boolean(draft.values.complaint.trim()) && <Copy>{draft.values.complaint}</Copy>}
           <Copy small>{[
             draft.savedAt && formatDate(draft.savedAt, language, "Europe/Istanbul"),

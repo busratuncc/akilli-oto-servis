@@ -4,7 +4,7 @@ import { ActivityIndicator, StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppearanceProvider, useAppearance } from "../appearance";
-import { intakeDraftMessages } from "../intakeDraftMessages";
+import { appointmentIntakeMessages, intakeDraftMessages } from "../intakeDraftMessages";
 import { SessionProvider, useSession } from "../session";
 import { Button, Center, Notice } from "../ui";
 
@@ -38,6 +38,7 @@ function AppStack() {
           <Stack.Screen name="new-vehicle" options={{ title: t("vehicles.add") }} />
           <Stack.Screen name="new-order" options={{ title: t("orders.new") }} />
           <Stack.Screen name="intake-drafts" options={{ title: intakeDraftMessages[language].title }} />
+          <Stack.Screen name="appointment-intake" options={{ title: appointmentIntakeMessages[language].title }} />
           <Stack.Screen name="orders/[id]" options={{ title: t("orders.title") }} />
           <Stack.Screen name="estimate-payment" options={({ route }) => ({
             title: t((route.params as { action?: string } | undefined)?.action === "refund" ? "extra.cancelRefund" : "estimate.recordDeposit"),
