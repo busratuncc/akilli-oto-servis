@@ -39,7 +39,7 @@ ReminderDueState = Literal["overdue", "due_soon", "upcoming", "completed", "dism
 InspectionStatus = Literal["draft", "in_progress", "completed"]
 InspectionCondition = Literal["not_checked", "good", "attention", "critical"]
 Language = Literal["tr", "en"]
-AccountPassword = Annotated[SecretStr, Field(min_length=15, max_length=128)]
+AccountPassword = Annotated[SecretStr, Field(min_length=8, max_length=128)]
 
 
 class RegistrationRequest(BaseModel):
@@ -78,6 +78,16 @@ class OTPRequest(BaseModel):
 
 class OTPVerify(OTPRequest):
     code: str = Field(pattern=r"^\d{6}$")
+
+
+class PasswordResetRequest(BaseModel):
+    email: EmailStr
+    language: Language = "tr"
+
+
+class PasswordResetConfirm(PasswordResetRequest):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+    password: AccountPassword
 
 
 StaffRole = Literal["mechanic", "advisor"]

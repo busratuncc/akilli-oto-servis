@@ -8,7 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,6 +31,8 @@ PUBLIC_API_PATHS = {
     f"{settings.api_prefix}/auth/register",
     f"{settings.api_prefix}/auth/request-otp",
     f"{settings.api_prefix}/auth/verify",
+    f"{settings.api_prefix}/auth/password-reset/request",
+    f"{settings.api_prefix}/auth/password-reset/confirm",
 }
 PUBLIC_API_PREFIXES = (f"{settings.api_prefix}/public/estimates/",)
 MOBILE_WEB_SESSION_PATH = f"{settings.api_prefix}/auth/mobile-web"
@@ -1109,6 +1111,35 @@ def verify_login_otp(
 
     set_auth_cookie(response, token)
     return auth.account_response(db, user)
+
+
+@app.post(f"{settings.api_prefix}/auth/password-reset/request", status_code=status.HTTP_202_ACCEPTED)
+def request_password_reset(
+    payload: schemas.PasswordResetRequest,
+    background: BackgroundTasks,
+) -> dict[str, str]:
+    background.add_task(auth.send_password_reset_email, str(payload.email), payload.language)
+    return {
+        "message": (
+            "If the address is registered, a reset code will be sent."
+            if payload.language == "en" else "Adres kayıtlıysa parola sıfırlama kodu gönderilecek."
+        ),
+    }
+
+
+@app.post(f"{settings.api_prefix}/auth/password-reset/confirm", status_code=status.HTTP_204_NO_CONTENT)
+def confirm_password_reset(
+    payload: schemas.PasswordResetConfirm,
+    db: Session = Depends(get_db),
+) -> None:
+    try:
+        auth.reset_password(db, str(payload.email), payload.code, payload.password.get_secret_value())
+    except auth.OTPInvalidError as exc:
+        detail = "Invalid or expired code" if payload.language == "en" else str(exc)
+        raise HTTPException(status_code=400, detail=detail) from exc
+    except auth.InvalidPasswordError as exc:
+        detail = "The review account requires at least 15 characters" if payload.language == "en" else str(exc)
+        raise HTTPException(status_code=400, detail=detail) from exc
 
 
 def set_auth_cookie(response: Response, token: str) -> None:

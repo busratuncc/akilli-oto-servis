@@ -146,6 +146,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email, password, code, language }),
     }),
+  requestPasswordReset: (email: string, language: "tr" | "en") =>
+    request<{ message: string }>("/auth/password-reset/request", {
+      method: "POST",
+      body: JSON.stringify({ email, language }),
+    }),
+  confirmPasswordReset: (email: string, password: string, code: string, language: "tr" | "en") =>
+    request<void>("/auth/password-reset/confirm", {
+      method: "POST",
+      body: JSON.stringify({ email, password, code, language }),
+    }),
   me: () => request<AuthResponse>("/auth/me"),
   teamMembers: () => request<TeamMember[]>("/team/members"),
   teamInvitations: () => request<TeamInvite[]>("/team/invitations"),

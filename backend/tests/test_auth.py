@@ -34,6 +34,46 @@ def test_session_token_is_hashed_before_storage() -> None:
     assert auth._token_hash(token) == auth._token_hash(token)
 
 
+def test_password_reset_uses_a_separate_email_code_and_revokes_sessions(clients, monkeypatch) -> None:
+    client, _ = clients
+    monkeypatch.setattr(auth, "SessionLocal", main.SessionLocal)
+    email = "shop1@example.com"
+    credentials = {"email": email, "password": PASSWORD, "language": "tr"}
+    with main.SessionLocal.begin() as db:
+        user = db.scalar(select(models.User).where(models.User.email == email))
+        user.password_hash = auth.hash_password(PASSWORD)
+
+    monkeypatch.setattr(auth.settings, "local_auth_enabled", False)
+    codes = iter([120111, 120222, 120333])
+    monkeypatch.setattr(auth.secrets, "randbelow", lambda _limit: next(codes))
+    delivered = []
+    monkeypatch.setattr(auth, "_send_otp_email", lambda _email, code, _lang, **options:
+                        delivered.append((options.get("purpose", auth.LOGIN_CODE), code)))
+    request = "/api/auth/password-reset/request"
+    confirm = "/api/auth/password-reset/confirm"
+    login = "/api/auth/request-otp"
+    assert client.post(login, json=credentials).status_code == 202
+    known = client.post(request, json={"email": email})
+    assert known.status_code == 202
+    assert known.json() == client.post(request, json={"email": "unknown@example.com"}).json()
+    assert known.json() == client.post(request, json={"email": email}).json()
+    assert delivered == [(auth.LOGIN_CODE, "120111"), (auth.PASSWORD_RESET_CODE, "120222")]
+    assert client.post("/api/auth/verify", json={**credentials, "code": "120222"}).status_code == 401
+    assert client.post(confirm, json={"email": email, "code": "120111", "password": "Secured8"}).status_code == 400
+    reset = {"email": email, "code": "120222", "password": "Secured8"}
+    assert client.post(confirm, json={**reset, "password": "Short07"}).status_code == 422
+    assert client.post(confirm, json=reset).status_code == 204
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.post(confirm, json=reset).status_code == 400
+    assert client.post(login, json=credentials).status_code == 401
+    with main.SessionLocal.begin() as db:
+        login_challenge = auth._latest_challenge(db, email, auth.LOGIN_CODE)
+        login_challenge.created_at -= timedelta(minutes=5)
+    new_credentials = {**credentials, "password": reset["password"]}
+    assert client.post(login, json=new_credentials).status_code == 202
+    assert client.post("/api/auth/verify", json={**new_credentials, "code": "120333"}).status_code == 200
+
+
 def test_mobile_panel_uses_the_native_session_without_allowing_an_external_redirect(clients) -> None:
     native, browser = clients
     token = native.cookies.get(main.settings.auth_cookie_name)
@@ -198,9 +238,9 @@ def test_registration_password_and_local_code_are_both_required(clients, monkeyp
         "phone_country_code": "+90", "phone_number": "5559991122",
         "privacy_accepted": True, "terms_accepted": True,
     }
-    rejected = client.post("/api/auth/register", json={**registration, "password": "secret-short"})
+    rejected = client.post("/api/auth/register", json={**registration, "password": "secret7"})
     assert rejected.status_code == 422
-    assert "secret-short" not in rejected.text
+    assert "secret7" not in rejected.text
     created = client.post("/api/auth/register", json=registration)
     assert created.status_code == 201, created.text
     assert "password_hash" not in created.json()["user"]

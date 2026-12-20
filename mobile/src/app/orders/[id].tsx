@@ -60,7 +60,9 @@ export default function OrderDetails() {
     setError("");
     try {
       if (fromCamera && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
-        setError("Fotoğraf çekmek için telefon ayarlarından kamera izni ver.");
+        setError(language === "tr"
+          ? "Fotoğraf çekmek için kamera izni ver veya galeriden bir fotoğraf seç."
+          : "Allow camera access to take a photo, or choose a photo from your gallery.");
         return;
       }
       const options: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], exif: false };
@@ -68,7 +70,10 @@ export default function OrderDetails() {
         await ImagePicker.launchImageLibraryAsync(options);
       if (!selection.canceled) setPending(selection.assets[0]);
     } catch {
-      setError("Fotoğraf açılamadı. Kamerayı veya galeriyi tekrar dene.");
+      setError(fromCamera
+        ? (language === "tr" ? "Kamera açılamadı. Galeriden bir fotoğraf seçebilirsin."
+          : "Could not open the camera. You can choose a photo from your gallery.")
+        : (language === "tr" ? "Galeri açılamadı. Tekrar dene." : "Could not open the gallery. Try again."));
     } finally {
       running.current = false;
       setBusy(false);

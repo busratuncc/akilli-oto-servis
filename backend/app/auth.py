@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import math
 import secrets
 import smtplib
@@ -8,12 +9,17 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app import access, models, schemas
 from app.config import settings
+from app.database import SessionLocal
+
+logger = logging.getLogger(__name__)
+LOGIN_CODE = "login"
+PASSWORD_RESET_CODE = "password_reset"
 
 
 class OTPError(RuntimeError):
@@ -182,27 +188,28 @@ def register_user(db: Session, payload: schemas.RegistrationRequest) -> models.U
     return user
 
 
-def _send_otp_email(email: str, code: str, language: str) -> None:
+def _send_otp_email(email: str, code: str, language: str, *, purpose: str = LOGIN_CODE) -> None:
     message = EmailMessage()
     message["From"] = settings.mail_from
     message["To"] = email
+    is_reset = purpose == PASSWORD_RESET_CODE
     if language == "en":
-        message["Subject"] = "Your Smart Auto Service login code"
+        heading = "Your password reset code" if is_reset else "Your login code"
+        message["Subject"] = "Smart Auto Service password reset code" if is_reset else "Your Smart Auto Service login code"
         plain = (
-            f"Your one-time login code is: {code}\n\n"
+            f"{heading}: {code}\n\n"
             f"This code expires in {settings.otp_expiry_minutes} minutes. "
             "If you did not request it, you can ignore this email."
         )
-        heading = "Your login code"
         expiry = f"Valid for {settings.otp_expiry_minutes} minutes"
     else:
-        message["Subject"] = "Akıllı Oto Servis giriş kodunuz"
+        heading = "Parola sıfırlama kodunuz" if is_reset else "Giriş kodunuz"
+        message["Subject"] = "Akıllı Oto Servis parola sıfırlama kodunuz" if is_reset else "Akıllı Oto Servis giriş kodunuz"
         plain = (
-            f"Tek kullanımlık giriş kodunuz: {code}\n\n"
+            f"{heading}: {code}\n\n"
             f"Bu kod {settings.otp_expiry_minutes} dakika geçerlidir. "
             "Bu isteği siz yapmadıysanız e-postayı yok sayabilirsiniz."
         )
-        heading = "Giriş kodunuz"
         expiry = f"{settings.otp_expiry_minutes} dakika geçerlidir"
 
     message.set_content(plain)
@@ -262,12 +269,27 @@ def request_otp(db: Session, email: str, password: str, language: str) -> bool:
     if settings.local_auth_enabled:
         return needs_password_setup
 
-    latest = db.scalar(
-        select(models.OTPChallenge)
-        .where(models.OTPChallenge.email == normalized)
-        .order_by(models.OTPChallenge.created_at.desc())
-        .limit(1)
-    )
+    challenge, code = _issue_challenge(db, normalized, language, now, LOGIN_CODE)
+    try:
+        _send_otp_email(normalized, code, language)
+    except Exception:
+        db.delete(challenge)
+        db.commit()
+        raise
+    return needs_password_setup
+
+
+def _latest_challenge(db: Session, email: str, purpose: str) -> models.OTPChallenge | None:
+    return db.scalar(select(models.OTPChallenge).where(
+        models.OTPChallenge.email == email,
+        models.OTPChallenge.purpose == purpose,
+    ).order_by(models.OTPChallenge.created_at.desc()).limit(1))
+
+
+def _issue_challenge(
+    db: Session, email: str, language: str, now: datetime, purpose: str,
+) -> tuple[models.OTPChallenge, str]:
+    latest = _latest_challenge(db, email, purpose)
     if latest and latest.created_at:
         elapsed = (now - schemas.to_utc(latest.created_at)).total_seconds()
         if elapsed < settings.otp_request_interval_seconds:
@@ -279,21 +301,72 @@ def request_otp(db: Session, email: str, password: str, language: str) -> bool:
     challenge_id = uuid.uuid4()
     challenge = models.OTPChallenge(
         id=challenge_id,
-        email=normalized,
-        code_hash=_otp_hash(challenge_id, normalized, code),
+        email=email,
+        code_hash=_otp_hash(challenge_id, email, code),
         language=language,
+        purpose=purpose,
+        created_at=now,
         expires_at=now + timedelta(minutes=settings.otp_expiry_minutes),
     )
     db.add(challenge)
     db.commit()
 
-    try:
-        _send_otp_email(normalized, code, language)
-    except Exception:
-        db.delete(challenge)
+    return challenge, code
+
+
+def _consume_challenge(db: Session, email: str, code: str, now: datetime, purpose: str) -> None:
+    challenge = _latest_challenge(db, email, purpose)
+    if (
+        challenge is None or challenge.consumed_at is not None
+        or schemas.to_utc(challenge.expires_at) <= now
+        or challenge.attempts >= settings.otp_max_attempts
+    ):
+        raise OTPInvalidError("Kod geçersiz veya süresi dolmuş")
+    if not hmac.compare_digest(challenge.code_hash, _otp_hash(challenge.id, email, code)):
+        challenge.attempts += 1
         db.commit()
-        raise
-    return needs_password_setup
+        raise OTPInvalidError("Kod geçersiz veya süresi dolmuş")
+    challenge.consumed_at = now
+
+
+def send_password_reset_email(email: str, language: str) -> None:
+    normalized = normalize_email(email)
+    with SessionLocal() as db:
+        user = db.scalar(select(models.User).where(models.User.email == normalized).with_for_update(key_share=True))
+        if not is_registered(user):
+            return
+        try:
+            _, code = _issue_challenge(db, normalized, language, datetime.now(timezone.utc), PASSWORD_RESET_CODE)
+        except OTPRateLimitError:
+            return
+
+    try:
+        _send_otp_email(normalized, code, language, purpose=PASSWORD_RESET_CODE)
+    except (OSError, smtplib.SMTPException):
+        logger.warning("Password reset email delivery failed")
+
+
+def reset_password(db: Session, email: str, code: str, password: str) -> None:
+    normalized = normalize_email(email)
+    user = db.scalar(select(models.User).where(models.User.email == normalized).with_for_update(key_share=True))
+    if not is_registered(user):
+        raise OTPInvalidError("Kod geçersiz veya süresi dolmuş")
+    assert user is not None
+
+    now = datetime.now(timezone.utc)
+    _consume_challenge(db, normalized, code, now, PASSWORD_RESET_CODE)
+    if user.id == settings.play_review_account_id and len(password) < 15:
+        raise InvalidPasswordError("İnceleme hesabının parolası en az 15 karakter olmalıdır")
+    user.password_hash = hash_password(password)
+    user.password_failed_attempts = 0
+    user.password_retry_after = None
+    db.execute(update(models.OTPChallenge).where(
+        models.OTPChallenge.email == normalized,
+        models.OTPChallenge.consumed_at.is_(None),
+    ).values(consumed_at=now))
+    db.execute(delete(models.AuthSession).where(models.AuthSession.user_id == user.id))
+    add_audit_event(db, user.id, "auth.password_reset", entity_type="user", entity_id=user.id)
+    db.commit()
 
 
 def verify_otp(db: Session, email: str, password: str, code: str, language: str) -> tuple[models.User, str]:
@@ -310,23 +383,7 @@ def verify_otp(db: Session, email: str, password: str, code: str, language: str)
         if not hmac.compare_digest(code, settings.local_login_code):
             raise OTPInvalidError("Yerel giriş kodu geçersiz")
     else:
-        challenge = db.scalar(
-            select(models.OTPChallenge)
-            .where(models.OTPChallenge.email == normalized)
-            .order_by(models.OTPChallenge.created_at.desc())
-            .limit(1)
-        )
-        if (
-            challenge is None or challenge.consumed_at is not None
-            or schemas.to_utc(challenge.expires_at) <= now
-            or challenge.attempts >= settings.otp_max_attempts
-        ):
-            raise OTPInvalidError("Kod geçersiz veya süresi dolmuş")
-        if not hmac.compare_digest(challenge.code_hash, _otp_hash(challenge.id, normalized, code)):
-            challenge.attempts += 1
-            db.commit()
-            raise OTPInvalidError("Kod geçersiz veya süresi dolmuş")
-        challenge.consumed_at = now
+        _consume_challenge(db, normalized, code, now, LOGIN_CODE)
     if user.password_hash is None:
         user.password_hash = hash_password(password)
     user.password_failed_attempts = 0

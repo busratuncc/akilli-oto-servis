@@ -141,6 +141,10 @@ export const api = {
     const response = await request("/auth/verify", { method: "POST", json: { email, password, code, language } });
     return { user: (response.data as AuthResponse).user, session: sessionFrom(response.headers) };
   },
+  requestPasswordReset: (email: string, language: "tr" | "en") =>
+    json<{ message: string }>("/auth/password-reset/request", { method: "POST", json: { email, language } }),
+  confirmPasswordReset: (email: string, password: string, code: string, language: "tr" | "en") =>
+    json<void>("/auth/password-reset/confirm", { method: "POST", json: { email, password, code, language } }),
   me: (session: string, timeoutMs?: number) => json<AuthResponse>("/auth/me", { session, timeoutMs }),
   preferences: (session: string, language: "tr" | "en") =>
     json<AuthResponse>("/auth/preferences", { session, method: "PATCH", json: { preferred_language: language } }),

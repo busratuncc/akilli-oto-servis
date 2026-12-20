@@ -17,7 +17,7 @@ import { useAppearance } from "../appearance";
 import { useSession } from "../session";
 import { AppearanceControls, Brand, Button, ChoiceField, Copy, Field, IconButton, Kicker, NavyPanel, Notice, Screen, TintIcon } from "../ui";
 
-type Step = "register" | "login" | "code";
+type Step = "register" | "login" | "code" | "reset" | "reset-code";
 
 function AccountNotices() {
   const { color, t } = useAppearance();
@@ -62,13 +62,20 @@ export default function SignIn() {
   const [registered, setRegistered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [resetMessage, setResetMessage] = useState("");
   const [phoneError, setPhoneError] = useState(false);
   const sending = useRef(false);
 
   const isRegister = step === "register";
   const needsCode = step === "code";
+  const isReset = step === "reset" || step === "reset-code";
+  const confirmsReset = step === "reset-code";
   const displayedEmail = isRegister ? registration.email : email;
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(displayedEmail.trim());
+  const passwordValid = Array.from(password).length >= 8;
+  const canSubmit = needsCode ? code.length === 6 : emailValid && (
+    step === "reset" || (passwordValid && (!confirmsReset || code.length === 6))
+  );
 
   function selectTab(next: Step) {
     if (busy || step === next) return;
@@ -80,12 +87,13 @@ export default function SignIn() {
     setDelivery(undefined);
     setRegistered(false);
     setError("");
+    setResetMessage("");
   }
 
   async function submit() {
-    if (sending.current || (needsCode ? code.length !== 6 : !emailValid || password.length < 15)) return;
+    if (sending.current || !canSubmit) return;
+    if ((isRegister || confirmsReset) && password !== confirmation) return setError(t("auth.passwordMismatch"));
     if (isRegister) {
-      if (password !== confirmation) return setError(t("auth.passwordMismatch"));
       if (!registration.privacy_accepted || !registration.terms_accepted) return setError(t("auth.consentRequired"));
       if (!/^\d{6,15}$/.test(registration.phone_number)) return setPhoneError(true);
     }
@@ -99,6 +107,22 @@ export default function SignIn() {
         return;
       }
       const nextEmail = displayedEmail.trim();
+      if (step === "reset") {
+        const result = await api.requestPasswordReset(nextEmail, language);
+        setEmail(nextEmail);
+        setResetMessage(result.message);
+        setStep("reset-code");
+        return;
+      }
+      if (confirmsReset) {
+        await api.confirmPasswordReset(nextEmail, password, code, language);
+        setPassword("");
+        setConfirmation("");
+        setCode("");
+        setStep("login");
+        setResetMessage(t("auth.resetDone"));
+        return;
+      }
       if (isRegister) {
         await api.register({
           ...registration, full_name: registration.full_name.trim(), workshop_name: registration.workshop_name.trim() || null,
@@ -126,7 +150,9 @@ export default function SignIn() {
   }
 
   const label = needsCode ? t("login.code") : t(isRegister ? "login.email" : "auth.emailLookup");
-  const title = t(needsCode ? "auth.enterCode" : isRegister ? "auth.registerTitle" : "auth.signIn");
+  const title = t(isReset ? "auth.resetTitle" : needsCode ? "auth.enterCode" : isRegister ? "auth.registerTitle" : "auth.signIn");
+  const submitLabel = t(step === "reset" ? "auth.resetSend" : confirmsReset ? "auth.resetConfirm" :
+    needsCode ? "login.verify" : isRegister ? "auth.register" : "auth.continue");
 
   return <Screen login>
     <View style={styles.toolbar}><AppearanceControls /></View>
@@ -155,7 +181,8 @@ export default function SignIn() {
         <View style={{ gap: 6 }}>
           <Kicker>{t(isRegister ? "auth.registerKicker" : delivery?.localCode ? "auth.localCodeTitle" : "login.kicker")}</Kicker>
           <Text accessibilityRole="header" style={[styles.formTitle, { color: color.text }]}>{title}</Text>
-          {!needsCode && <Copy small>{t(isRegister ? "auth.registerSubtitle" : "auth.loginSubtitle")}</Copy>}
+          {!needsCode && <Copy small>{t(step === "reset" ? "auth.resetEmailHelp" : confirmsReset ? "auth.resetCodeHelp" :
+            isRegister ? "auth.registerSubtitle" : "auth.loginSubtitle")}</Copy>}
         </View>
         {isRegister && <>
           <Field label={t("auth.fullName")} placeholder={t("auth.fullNamePlaceholder")} autoComplete="name" maxLength={120}
@@ -173,7 +200,7 @@ export default function SignIn() {
           <Field label={label} value={code} placeholder="000000" maxLength={6} keyboardType="number-pad" editable={!busy}
             autoComplete="one-time-code" style={styles.otp} onChangeText={(value) => setCode(value.replace(/\D/g, ""))}
             returnKeyType="go" onSubmitEditing={() => void submit()} />
-        </> : <Field label={label} placeholder={t("login.emailPlaceholder")} value={displayedEmail} autoComplete="email"
+        </> : !confirmsReset && <Field label={label} placeholder={t("login.emailPlaceholder")} value={displayedEmail} autoComplete="email"
           autoCorrect={false} autoCapitalize="none" keyboardType="email-address" editable={!busy}
           onChangeText={(value) => isRegister ? setRegistration({ ...registration, email: value }) : setEmail(value)} />}
         {isRegister && <View style={{ gap: 5 }}>
@@ -195,10 +222,20 @@ export default function SignIn() {
           </View>
           {phoneError ? <Notice message={t("auth.phoneDigitsOnly")} /> : <Copy small>{t("auth.phoneHelp")}</Copy>}
         </View>}
-        {!needsCode && <PasswordField key={step} label={t("auth.password")} value={password} update={setPassword}
-          busy={busy} registration={isRegister} onSubmit={isRegister ? undefined : () => void submit()} />}
-        {isRegister && <PasswordField label={t("auth.confirmPassword")} value={confirmation} update={setConfirmation} busy={busy} registration />}
-        {!needsCode && <Copy small>{t(isRegister ? "auth.passwordHelp" : "auth.existingPasswordHelp")}</Copy>}
+        {resetMessage !== "" && <Text accessibilityLiveRegion="polite" style={{ color: color.text }}>{resetMessage}</Text>}
+        {confirmsReset && <Field label={t("auth.resetCode")} value={code} placeholder="000000" maxLength={6}
+          keyboardType="number-pad" autoComplete="one-time-code" editable={!busy}
+          onChangeText={(value) => setCode(value.replace(/\D/g, ""))} />}
+        {!needsCode && step !== "reset" && <PasswordField key={step}
+          label={t(confirmsReset ? "auth.resetNewPassword" : "auth.password")} value={password} update={setPassword}
+          busy={busy} registration={isRegister || confirmsReset} onSubmit={step === "login" ? () => void submit() : undefined} />}
+        {(isRegister || confirmsReset) &&
+          <PasswordField label={t("auth.confirmPassword")} value={confirmation} update={setConfirmation} busy={busy} registration />}
+        {(isRegister || confirmsReset) && <Copy small>{t("auth.passwordHelp")}</Copy>}
+        {step === "login" && <>
+          <Copy small>{t("auth.existingPasswordHelp")}</Copy>
+          <Button label={t("auth.forgotPassword")} secondary disabled={busy} onPress={() => selectTab("reset")} />
+        </>}
         {isRegister && <>
           <AccountNotices />
           {([["privacy_accepted", "auth.privacyAccept"], ["terms_accepted", "auth.termsAccept"], ["marketing_consent", "auth.marketingAccept"]] as const)
@@ -210,10 +247,10 @@ export default function SignIn() {
             </Pressable>)}
         </>}
         <Notice message={error} />
-        <Button label={t(needsCode ? "login.verify" : isRegister ? "auth.register" : "auth.continue")} busy={busy}
-          disabled={needsCode ? code.length !== 6 : !emailValid || password.length < 15 || (isRegister && registration.full_name.trim().length < 2)}
+        <Button label={submitLabel} busy={busy}
+          disabled={!canSubmit || (isRegister && registration.full_name.trim().length < 2)}
           onPress={() => void submit()} />
-        {needsCode ? <Button label={t("login.back")} icon={ArrowLeft} secondary disabled={busy} onPress={() => selectTab("login")} /> :
+        {(needsCode || isReset) ? <Button label={t("login.back")} icon={ArrowLeft} secondary disabled={busy} onPress={() => selectTab("login")} /> :
           <Text style={[styles.switch, { color: color.muted }]}>
             {t(isRegister ? "auth.haveAccount" : "auth.noAccount")}{" "}
             <Text accessibilityRole="link" style={{ color: color.accent, fontWeight: "800" }}

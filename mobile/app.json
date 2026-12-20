@@ -3,7 +3,7 @@
     "name": "Akıllı Oto Servis",
     "slug": "akilli-oto-servis",
     "scheme": "akilliotoservis",
-    "version": "1.1.4",
+    "version": "1.1.5",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -20,14 +20,16 @@
       ],
       "expo-image",
       "expo-sharing",
-      "./plugins/withWindowsCmakePaths"
+      "./plugins/withOptionalAndroidFeatures",
+      "./plugins/withWindowsCmakePaths",
+      "./plugins/withUnsignedReleaseBundle"
     ],
     "ios": {
       "supportsTablet": true
     },
     "android": {
       "package": "tr.com.akilliotoservis.app",
-      "versionCode": 6,
+      "versionCode": 7,
       "adaptiveIcon": {
         "backgroundColor": "#10161D",
         "foregroundImage": "./assets/icon.png"

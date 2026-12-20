@@ -29,7 +29,7 @@ type Props = {
   onAuthenticated: (user: AuthUser) => void;
 };
 
-type Step = "register" | "login" | "code";
+type Step = "register" | "login" | "code" | "reset" | "reset-code";
 
 function PasswordField({ name, label, autocomplete }: { name: string; label: string; autocomplete: "new-password" | "current-password" }) {
   const { t } = useI18n();
@@ -38,7 +38,7 @@ function PasswordField({ name, label, autocomplete }: { name: string; label: str
     <label htmlFor={name}>{label}</label>
     <div className="auth-password-input">
       <input id={name} name={name} required type={visible ? "text" : "password"} autoComplete={autocomplete}
-        minLength={15} maxLength={128} autoCapitalize="none" spellCheck={false} />
+        minLength={8} maxLength={128} autoCapitalize="none" spellCheck={false} />
       <button type="button" className="auth-password-toggle" aria-label={t(visible ? "auth.hidePassword" : "auth.showPassword")}
         onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</button>
     </div>
@@ -77,6 +77,7 @@ export function LoginPage({ onAuthenticated }: Props) {
   const [registeredNow, setRegisteredNow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [resetMessage, setResetMessage] = useState("");
   const [phoneError, setPhoneError] = useState("");
 
   function switchStep(next: Step) {
@@ -86,6 +87,7 @@ export function LoginPage({ onAuthenticated }: Props) {
     setPassword("");
     setDelivery(null);
     setRegisteredNow(false);
+    setResetMessage("");
   }
 
   function updatePhone(value: string) {
@@ -186,6 +188,36 @@ export function LoginPage({ onAuthenticated }: Props) {
     }
   }
 
+  async function submitPasswordReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const confirmsReset = step === "reset-code";
+    const fields = new FormData(event.currentTarget);
+    const newPassword = String(fields.get("reset-password") ?? "");
+    if (confirmsReset && newPassword !== fields.get("reset-confirm")) {
+      setError(t("auth.passwordMismatch"));
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const address = email.trim();
+      if (confirmsReset) {
+        await api.confirmPasswordReset(address, newPassword, code, language);
+        switchStep("login");
+        setResetMessage(t("auth.resetDone"));
+      } else {
+        const result = await api.requestPasswordReset(address, language);
+        setEmail(address);
+        setResetMessage(result.message);
+        setStep("reset-code");
+      }
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : t("common.connectionError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <main className="login-page registration-page">
       <div className="login-toolbar">
@@ -261,6 +293,7 @@ export function LoginPage({ onAuthenticated }: Props) {
                 <label>{t("auth.emailLookup")}<input required type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} placeholder={t("login.emailPlaceholder")} /></label>
                 <PasswordField name="login-password" label={t("auth.password")} autocomplete="current-password" />
                 <small className="field-help">{t("auth.existingPasswordHelp")}</small>
+                <button className="text-button" type="button" disabled={busy} onClick={() => switchStep("reset")}>{t("auth.forgotPassword")}</button>
                 <button className="primary-button full-button" disabled={busy}>{busy ? t("auth.checking") : t("auth.continue")}</button>
                 <p className="auth-switch">{t("auth.noAccount")} <button type="button" disabled={busy} onClick={() => switchStep("register")}>{t("auth.createAccount")}</button></p>
               </form>
@@ -285,6 +318,26 @@ export function LoginPage({ onAuthenticated }: Props) {
             </>
           )}
 
+          {(step === "reset" || step === "reset-code") && <>
+            <h2>{t("auth.resetTitle")}</h2>
+            <p className="auth-subtitle">{t(step === "reset" ? "auth.resetEmailHelp" : "auth.resetCodeHelp")}</p>
+            <form key={step} className="login-form" onSubmit={submitPasswordReset}>
+              {step === "reset" ? (
+                <label>{t("auth.emailLookup")}<input required type="email" autoComplete="username" value={email}
+                  onChange={(event) => setEmail(event.target.value)} placeholder={t("login.emailPlaceholder")} /></label>
+              ) : <>
+                <label>{t("auth.resetCode")}<input className="otp-input" required inputMode="numeric"
+                  autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code}
+                  onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="000000" /></label>
+                <PasswordField name="reset-password" label={t("auth.resetNewPassword")} autocomplete="new-password" />
+                <PasswordField name="reset-confirm" label={t("auth.confirmPassword")} autocomplete="new-password" />
+                <small className="field-help">{t("auth.passwordHelp")}</small>
+              </>}
+              <button className="primary-button full-button" disabled={busy}>{t(step === "reset" ? "auth.resetSend" : "auth.resetConfirm")}</button>
+              <button className="text-button" type="button" disabled={busy} onClick={() => switchStep("login")}><ArrowLeft size={15} /> {t("login.back")}</button>
+            </form>
+          </>}
+          {resetMessage && <p className="auth-subtitle" role="status">{resetMessage}</p>}
           {error && <div className="login-error" role="alert">{error}</div>}
           {step !== "register" && <div className="auth-notice-footer"><AccountNotices /></div>}
           <div className="account-information-links">

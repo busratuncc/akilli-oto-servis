@@ -51,6 +51,22 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 APK, Expo Go ve Metro olmadan başlar. `x86_64` derlemesi bu mimarideki Android emülatörleri içindir. Test paketi `tr.com.akilliotoservis.app.local` kimliğini ve yerel Docker API’sini kullanır. Play sürümünü ayrı bir derlemede, yerel önizleme ayarı kapalıyken ve Play için kullanılan imzayla üretin.
 
+## Google Play paketi
+
+Play Console’a daha önce yüklenen sürümlerden yüksek bir `android.versionCode` seçin. Canlı paket `tr.com.akilliotoservis.app` adıyla `https://akilliotoservis.com.tr/api` adresine bağlanır. Yerel ağ ayarının taşınmaması için Android projesini temiz üreterek başlayın. Telefonlar ve emülatörler için dört Android mimarisini pakete dahil edin. `armeabi-v7a` ve `x86` 32 bit, `arm64-v8a` ve `x86_64` 64 bit sürümlerdir.
+
+```powershell
+Remove-Item Env:EXPO_PUBLIC_LOCAL_PREVIEW -ErrorAction SilentlyContinue
+Remove-Item Env:EXPO_PUBLIC_API_URL -ErrorAction SilentlyContinue
+npx expo prebuild --clean --platform android --no-install
+cd android
+.\gradlew.bat :app:bundleRelease "-PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64" --max-workers=2
+jarsigner -keystore "C:\Yol\mevcut-play-yukleme-anahtari.p12" -signedjar "Akilli-Oto-Servis-Play.aab" "app/build/outputs/bundle/release/app-release.aab" "anahtar-takma-adi"
+jarsigner -verify "Akilli-Oto-Servis-Play.aab"
+```
+
+İmzayı önceki AAB’nin yükleme sertifikasıyla karşılaştırın. Yeni parola sıfırlama API’sinin ve veritabanı geçişinin canlı ortamda çalıştığını doğruladıktan sonra paketi kapalı test kanalına yükleyin.
+
 ```powershell
 npm run lint
 npm run typecheck
