@@ -1,9 +1,9 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { randomUUID } from "expo-crypto";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { shareAsync } from "expo-sharing";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, BackHandler, Linking, StyleSheet, View } from "react-native";
 import { WebView } from "react-native-webview";
 import type { WebViewMessageEvent } from "react-native-webview";
@@ -30,14 +30,23 @@ export default function WorkshopPanel() {
   const [instance, setInstance] = useState(0);
   const webView = useRef<WebView>(null);
   const downloading = useRef(false);
+  const refreshAfterHandover = useRef(false);
   const session = account?.session;
   const valid = account && workshopPages.some(({ path }) => path === page) && canOpenPage(account.user.role, page);
   const source = useMemo(() => session && valid ? mobilePanelSource(page, session) : null, [session, page, valid]);
   const preparePage = useMemo(() => `
+    window.autoservisNativeHandover = true;
     if (localStorage.getItem("autoservis-theme") === null) localStorage.setItem("autoservis-theme", ${JSON.stringify(theme)});
     if (localStorage.getItem("autoservis-language") === null) localStorage.setItem("autoservis-language", ${JSON.stringify(language)});
     true;
   `, [language, theme]);
+
+  useFocusEffect(useCallback(() => {
+    if (refreshAfterHandover.current) {
+      refreshAfterHandover.current = false;
+      webView.current?.reload();
+    }
+  }, []));
 
   useEffect(() => {
     const listener = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -94,7 +103,7 @@ export default function WorkshopPanel() {
 
   function receiveMessage({ nativeEvent }: WebViewMessageEvent) {
     if (getUrl(nativeEvent.url)?.origin !== siteUrl) return;
-    let message: { kind?: string; url?: unknown; appointmentId?: unknown } | null;
+    let message: { kind?: string; url?: unknown; appointmentId?: unknown; orderId?: unknown } | null;
     try { message = JSON.parse(nativeEvent.data); } catch { return; }
     if (message?.kind === "logout" && session) {
       void api.me(session).catch((error: unknown) => {
@@ -108,6 +117,11 @@ export default function WorkshopPanel() {
     if (message?.kind === "appointment-intake" && page === "/appointments" && valid
       && typeof message.appointmentId === "string" && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(message.appointmentId)) {
       router.push({ pathname: "/appointment-intake", params: { appointmentId: message.appointmentId } });
+    }
+    if (message?.kind === "vehicle-handover" && page === "/workshop-queue" && valid
+      && typeof message.orderId === "string" && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(message.orderId)) {
+      refreshAfterHandover.current = true;
+      router.push({ pathname: "/vehicle-handover", params: { orderId: message.orderId } });
     }
   }
 

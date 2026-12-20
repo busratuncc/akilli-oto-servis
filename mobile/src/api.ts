@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 
-import type { Appointment, AuthMessage, AuthUser, DashboardSummary, Estimate, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderPhoto } from "../../frontend/src/types";
+import type { Appointment, AuthMessage, AuthUser, DashboardSummary, Estimate, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
 
 export type { AuthUser, Vehicle, WorkOrder, WorkOrderPhoto };
 export type PhotoStage = WorkOrderPhoto["stage"];
@@ -174,6 +174,10 @@ export const api = {
       json: { reason, return_unused_parts: returnUnusedParts, manual_refund_confirmed: true },
     }),
   order: (session: string, orderId: string) => json<WorkOrder>(`/work-orders/${encodeURIComponent(orderId)}`, { session }),
+  handover: (session: string, orderId: string) =>
+    json<WorkOrderHandover>(`/work-orders/${encodeURIComponent(orderId)}/handover`, { session }),
+  deliverOrder: (session: string, orderId: string) =>
+    json<WorkOrder>(`/work-orders/${encodeURIComponent(orderId)}/deliver`, { method: "POST", session }),
   createOrder: (session: string, draft: WorkOrderDraft) =>
     json<WorkOrder>("/work-orders", { method: "POST", json: draft, session, timeoutMs: 120_000 }),
   createAppointmentOrder: (session: string, appointmentId: string, draft: WorkOrderDraft) =>

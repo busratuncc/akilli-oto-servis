@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, load_only, selectinload
+from sqlalchemy.sql import ColumnElement
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
@@ -811,14 +812,17 @@ def estimate_display_status(record: models.Estimate) -> str:
     return record.status
 
 
-def require_no_pending_extra(db: Session, invoice_id: uuid.UUID) -> None:
-    pending = db.scalar(
+def invoice_pending_extra(invoice_id: uuid.UUID | ColumnElement[uuid.UUID]) -> ColumnElement[bool]:
+    return (
         select(models.EstimateExtra.id)
         .join(models.Estimate, models.Estimate.id == models.EstimateExtra.estimate_id)
         .where(models.Estimate.converted_invoice_id == invoice_id, models.EstimateExtra.status == "pending")
-        .limit(1)
+        .exists()
     )
-    if pending:
+
+
+def require_no_pending_extra(db: Session, invoice_id: uuid.UUID) -> None:
+    if db.scalar(select(invoice_pending_extra(invoice_id))):
         raise HTTPException(status_code=409, detail="Ek masraf kararı tamamlanmadan tahsilat veya teslim yapılamaz")
 
 
@@ -1674,8 +1678,10 @@ def export_work_order_reviews(request: Request, db: Session = Depends(get_db)) -
 
 def workshop_action(
     order: models.WorkOrder, record: models.Estimate | None, invoice: models.Invoice | None,
-    balance: Decimal | None, ordered_parts: int = 0, received_parts: int = 0,
+    balance: Decimal | None, ordered_parts: int, received_parts: int, pending_extra: bool,
 ) -> schemas.WorkshopAction:
+    if order.delivered_at:
+        return "delivered"
     if record:
         status = estimate_display_status(record)
         if status == "draft":
@@ -1692,6 +1698,8 @@ def workshop_action(
                 return "await_deposit"
         if has_pending_extra(record):
             return "await_extra_approval"
+    if pending_extra:
+        return "await_extra_approval"
     if ordered_parts:
         return "waiting_parts"
     if order.status == "waiting_parts":
@@ -1729,47 +1737,54 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
     query = (
         select(
             order, vehicle.anonymous_code, vehicle.brand, vehicle.model, technician.id, technician.full_name, record, invoice,
-            part_summary.c.ordered, part_summary.c.received, part_summary.c.expected_on,
+            part_summary.c.ordered, part_summary.c.received, part_summary.c.expected_on, invoice_pending_extra(invoice.id),
         )
         .join(vehicle, vehicle.id == order.vehicle_id)
         .outerjoin(technician, (technician.id == order.technician_id) & (technician.owner_id == owner_id))
-        .outerjoin(record, record.id == current_estimate)
-        .outerjoin(invoice, (invoice.work_order_id == order.id) & (invoice.owner_id == owner_id))
+        .outerjoin(record, (record.id == current_estimate) & order.delivered_at.is_(None))
+        .outerjoin(invoice, (invoice.work_order_id == order.id) & (invoice.owner_id == owner_id) & order.delivered_at.is_(None))
         .outerjoin(part_summary, part_summary.c.work_order_id == order.id)
         .options(
-            load_only(order.id, order.status, order.expected_delivery_on, order.expected_delivery_time),
+            load_only(order.id, order.status, order.expected_delivery_on, order.expected_delivery_time,
+                      order.delivered_at, order.delivered_by_name),
             selectinload(invoice.payments),
         )
-        .where(vehicle.owner_id == owner_id, order.delivered_at.is_(None), order.status != "cancelled")
+        .where(vehicle.owner_id == owner_id, order.status != "cancelled")
         .order_by(
+            order.delivered_at.desc().nulls_first(),
             order.expected_delivery_on.asc().nulls_last(), order.expected_delivery_time.asc().nulls_last(),
             order.created_at, order.id,
         )
     )
     jobs = []
-    for job, code, brand, model, technician_id, technician_name, active_estimate, current_invoice, ordered, received, expected in db.execute(query):
+    delivered = []
+    for job, code, brand, model, technician_id, technician_name, active_estimate, current_invoice, ordered, received, expected, pending_extra in db.execute(query):
         balance = (
             finance.balance_due(current_invoice)
             if current_invoice is not None and current_invoice.status != "cancelled" else None
         )
-        jobs.append(schemas.WorkshopQueueItem(
+        rows = delivered if job.delivered_at else jobs
+        rows.append(schemas.WorkshopQueueItem(
             work_order_id=job.id,
             vehicle_code=code,
             vehicle_description=f"{brand} {model}",
             technician_id=technician_id,
             technician_name=technician_name,
             status=job.status,
-            action=workshop_action(job, active_estimate, current_invoice, balance, ordered or 0, received or 0),
+            action=workshop_action(job, active_estimate, current_invoice, balance, ordered or 0, received or 0, pending_extra),
             expected_delivery_on=job.expected_delivery_on,
             expected_delivery_time=job.expected_delivery_time,
-            delivery_state=scheduling.delivery_state(job.expected_delivery_on, job.expected_delivery_time, local_now),
+            delivery_state=("unscheduled" if job.delivered_at else
+                            scheduling.delivery_state(job.expected_delivery_on, job.expected_delivery_time, local_now)),
             invoice_id=current_invoice.id if current_invoice else None,
             has_estimate=active_estimate is not None,
             balance_due=balance,
             ordered_parts_count=ordered or 0,
             parts_expected_on=expected,
+            delivered_at=job.delivered_at,
+            delivered_by_name=job.delivered_by_name,
         ))
-    return schemas.WorkshopQueueRead(workshop_date=today, orders=jobs)
+    return schemas.WorkshopQueueRead(workshop_date=today, orders=jobs, delivered_orders=delivered)
 
 
 @app.get(
@@ -2314,6 +2329,52 @@ def get_public_work_order_photo(
     return image_response(find_photo(db, record.work_order_id, photo_id, shared_only=True))
 
 
+def handover_state(
+    order: models.WorkOrder, invoice: models.Invoice | None, balance: Decimal | None, pending_extra: bool,
+) -> schemas.HandoverState:
+    if order.delivered_at:
+        return "delivered"
+    if order.status != "completed":
+        return "await_repair"
+    if invoice is None or invoice.status == "cancelled":
+        return "await_invoice"
+    if pending_extra:
+        return "await_extra_approval"
+    if balance is not None and balance > 0:
+        return "await_balance"
+    return "ready_for_pickup"
+
+
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/handover", response_model=schemas.WorkOrderHandoverRead)
+def get_work_order_handover(
+    work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db),
+) -> schemas.WorkOrderHandoverRead:
+    owner_id = request.state.owner_id
+    order = get_work_order_or_404(work_order_id, owner_id, db)
+    invoice = db.scalar(select(models.Invoice).options(selectinload(models.Invoice.payments)).where(
+        models.Invoice.work_order_id == order.id, models.Invoice.owner_id == owner_id,
+    ))
+    balance = finance.balance_due(invoice) if invoice and invoice.status != "cancelled" else None
+    pending_extra = bool(invoice and db.scalar(select(invoice_pending_extra(invoice.id))))
+    has_estimate = db.scalar(select(select(models.Estimate.id).where(
+        models.Estimate.work_order_id == order.id, models.Estimate.owner_id == owner_id,
+    ).exists()))
+    return schemas.WorkOrderHandoverRead(
+        work_order_id=order.id,
+        vehicle_code=order.vehicle.anonymous_code,
+        vehicle_description=f"{order.vehicle.brand} {order.vehicle.model}",
+        state=handover_state(order, invoice, balance, pending_extra),
+        invoice_id=invoice.id if invoice and invoice.status != "cancelled" else None,
+        has_estimate=bool(has_estimate),
+        balance_due=balance,
+        currency=invoice.currency if balance is not None and invoice else None,
+        actions=order.actions,
+        delivered_at=order.delivered_at,
+        delivered_by_name=order.delivered_by_name,
+        photos=photo_list(db, order.id),
+    )
+
+
 @app.post(f"{settings.api_prefix}/work-orders/{{work_order_id}}/deliver", response_model=schemas.WorkOrderRead)
 def deliver_work_order(
     work_order_id: uuid.UUID,
@@ -2333,8 +2394,14 @@ def deliver_work_order(
     require_no_pending_extra(db, invoice.id)
     if invoice.status == "cancelled" or finance.balance_due(invoice) > 0:
         raise HTTPException(status_code=409, detail="Kalan fatura bakiyesi ödenmeden araç teslim edilemez")
-    order.delivered_at = datetime.now(timezone.utc)
-    auth.add_audit_event(db, user_id, "work_order.delivered", entity_type="work_order", entity_id=order.id)
+    delivered_at = datetime.now(timezone.utc)
+    actor = request.state.user
+    order.delivered_at = delivered_at
+    order.delivered_by_id = actor.id
+    order.delivered_by_name = actor.full_name
+    auth.add_audit_event(
+        db, user_id, "work_order.delivered", entity_type="work_order", entity_id=order.id, created_at=delivered_at,
+    )
     db.commit()
     return get_work_order_or_404(work_order_id, user_id, db)
 

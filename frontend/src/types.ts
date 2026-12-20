@@ -62,6 +62,7 @@ export type WorkOrder = {
   updated_at: string;
   completed_at: string | null;
   delivered_at: string | null;
+  delivered_by_name: string | null;
   expected_delivery_on: string | null;
   expected_delivery_time: string | null;
   customer_update_note: string | null;
@@ -94,7 +95,7 @@ export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "c
 
 export type WorkshopAction = "send_estimate" | "renew_estimate" | "await_approval" | "await_deposit"
   | "renew_deposit" | "await_extra_approval" | "waiting_parts" | "parts_received" | "create_invoice" | "await_balance"
-  | "ready_for_pickup" | "in_workshop";
+  | "ready_for_pickup" | "in_workshop" | "delivered";
 
 export type WorkshopQueueItem = {
   work_order_id: string;
@@ -112,6 +113,8 @@ export type WorkshopQueueItem = {
   balance_due: string | null;
   ordered_parts_count: number;
   parts_expected_on: string | null;
+  delivered_at: string | null;
+  delivered_by_name: string | null;
 };
 
 export type PartOrder = {
@@ -132,6 +135,22 @@ export type PartOrder = {
 export type WorkshopQueue = {
   workshop_date: string;
   orders: WorkshopQueueItem[];
+  delivered_orders: WorkshopQueueItem[];
+};
+
+export type WorkOrderHandover = {
+  work_order_id: string;
+  vehicle_code: string;
+  vehicle_description: string;
+  state: "await_repair" | "await_invoice" | "await_extra_approval" | "await_balance" | "ready_for_pickup" | "delivered";
+  invoice_id: string | null;
+  has_estimate: boolean;
+  balance_due: string | null;
+  currency: string | null;
+  actions: string | null;
+  delivered_at: string | null;
+  delivered_by_name: string | null;
+  photos: WorkOrderPhoto[];
 };
 
 export type WorkOrderReviewFields = {

@@ -142,6 +142,9 @@ export default function OrderDetails() {
           {account && canOpenPage(account.user.role, "/estimates") && <Button
             label={t("estimate.title")} secondary
             onPress={() => router.push({ pathname: "/estimates", params: { workOrder: data.order.id } })} />}
+          {account && account.user.role !== "mechanic" && data.order.status === "completed" &&
+            <Button label={t("handover.open")} secondary
+              onPress={() => router.push({ pathname: "/vehicle-handover", params: { orderId: data.order.id } })} />}
         </Card>
         <Card>
           <Title small>{t("photos.title")}</Title>

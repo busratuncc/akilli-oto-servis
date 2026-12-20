@@ -268,19 +268,6 @@ export function WorkOrdersPage({
     await sendDraft(pending);
   }
 
-  async function deliver(id: string) {
-    setUpdatingId(id);
-    try {
-      await api.deliverWorkOrder(id);
-      notify(t("orders.delivered"));
-      await onChanged();
-    } catch (error) {
-      reportError(error instanceof Error ? error.message : t("orders.deliveryError"));
-    } finally {
-      setUpdatingId(null);
-    }
-  }
-
   async function updateOrder(id: string, payload: Record<string, unknown>, message: string) {
     setUpdatingId(id);
     try {
@@ -449,12 +436,12 @@ export function WorkOrdersPage({
                   <button className="ghost-button" disabled={updatingId === selectedOrder.id} onClick={() => void updateOrder(selectedOrder.id, { estimated_labor_hours: laborDraft.estimated || null, ...(technical && { actual_labor_hours: laborDraft.actual || null }) }, t("orders.laborSaved"))}>{t("orders.saveLabor")}</button>
                 </div>
                 <label className="detail-control">{t("orders.status")}<select disabled={updatingId === selectedOrder.id || Boolean(selectedOrder.delivered_at) || !permittedStatuses.includes(selectedOrder.status)} value={selectedOrder.status} onChange={(event) => void updateOrder(selectedOrder.id, { status: event.target.value }, t("orders.statusUpdated"))}>{WORK_ORDER_STATUSES.filter((status) => status === selectedOrder.status || permittedStatuses.includes(status)).map((status) => <option value={status} key={status}>{t(`status.${status}`)}</option>)}</select></label>
-                {selectedOrder.status === "completed" && (selectedOrder.delivered_at
-                  ? <div className="quality-note"><CheckCircle2 size={17} /> {t("orders.delivered")} · {formatDate(selectedOrder.delivered_at, language)}</div>
-                  : intake && <div className="estimate-convert">
-                      <small>{t("orders.deliveryHelp")}</small>
-                      <button className="primary-button full-button" disabled={updatingId === selectedOrder.id} onClick={() => void deliver(selectedOrder.id)}>{t("orders.deliver")}</button>
-                    </div>)}
+                {selectedOrder.delivered_at && <div className="quality-note">
+                  <CheckCircle2 size={17} /> {t("orders.delivered")} · {formatDate(selectedOrder.delivered_at, language, "Europe/Istanbul")}
+                  {selectedOrder.delivered_by_name && ` · ${selectedOrder.delivered_by_name}`}
+                </div>}
+                {selectedOrder.status === "completed" && intake && <Link className="secondary-button full-button"
+                  to={`/work-orders/${selectedOrder.id}/handover`}>{t("handover.open")}</Link>}
                 {intake && <CustomerProgressEditor key={selectedOrder.id} order={selectedOrder} onReload={onChanged} onSaved={async () => {
                   await onChanged();
                   notify(t("tracking.saved"));

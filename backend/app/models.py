@@ -72,7 +72,11 @@ class WorkOrder(Base):
     )
     estimated_labor_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
     actual_labor_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
-    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    delivered_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    delivered_by_name: Mapped[str | None] = mapped_column(String(120))
     expected_delivery_on: Mapped[date | None] = mapped_column(Date)
     expected_delivery_time: Mapped[time | None] = mapped_column(Time)
     customer_update_note: Mapped[str | None] = mapped_column(String(600))

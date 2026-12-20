@@ -5,10 +5,11 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
+import { sendToMobilePanel } from "../mobilePanel";
 import type { WorkshopAction, WorkshopQueue, WorkshopQueueItem } from "../types";
-import { formatCurrency, formatDateOnly, orderCode, vehicleSearchKey } from "../utils";
+import { formatCurrency, formatDate, formatDateOnly, orderCode, vehicleSearchKey } from "../utils";
 
-const groups = ["all", "estimate", "parts", "payment", "pickup", "workshop"] as const;
+const groups = ["all", "estimate", "parts", "payment", "pickup", "delivered", "workshop"] as const;
 type Group = typeof groups[number];
 
 const actionGroup: Record<WorkshopAction, Exclude<Group, "all">> = {
@@ -23,11 +24,15 @@ const actionGroup: Record<WorkshopAction, Exclude<Group, "all">> = {
   create_invoice: "payment",
   await_balance: "payment",
   ready_for_pickup: "pickup",
+  delivered: "delivered",
   in_workshop: "workshop",
 };
 
 function nextLink(order: WorkshopQueueItem) {
   const group = actionGroup[order.action];
+  if (group === "pickup" || group === "delivered") {
+    return { url: `/work-orders/${order.work_order_id}/handover`, label: "handover.open" };
+  }
   if (group === "estimate" || order.action === "await_deposit" || order.action === "renew_deposit"
     || (order.action === "create_invoice" && order.has_estimate)) {
     return { url: `/estimates?workOrder=${order.work_order_id}`, label: "queue.openEstimate" };
@@ -79,22 +84,29 @@ export function WorkshopQueuePage() {
   }, [load]);
 
   const view = useMemo(() => {
-    const counts: Record<Group, number> = { all: 0, estimate: 0, parts: 0, payment: 0, pickup: 0, workshop: 0 };
+    const counts: Record<Group, number> = { all: 0, estimate: 0, parts: 0, payment: 0, pickup: 0, delivered: 0, workshop: 0 };
     const rows = [];
     let overdueCount = 0;
     const locale = language === "tr" ? "tr-TR" : "en-GB";
     const normalized = vehicleSearchKey(query);
     const technicians = new Map<string, string>();
-    for (const order of queue?.orders ?? []) {
+    const orders = queue?.orders ?? [];
+    const delivered = queue?.delivered_orders ?? [];
+    counts.delivered = delivered.length;
+    for (const order of group === "delivered" ? [...orders, ...delivered] : orders) {
       const category = actionGroup[order.action];
       const overdue = order.delivery_state === "overdue";
-      if (order.technician_id && order.technician_name) technicians.set(order.technician_id, order.technician_name);
-      counts.all++;
-      counts[category]++;
+      if (category !== "delivered") {
+        counts.all++;
+        counts[category]++;
+      }
+      if ((group === "delivered") === (category === "delivered") && order.technician_id && order.technician_name) {
+        technicians.set(order.technician_id, order.technician_name);
+      }
       if (overdue) overdueCount++;
       if ((group !== "all" && category !== group) || (overdueOnly && !overdue)) continue;
       if (technician && (order.technician_id ?? "unassigned") !== technician) continue;
-      const matches = [orderCode(order.work_order_id), order.vehicle_code, order.vehicle_description, order.technician_name, t(reasonKey(order))]
+      const matches = [orderCode(order.work_order_id), order.vehicle_code, order.vehicle_description, order.technician_name, order.delivered_by_name, t(reasonKey(order))]
         .some((value) => value && vehicleSearchKey(value).includes(normalized));
       if (matches) rows.push({ order, next: nextLink(order) });
     }
@@ -115,7 +127,11 @@ export function WorkshopQueuePage() {
     {!queue && loading && <p className="loading-card" role="status">{t("common.loading")}</p>}
     {queue && <section className="panel workshop-queue" aria-busy={loading}>
       <div className="queue-filters" role="group" aria-label={t("queue.groups")}>
-        {groups.map((item) => <button key={item} type="button" className="ghost-button" aria-pressed={group === item} onClick={() => setGroup(item)}>
+        {groups.map((item) => <button key={item} type="button" className="ghost-button" aria-pressed={group === item} onClick={() => {
+          setGroup(item);
+          if (item === "delivered") setOverdueOnly(false);
+          if ((item === "delivered") !== (group === "delivered")) setTechnician("");
+        }}>
           {t(`queue.group.${item}`)} <span>{view.counts[item]}</span>
         </button>)}
       </div>
@@ -131,10 +147,10 @@ export function WorkshopQueuePage() {
             {view.technicians.map(([id, name]) => <option value={id} key={id}>{name}</option>)}
           </select>
         </div>
-        <label className="queue-overdue-filter">
+        {group !== "delivered" && <label className="queue-overdue-filter">
           <input type="checkbox" checked={overdueOnly} onChange={(event) => setOverdueOnly(event.target.checked)} />
           {t("queue.overdueOnly", { count: view.overdueCount })}
-        </label>
+        </label>}
       </div>
       {view.rows.length > 0 ? <ul className="queue-list">
         {view.rows.map(({ order, next }) => <li className={`queue-row${order.delivery_state === "overdue" ? " queue-row-overdue" : ""}`} key={order.work_order_id}>
@@ -143,7 +159,9 @@ export function WorkshopQueuePage() {
               {order.vehicle_description}
             </Link>
             <small>{orderCode(order.work_order_id)} · {order.vehicle_code}</small>
-            <StatusBadge status={order.status} />
+            {order.action === "delivered" || order.action === "ready_for_pickup"
+              ? <span className={`queue-handover-state ${order.action}`}>{t(`handover.state.${order.action}`)}</span>
+              : <StatusBadge status={order.status} />}
           </div>
           <div className="queue-reason">
             <small>{t("queue.reason")}</small>
@@ -163,8 +181,12 @@ export function WorkshopQueuePage() {
             <strong>{order.technician_name ?? t("orders.noTechnician")}</strong>
           </div>
           <div className="queue-delivery">
-            <small className="queue-field-label"><CalendarClock size={15} aria-hidden="true" />{t("queue.delivery")}</small>
-            {order.expected_delivery_on ? <>
+            <small className="queue-field-label"><CalendarClock size={15} aria-hidden="true" />
+              {t(order.delivered_at ? "handover.timestamp" : "queue.delivery")}</small>
+            {order.delivered_at ? <>
+              <time dateTime={order.delivered_at}>{formatDate(order.delivered_at, language, "Europe/Istanbul")}</time>
+              <small>{t("handover.actor")} · {order.delivered_by_name ?? t("handover.unknownActor")}</small>
+            </> : order.expected_delivery_on ? <>
               <time dateTime={order.expected_delivery_time ? `${order.expected_delivery_on}T${order.expected_delivery_time}` : order.expected_delivery_on}>
                 {formatDateOnly(order.expected_delivery_on, language)}
                 {order.expected_delivery_time && ` · ${order.expected_delivery_time.slice(0, 5)}`}
@@ -174,9 +196,14 @@ export function WorkshopQueuePage() {
               {order.delivery_state === "overdue" && <small className="queue-overdue">{t("queue.overdue")}</small>}
             </> : <strong>{t("queue.unscheduled")}</strong>}
           </div>
-          <Link className="ghost-button" to={next.url}>{t(next.label)} <ArrowUpRight size={15} /></Link>
+          <Link className="ghost-button" to={next.url} onClick={(event) => {
+            if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && next.label === "handover.open" &&
+              sendToMobilePanel({ kind: "vehicle-handover", orderId: order.work_order_id })) {
+              event.preventDefault();
+            }
+          }}>{t(next.label)} <ArrowUpRight size={15} /></Link>
         </li>)}
-      </ul> : <div className="empty-state"><ListTodo size={26} /><p>{t(view.counts.all ? "queue.noMatch" : "queue.empty")}</p></div>}
+      </ul> : <div className="empty-state"><ListTodo size={26} /><p>{t(view.counts.all || group === "delivered" ? "queue.noMatch" : "queue.empty")}</p></div>}
     </section>}
   </div>;
 }

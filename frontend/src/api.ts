@@ -9,6 +9,7 @@ import type {
   WorkOrder,
   CustomerProgressUpdate,
   WorkshopQueue,
+  WorkOrderHandover,
   WorkOrderPhoto,
   TeamMember,
   TeamInvite,
@@ -250,6 +251,8 @@ export const api = {
     }),
   deliverWorkOrder: (id: string) =>
     request<WorkOrder>(`/work-orders/${id}/deliver`, { method: "POST" }),
+  workOrderHandover: (id: string, signal?: AbortSignal) =>
+    request<WorkOrderHandover>(`/work-orders/${encodeURIComponent(id)}/handover`, { signal }),
   updateCustomerProgress: (id: string, payload: CustomerProgressUpdate) =>
     request<WorkOrder>(`/work-orders/${id}/customer-progress`, { method: "PUT", body: JSON.stringify(payload) }),
   workshopQueue: (signal?: AbortSignal) => request<WorkshopQueue>("/workshop-queue", { signal }),

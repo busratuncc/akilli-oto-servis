@@ -1,8 +1,15 @@
 type PanelMessage = { kind: "download"; url: string } | { kind: "logout" }
-  | { kind: "appointment-intake"; appointmentId: string };
+  | { kind: "appointment-intake"; appointmentId: string } | { kind: "vehicle-handover"; orderId: string };
+
+function panelWindow() {
+  return window as Window & {
+    ReactNativeWebView?: { postMessage: (data: string) => void };
+    autoservisNativeHandover?: boolean;
+  };
+}
 
 function panelBridge() {
-  return (window as Window & { ReactNativeWebView?: { postMessage: (data: string) => void } }).ReactNativeWebView;
+  return panelWindow().ReactNativeWebView;
 }
 
 export function hasMobilePanel(): boolean {
@@ -11,7 +18,7 @@ export function hasMobilePanel(): boolean {
 
 export function sendToMobilePanel(message: PanelMessage): boolean {
   const bridge = panelBridge();
-  if (!bridge) return false;
+  if (!bridge || (message.kind === "vehicle-handover" && !panelWindow().autoservisNativeHandover)) return false;
   bridge.postMessage(JSON.stringify(message));
   return true;
 }

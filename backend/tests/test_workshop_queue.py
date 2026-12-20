@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from app import main, models, scheduling
 from test_speech_and_estimate_changes import checked, deposit, extra, proposal
-from test_team_and_photos import create_invite
+from test_team_and_photos import create_invite, sample_image
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
 
 
@@ -72,6 +72,7 @@ def test_queue_tracks_approved_job_until_delivery_and_isolates_workshops(clients
     owner, other = clients
     job, estimate_url, public, customer, access = proposal(owner)
     order_url = f"/api/work-orders/{job['id']}"
+    handover_url = f"{order_url}/handover"
     other_job = create_order(other, create_vehicle(other, "Q-OTHER"), "P0300")
 
     def current(action):
@@ -84,6 +85,8 @@ def test_queue_tracks_approved_job_until_delivery_and_isolates_workshops(clients
         return item
 
     assert current("await_deposit")["has_estimate"]
+    assert checked(owner.get(handover_url))["state"] == "await_repair"
+    assert other.get(handover_url).status_code == 404
     assert [item["work_order_id"] for item in checked(other.get(QUEUE))["orders"]] == [other_job["id"]]
     assert TestClient(main.app).get(QUEUE).status_code == 401
     deposit(customer, public, access)
@@ -94,19 +97,58 @@ def test_queue_tracks_approved_job_until_delivery_and_isolates_workshops(clients
     checked(customer.post(f"{public}/extras/{item}/decision", json={**access, "decision": "rejected"}))
     checked(owner.patch(order_url, json={"status": "completed"}))
     assert current("create_invoice")["invoice_id"] is None
+    waiting_invoice = checked(owner.get(handover_url))
+    assert waiting_invoice["state"] == "await_invoice"
+    assert waiting_invoice["balance_due"] is None
+    assert owner.post(f"{order_url}/deliver").status_code == 409
+    for stage in ("before", "after"):
+        checked(owner.post(f"{order_url}/photos", data={"stage": stage, "caption": stage},
+                           files={"image": ("teslim.jpg", sample_image(), "image/jpeg")}), 201)
     invoice = checked(owner.post(f"{estimate_url}/invoice", json={}), 201)
     unpaid = current("await_balance")
     assert unpaid["invoice_id"] == invoice["id"]
     assert Decimal(unpaid["balance_due"]) == Decimal(invoice["balance_due"])
+    waiting_payment = checked(owner.get(handover_url))
+    assert waiting_payment["state"] == "await_balance"
+    assert Decimal(waiting_payment["balance_due"]) == Decimal(invoice["balance_due"])
+    assert {photo["stage"] for photo in waiting_payment["photos"]} == {"before", "after"}
+    assert all(not photo["shared_with_customer"] for photo in waiting_payment["photos"])
+    assert owner.post(f"{order_url}/deliver").status_code == 409
     checked(owner.post(f"/api/invoices/{invoice['id']}/payments", json={
         "method": "cash", "amount": invoice["balance_due"],
     }), 201)
     assert Decimal(current("ready_for_pickup")["balance_due"]) == 0
     item = extra(owner, estimate_url)
     current("await_extra_approval")
+    assert checked(owner.get(handover_url))["state"] == "await_extra_approval"
+    assert owner.post(f"{order_url}/deliver").status_code == 409
     checked(owner.post(f"{estimate_url}/extras/{item}/withdraw"))
-    checked(owner.post(f"{order_url}/deliver"))
-    assert checked(owner.get(QUEUE))["orders"] == []
+
+    _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+    member = checked(other.post("/api/team/accept", json=invite))["user"]
+    assert other.post(f"{order_url}/deliver").status_code == 403
+    assert other.get(handover_url).status_code == 403
+    assert owner.patch(f"/api/team/members/{member['id']}", json={"role": "advisor"}).status_code == 204
+    with main.SessionLocal.begin() as db:
+        db.get(models.User, UUID(member["id"])).full_name = "Teslim Danışmanı"
+    assert checked(other.get(handover_url))["state"] == "ready_for_pickup"
+    recorded = checked(other.post(f"{order_url}/deliver"))
+    assert recorded["delivered_at"]
+    assert recorded["delivered_by_name"] == "Teslim Danışmanı"
+    repeated = checked(owner.post(f"{order_url}/deliver"))
+    assert (repeated["delivered_at"], repeated["delivered_by_name"]) == (recorded["delivered_at"], "Teslim Danışmanı")
+    result = checked(owner.get(handover_url))
+    assert result["state"] == "delivered"
+    assert Decimal(result["balance_due"]) == 0
+    assert "Teslim Danışmanı" not in customer.post(f"{public}/details", json=access).text
+    queue = checked(owner.get(QUEUE))
+    assert queue["orders"] == []
+    [row] = queue["delivered_orders"]
+    assert (row["work_order_id"], row["action"], row["delivered_by_name"]) == (job["id"], "delivered", "Teslim Danışmanı")
+    assert row["delivered_at"] is not None and row["delivery_state"] != "overdue"
+    with main.SessionLocal() as db:
+        assert db.get(models.WorkOrder, UUID(job["id"])).delivered_by_id == UUID(member["id"])
+        assert db.query(models.AuditEvent).filter_by(event_type="work_order.delivered", entity_id=UUID(job["id"])).count() == 1
 
 
 def test_queue_prioritizes_delivery_dates_and_current_offer_and_enforces_roles(clients):

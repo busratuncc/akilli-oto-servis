@@ -5,7 +5,7 @@ const advisorPages = new Set(["/appointments", "/technicians", "/estimates", "/i
 export function canOpenPage(role: WorkshopRole, path: string): boolean {
   if (role === "owner") return true;
   const normalized = path.toLowerCase().replace(/\/+$/, "") || "/";
-  if (advisorPages.has(normalized)) return role === "advisor";
+  if (advisorPages.has(normalized) || /^\/work-orders\/[^/]+\/handover$/.test(normalized)) return role === "advisor";
   if (normalized === "/assistant") return role === "mechanic";
   if (normalized === "/analytics" || normalized.startsWith("/finance/") || normalized === "/team") return false;
   return true;

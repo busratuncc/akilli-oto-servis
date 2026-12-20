@@ -27,6 +27,7 @@ const AppointmentsPage = lazy(() => import("./pages/AppointmentsPage").then((mod
 const VehiclesPage = lazy(() => import("./pages/VehiclesPage").then((module) => ({ default: module.VehiclesPage })));
 const VehicleHistoryPage = lazy(() => import("./pages/VehicleHistoryPage").then((module) => ({ default: module.VehicleHistoryPage })));
 const WorkshopQueuePage = lazy(() => import("./pages/WorkshopQueuePage").then((module) => ({ default: module.WorkshopQueuePage })));
+const WorkOrderHandoverPage = lazy(() => import("./pages/WorkOrderHandoverPage"));
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage").then((module) => ({ default: module.AnalyticsPage })));
 const TechniciansPage = lazy(() => import("./pages/TechniciansPage").then((module) => ({ default: module.TechniciansPage })));
 const InspectionsPage = lazy(() => import("./pages/InspectionsPage").then((module) => ({ default: module.InspectionsPage })));
@@ -184,7 +185,8 @@ function App() {
         <header className="topbar">
           <div>
             <span className="breadcrumb">{t("app.name")} /</span>
-            <strong>{t(location.pathname.startsWith("/vehicles/") ? "vehicleHistory.title" : PAGE_TITLE_KEYS[location.pathname] ?? "common.app")}</strong>
+            <strong>{t(location.pathname.startsWith("/vehicles/") ? "vehicleHistory.title"
+              : location.pathname.endsWith("/handover") ? "handover.title" : PAGE_TITLE_KEYS[location.pathname] ?? "common.app")}</strong>
             <span className="workshop-role">{t(`team.${user.role}`)}</span>
           </div>
           <div className="topbar-actions">
@@ -206,6 +208,7 @@ function App() {
             <Route path="/vehicles/:vehicleId" element={<VehicleHistoryPage key={location.pathname} />} />
             <Route path="/work-orders" element={<WorkOrdersPage key={`${user.id}:${user.workshop_id ?? user.id}`} draftKey={`autoservis:work-order-draft:v1:${user.id}:${user.workshop_id ?? user.id}`} role={user.role} vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={setNotice} reportError={setError} />} />
             <Route path="/workshop-queue" element={<WorkshopQueuePage />} />
+            <Route path="/work-orders/:workOrderId/handover" element={<WorkOrderHandoverPage key={location.pathname} onDelivered={refresh} />} />
             <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
             <Route path="/technicians" element={<TechniciansPage readOnly={user.role !== "owner"} notify={setNotice} reportError={setError} />} />
             <Route path="/analytics" element={<AnalyticsPage reportError={setError} />} />

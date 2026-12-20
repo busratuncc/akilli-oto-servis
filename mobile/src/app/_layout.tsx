@@ -40,6 +40,7 @@ function AppStack() {
           <Stack.Screen name="intake-drafts" options={{ title: intakeDraftMessages[language].title }} />
           <Stack.Screen name="appointment-intake" options={{ title: appointmentIntakeMessages[language].title }} />
           <Stack.Screen name="orders/[id]" options={{ title: t("orders.title") }} />
+          <Stack.Screen name="vehicle-handover" options={{ title: t("handover.title") }} />
           <Stack.Screen name="estimate-payment" options={({ route }) => ({
             title: t((route.params as { action?: string } | undefined)?.action === "refund" ? "extra.cancelRefund" : "estimate.recordDeposit"),
           })} />

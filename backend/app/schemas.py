@@ -309,7 +309,8 @@ class WorkOrderRead(BaseModel):
     created_at: datetime
     updated_at: datetime
     completed_at: datetime | None
-    delivered_at: datetime | None
+    delivered_at: UtcTimestamp | None
+    delivered_by_name: str | None = None
     expected_delivery_on: date | None
     expected_delivery_time: time | None = None
     customer_update_note: str | None
@@ -338,7 +339,7 @@ class CustomerProgressUpdate(BaseModel):
 WorkshopAction = Literal[
     "send_estimate", "renew_estimate", "await_approval", "await_deposit", "renew_deposit",
     "await_extra_approval", "waiting_parts", "parts_received", "create_invoice", "await_balance", "ready_for_pickup",
-    "in_workshop",
+    "in_workshop", "delivered",
 ]
 
 
@@ -358,11 +359,14 @@ class WorkshopQueueItem(BaseModel):
     balance_due: Decimal | None
     ordered_parts_count: int = 0
     parts_expected_on: date | None = None
+    delivered_at: UtcTimestamp | None = None
+    delivered_by_name: str | None = None
 
 
 class WorkshopQueueRead(BaseModel):
     workshop_date: date
     orders: list[WorkshopQueueItem]
+    delivered_orders: list[WorkshopQueueItem]
 
 
 class WorkOrderReviewFields(BaseModel):
@@ -438,6 +442,26 @@ class WorkOrderPhotoRead(BaseModel):
 
 class InternalWorkOrderPhotoRead(WorkOrderPhotoRead):
     shared_with_customer: bool
+
+
+HandoverState = Literal[
+    "await_repair", "await_invoice", "await_extra_approval", "await_balance", "ready_for_pickup", "delivered",
+]
+
+
+class WorkOrderHandoverRead(BaseModel):
+    work_order_id: uuid.UUID
+    vehicle_code: str
+    vehicle_description: str
+    state: HandoverState
+    invoice_id: uuid.UUID | None
+    has_estimate: bool
+    balance_due: Decimal | None
+    currency: str | None
+    actions: str | None
+    delivered_at: UtcTimestamp | None
+    delivered_by_name: str | None
+    photos: list[InternalWorkOrderPhotoRead]
 
 
 class PhotoVisibilityUpdate(BaseModel):

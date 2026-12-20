@@ -26,7 +26,7 @@ MECHANIC = {
 }
 ADVISOR = {
     "create_vehicle", "update_vehicle", "set_vehicle_archived", "deliver_work_order", "update_customer_progress", "technician_summary",
-    "list_workshop_queue", "create_part_order", "update_part_order",
+    "list_workshop_queue", "get_work_order_handover", "create_part_order", "update_part_order",
     "create_appointment", "list_appointments", "update_appointment", "list_appointment_history", "create_maintenance_reminder",
     "list_appointment_intake", "create_appointment_intake",
     "list_maintenance_reminders", "update_maintenance_reminder", "schedule_summary",

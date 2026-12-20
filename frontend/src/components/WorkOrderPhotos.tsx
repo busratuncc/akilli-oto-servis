@@ -7,7 +7,7 @@ import { formatDate } from "../utils";
 
 type PhotoActions = (photo: WorkOrderPhoto) => React.ReactNode;
 
-function Gallery({ photos, url, actions }: {
+export function WorkOrderPhotoGallery({ photos, url, actions }: {
   photos: WorkOrderPhoto[];
   url: (id: string) => string | undefined;
   actions?: PhotoActions;
@@ -89,7 +89,7 @@ export function WorkOrderPhotos({ orderId, role }: { orderId: string; role: Work
 
   return <section className="order-review-panel">
     <h4>{t("photos.title")}</h4>
-    {loading ? <p>{t("common.loading")}</p> : <Gallery photos={photos} url={(id) => api.workOrderPhotoUrl(orderId, id)} actions={(photo) => (
+    {loading ? <p>{t("common.loading")}</p> : <WorkOrderPhotoGallery photos={photos} url={(id) => api.workOrderPhotoUrl(orderId, id)} actions={(photo) => (
       <div className="photo-actions">
         <small>{t(photo.shared_with_customer ? "photos.shared" : "photos.private")}</small>
         {role !== "mechanic" && <button className="ghost-button" disabled={busy} onClick={() => void run(
@@ -144,7 +144,7 @@ export function CustomerWorkOrderPhotos({ estimateId, token }: { estimateId: str
   if (!images.length && !error) return null;
   return <section className="order-review-panel">
     <h3>{t("photos.title")}</h3>
-    <Gallery photos={images.map((item) => item.photo)} url={(id) => images.find((item) => item.photo.id === id)?.url} />
+    <WorkOrderPhotoGallery photos={images.map((item) => item.photo)} url={(id) => images.find((item) => item.photo.id === id)?.url} />
     {error && <p role="alert">{t("photos.error")}</p>}
   </section>;
 }
