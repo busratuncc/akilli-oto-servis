@@ -15,6 +15,7 @@ import { formatDate, formatNumber, orderCode } from "../../../../frontend/src/ut
 import { api, errorText, sessionHeaders } from "../../api";
 import type { PhotoStage, Vehicle, WorkOrder, WorkOrderPhoto } from "../../api";
 import { useAppearance } from "../../appearance";
+import { OrderPhotoComparison } from "../../orderPhotoComparison";
 import { useSession } from "../../session";
 import { Button, Card, Copy, Field, Heading, Kicker, Notice, Screen, StatusBadge, Title } from "../../ui";
 
@@ -139,6 +140,7 @@ export default function OrderDetails() {
         </Card>
         <Card>
           <Title small>{t("photos.title")}</Title>
+          {session && <OrderPhotoComparison orderId={id} photos={data.photos} session={session} />}
         {canUpload && data.photos.length < photoLimit && (
           <View style={{ gap: 12 }}>
             <View style={styles.actions}>
