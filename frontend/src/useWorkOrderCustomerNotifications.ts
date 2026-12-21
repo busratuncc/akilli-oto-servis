@@ -13,7 +13,7 @@ export function createCustomerNotificationsHook({ useEffect, useRef, useState }:
     const [history, setHistory] = useState<CustomerNotification[]>();
     const [failed, setFailed] = useState(false);
     const [confirming, setConfirming] = useState(false);
-    const [saveFailed, setSaveFailed] = useState(false);
+    const [saveError, setSaveError] = useState<"saveError" | "planChanged">();
     const [saving, setSaving] = useState(false);
     const [reloadCount, setReloadCount] = useState(0);
     const pendingId = useRef<string | null>(null);
@@ -33,28 +33,28 @@ export function createCustomerNotificationsHook({ useEffect, useRef, useState }:
 
     function cancel() {
       setConfirming(false);
-      setSaveFailed(false);
+      setSaveError(undefined);
     }
 
     async function confirm() {
       if (inFlight.current) return;
       inFlight.current = true;
       setSaving(true);
-      setSaveFailed(false);
+      setSaveError(undefined);
       try {
         pendingId.current ??= newRequestId();
         const record = await write(pendingId.current);
         setHistory(current => [record, ...(current ?? []).filter(item => item.id !== record.id)]);
         setConfirming(false);
         pendingId.current = null;
-      } catch {
-        setSaveFailed(true);
+      } catch (error) {
+        setSaveError(error instanceof Error && "status" in error && error.status === 409 ? "planChanged" : "saveError");
       } finally {
         setSaving(false);
         inFlight.current = false;
       }
     }
 
-    return { history, failed, confirming, saving, saveFailed, reload, setConfirming, cancel, confirm };
+    return { history, failed, confirming, saving, saveError, reload, setConfirming, cancel, confirm };
   };
 }

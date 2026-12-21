@@ -9,13 +9,13 @@ import { newClientRequestId } from "../workOrderDraft";
 
 const useCustomerNotifications = createCustomerNotificationsHook({ useEffect, useRef, useState });
 
-export function WorkOrderCustomerNotifications({ orderId }: { orderId: string }) {
+export function WorkOrderCustomerNotifications({ orderId, planRevision }: { orderId: string; planRevision?: number }) {
   const { t, language } = useI18n();
   const location = useLocation();
   const section = useRef<HTMLElement>(null);
   const read = useCallback(() => api.workOrderCustomerNotifications(orderId), [orderId]);
-  const write = useCallback((id: string) => api.recordWorkOrderCustomerNotification(orderId, id), [orderId]);
-  const { history, failed, confirming, saving, saveFailed, reload, setConfirming, cancel, confirm } =
+  const write = useCallback((id: string) => api.recordWorkOrderCustomerNotification(orderId, id, planRevision), [orderId, planRevision]);
+  const { history, failed, confirming, saving, saveError, reload, setConfirming, cancel, confirm } =
     useCustomerNotifications(read, write, newClientRequestId);
   useEffect(() => {
     if (location.hash === "#customer-notifications") {
@@ -44,11 +44,11 @@ export function WorkOrderCustomerNotifications({ orderId }: { orderId: string })
         <p>{t("customerNotification.confirmText")}</p>
         <div className="customer-notification-buttons">
           <button type="button" className="ghost-button" disabled={saving} onClick={cancel}>{t("common.cancel")}</button>
-          <button type="button" className="primary-button" disabled={saving} onClick={() => void confirm()}>
+          <button type="button" className="primary-button" disabled={saving || saveError === "planChanged"} onClick={() => void confirm()}>
             {t(saving ? "common.saving" : "customerNotification.confirm")}
           </button>
         </div>
-        {saveFailed && <p role="alert" className="inline-warning">{t("customerNotification.saveError")}</p>}
+        {saveError && <p role="alert" className="inline-warning">{t(`customerNotification.${saveError}`)}</p>}
       </> : <button type="button" className="secondary-button" onClick={() => setConfirming(true)}>
         {t(history.length ? "customerNotification.markAgain" : "customerNotification.mark")}
       </button>}

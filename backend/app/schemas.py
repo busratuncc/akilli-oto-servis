@@ -343,6 +343,7 @@ class WorkOrderRead(BaseModel):
     delivered_by_name: str | None = None
     expected_delivery_on: date | None
     expected_delivery_time: time | None = None
+    delivery_plan_revision: int = 0
     delivery_delay_reason: str | None = None
     customer_update_note: str | None
     customer_show_delivery_date: bool = True
@@ -395,6 +396,8 @@ class WorkshopQueueItem(BaseModel):
     expected_delivery_time: time | None
     delivery_delay_reason: str | None = None
     delivery_state: DeliveryState
+    customer_notification_state: Literal["pending", "notified", "renotify"] | None = None
+    customer_notified_at: UtcTimestamp | None = None
     invoice_id: uuid.UUID | None
     has_estimate: bool
     balance_due: Decimal | None
@@ -1218,6 +1221,7 @@ class CustomerNotificationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     request_id: uuid.UUID
+    delivery_plan_revision: int | None = Field(default=None, ge=0)
 
 
 class CustomerNotificationRead(BaseModel):

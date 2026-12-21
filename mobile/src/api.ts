@@ -181,9 +181,9 @@ export const api = {
     json<WorkOrderCustomerPhone>(`/work-orders/${encodeURIComponent(orderId)}/customer-phone`, { session, method: "PATCH", json: payload }),
   workOrderCustomerNotifications: (session: string, orderId: string) =>
     json<CustomerNotification[]>(`/work-orders/${encodeURIComponent(orderId)}/customer-notifications`, { session }),
-  recordWorkOrderCustomerNotification: (session: string, orderId: string, requestId: string) =>
+  recordWorkOrderCustomerNotification: (session: string, orderId: string, requestId: string, planRevision?: number) =>
     json<CustomerNotification>(`/work-orders/${encodeURIComponent(orderId)}/customer-notifications`, {
-      session, method: "POST", json: { request_id: requestId },
+      session, method: "POST", json: { request_id: requestId, delivery_plan_revision: planRevision },
     }),
   handover: (session: string, orderId: string) =>
     json<WorkOrderHandover>(`/work-orders/${encodeURIComponent(orderId)}/handover`, { session }),

@@ -1,7 +1,7 @@
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 
@@ -47,6 +47,7 @@ def test_queue_shows_technician_and_orders_pickups_by_local_time(clients, monkey
     rows = checked(owner.get(QUEUE))["orders"]
     assert [row["work_order_id"] for row in rows] == [late["id"], today["id"], date_only["id"], missing["id"]]
     assert [row["delivery_state"] for row in rows] == ["overdue", "today", "today", "unscheduled"]
+    assert [row["customer_notification_state"] for row in rows] == ["pending", None, None, None]
     assert (rows[0]["technician_name"], rows[0]["technician_id"], rows[0]["expected_delivery_time"]) == (
         "Sorumlu Usta", technician["id"], "13:30:00",
     )
@@ -66,6 +67,68 @@ def test_queue_shows_technician_and_orders_pickups_by_local_time(clients, monkey
     assert moved["expected_delivery_time"] is None
     row = next(item for item in checked(owner.get(QUEUE))["orders"] if item["work_order_id"] == today["id"])
     assert row["delivery_state"] == "planned"
+
+
+def test_queue_notification_follows_the_current_delivery_plan(clients, monkeypatch):
+    owner, _ = clients
+    job = create_order(owner, create_vehicle(owner, "Q-NOTIFY"), "P0300")
+    base = f"/api/work-orders/{job['id']}"
+    history = f"{base}/customer-notifications"
+    progress = f"{base}/customer-progress"
+    today = scheduling.workshop_today()
+    day = (today + timedelta(days=2)).isoformat()
+    instant = datetime.combine(today + timedelta(days=1), time(9), scheduling.WORKSHOP_TIMEZONE)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(main, "datetime", Clock)
+    plan = {
+        "expected_delivery_on": day, "expected_delivery_time": "14:00", "version": None,
+        "delivery_delay_reason": "Parça bekleniyor", "customer_update_note": None,
+    }
+
+    def row():
+        return checked(owner.get(QUEUE))["orders"][0]
+
+    saved = checked(owner.put(progress, json=plan))
+    assert row()["customer_notification_state"] == "pending"
+    assert row()["customer_notified_at"] is None
+    first_request = {"request_id": str(uuid4()), "delivery_plan_revision": saved["delivery_plan_revision"]}
+    first = checked(owner.post(history, json=first_request), 201)
+    assert row()["customer_notification_state"] == "notified"
+    assert row()["customer_notified_at"] == first["notified_at"]
+
+    # A note, private reason, or visibility edit keeps the same delivery plan.
+    instant += timedelta(seconds=1)
+    plan.update(version=saved["customer_updated_at"], customer_update_note="Yeni not", customer_show_delivery_time=True)
+    edited = checked(owner.put(progress, json={**plan, "delivery_delay_reason": "Parça sevkiyatı gecikti"}))
+    assert edited["delivery_plan_revision"] == first_request["delivery_plan_revision"]
+    assert row()["customer_notification_state"] == "notified"
+
+    instant += timedelta(seconds=1)
+    moved = checked(owner.put(progress, json={**plan, "version": edited["customer_updated_at"], "expected_delivery_time": "16:00"}))
+    assert row()["customer_notification_state"] == "renotify"
+    assert row()["customer_notified_at"] == first["notified_at"]
+    assert checked(owner.post(history, json=first_request), 201) == first
+    assert owner.post(history, json={**first_request, "request_id": str(uuid4())}).status_code == 409
+    assert row()["customer_notification_state"] == "renotify"
+
+    instant += timedelta(seconds=1)
+    restored = checked(owner.put(progress, json={**plan, "version": moved["customer_updated_at"]}))
+    assert row()["customer_notification_state"] == "renotify"
+    second = checked(owner.post(history, json={
+        "request_id": str(uuid4()), "delivery_plan_revision": restored["delivery_plan_revision"],
+    }), 201)
+    assert row()["customer_notification_state"] == "notified"
+    instant += timedelta(seconds=1)
+    checked(owner.put(progress, json={
+        **plan, "version": restored["customer_updated_at"], "expected_delivery_on": (today + timedelta(days=3)).isoformat(),
+    }))
+    assert row()["customer_notification_state"] == "renotify"
+    assert checked(owner.get(history)) == [second, first]
 
 
 def test_queue_tracks_approved_job_until_delivery_and_isolates_workshops(clients):

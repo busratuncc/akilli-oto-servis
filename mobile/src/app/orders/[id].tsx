@@ -150,7 +150,8 @@ export default function OrderDetails() {
         </Card>
         {session && account?.user.role !== "mechanic" && <WorkOrderCustomerPhoneEditor key={data.order.id} orderId={data.order.id} session={session} />}
         {session && account?.user.role !== "mechanic" && data.order.delivery_delay_reason &&
-          <WorkOrderCustomerNotifications key={`notifications:${data.order.id}`} orderId={data.order.id} session={session} />}
+          <WorkOrderCustomerNotifications key={`notifications:${data.order.id}:${data.order.delivery_plan_revision}`}
+            orderId={data.order.id} session={session} planRevision={data.order.delivery_plan_revision} />}
         <Card>
           <Title small>{t("photos.title")}</Title>
           {session && <OrderPhotoComparison orderId={id} photos={data.photos} session={session} />}

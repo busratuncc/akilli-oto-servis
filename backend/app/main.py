@@ -37,6 +37,7 @@ PUBLIC_API_PATHS = {
 }
 PUBLIC_API_PREFIXES = (f"{settings.api_prefix}/public/estimates/", f"{settings.api_prefix}/public/service-tracking/")
 MOBILE_WEB_SESSION_PATH = f"{settings.api_prefix}/auth/mobile-web"
+CUSTOMER_NOTIFICATION_EVENT = "work_order.customer_notified_whatsapp"
 MOBILE_WEB_PAGES = frozenset({
     "/", "/vehicles", "/work-orders", "/workshop-queue", "/appointments", "/technicians",
     "/analytics", "/inspections", "/estimates", "/inventory", "/finance", "/assistant", "/settings", "/team",
@@ -1761,19 +1762,29 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
         .correlate(order)
         .scalar_subquery()
     )
+    event = models.AuditEvent
+    notifications = select(
+        event.entity_id.label("order_id"),
+        func.max(event.created_at).label("last_at"),
+        func.max(func.coalesce(event.event_data["delivery_plan_revision"].as_integer(), 0)).label("revision"),
+    ).where(
+        event.user_id == owner_id, event.entity_type == "work_order", event.event_type == CUSTOMER_NOTIFICATION_EVENT,
+    ).group_by(event.entity_id).subquery()
     query = (
         select(
             order, vehicle.anonymous_code, vehicle.brand, vehicle.model, technician.id, technician.full_name, record, invoice,
             part_summary.c.ordered, part_summary.c.received, part_summary.c.expected_on, invoice_pending_extra(invoice.id),
+            notifications.c.last_at, notifications.c.revision,
         )
         .join(vehicle, vehicle.id == order.vehicle_id)
         .outerjoin(technician, (technician.id == order.technician_id) & (technician.owner_id == owner_id))
         .outerjoin(record, (record.id == current_estimate) & order.delivered_at.is_(None))
         .outerjoin(invoice, (invoice.work_order_id == order.id) & (invoice.owner_id == owner_id) & order.delivered_at.is_(None))
         .outerjoin(part_summary, part_summary.c.work_order_id == order.id)
+        .outerjoin(notifications, (notifications.c.order_id == order.id) & order.delivered_at.is_(None))
         .options(
             load_only(order.id, order.status, order.expected_delivery_on, order.expected_delivery_time, order.delivery_delay_reason,
-                      order.delivered_at, order.delivered_by_name),
+                      order.delivery_plan_revision, order.delivered_at, order.delivered_by_name),
             selectinload(invoice.payments),
         )
         .where(vehicle.owner_id == owner_id, order.status != "cancelled")
@@ -1785,12 +1796,21 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
     )
     jobs = []
     delivered = []
-    for job, code, brand, model, technician_id, technician_name, active_estimate, current_invoice, ordered, received, expected, pending_extra in db.execute(query):
+    for job, code, brand, model, technician_id, technician_name, active_estimate, current_invoice, ordered, received, expected, pending_extra, notified_at, notified_revision in db.execute(query):
         balance = (
             finance.balance_due(current_invoice)
             if current_invoice is not None and current_invoice.status != "cancelled" else None
         )
         rows = delivered if job.delivered_at else jobs
+        delivery_state = "unscheduled" if job.delivered_at else scheduling.delivery_state(
+            job.expected_delivery_on, job.expected_delivery_time, local_now,
+        )
+        notification_state = None
+        if not job.delivered_at and (job.delivery_delay_reason or delivery_state == "overdue" or notified_at is not None):
+            if notified_at is None:
+                notification_state = "pending"
+            else:
+                notification_state = "notified" if (notified_revision or 0) == job.delivery_plan_revision else "renotify"
         rows.append(schemas.WorkshopQueueItem(
             work_order_id=job.id,
             vehicle_code=code,
@@ -1802,8 +1822,9 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
             expected_delivery_on=job.expected_delivery_on,
             expected_delivery_time=job.expected_delivery_time,
             delivery_delay_reason=job.delivery_delay_reason,
-            delivery_state=("unscheduled" if job.delivered_at else
-                            scheduling.delivery_state(job.expected_delivery_on, job.expected_delivery_time, local_now)),
+            delivery_state=delivery_state,
+            customer_notification_state=notification_state,
+            customer_notified_at=notified_at if notification_state else None,
             invoice_id=current_invoice.id if current_invoice else None,
             has_estimate=active_estimate is not None,
             balance_due=balance,
@@ -2181,6 +2202,8 @@ def update_customer_progress(
     previous_update = visible_customer_update(order)
     for field, value in changes.items():
         setattr(order, field, value)
+    if {"expected_delivery_on", "expected_delivery_time"} & changes.keys():
+        order.delivery_plan_revision += 1
     order.customer_updated_at = datetime.now(timezone.utc)
     if visible_customer_update(order) != previous_update:
         order.customer_visible_updated_at = order.customer_updated_at
@@ -2238,7 +2261,7 @@ def customer_notification_events(owner_id: uuid.UUID, order_id: uuid.UUID):
     event = models.AuditEvent
     return select(event).where(
         event.user_id == owner_id, event.entity_type == "work_order", event.entity_id == order_id,
-        event.event_type == "work_order.customer_notified_whatsapp",
+        event.event_type == CUSTOMER_NOTIFICATION_EVENT,
     )
 
 
@@ -2282,10 +2305,15 @@ def record_work_order_customer_notification(
     request_match = models.AuditEvent.event_data["request_id"].as_string() == str(payload.request_id)
     if event := db.scalar(events.where(request_match)):
         return customer_notification_read(event)
+    if payload.delivery_plan_revision is not None and payload.delivery_plan_revision != order.delivery_plan_revision:
+        raise HTTPException(status_code=409, detail="Teslim planı değişti. Güncel planı kontrol edip tekrar bildirin")
     auth.add_audit_event(
-        db, owner_id, "work_order.customer_notified_whatsapp",
+        db, owner_id, CUSTOMER_NOTIFICATION_EVENT,
         entity_type="work_order", entity_id=order.id,
-        event_data={"request_id": str(payload.request_id), "actor_name": request.state.user.full_name},
+        event_data={
+            "request_id": str(payload.request_id), "actor_name": request.state.user.full_name,
+            "delivery_plan_revision": order.delivery_plan_revision,
+        },
         created_at=datetime.now(timezone.utc),
     )
     db.commit()

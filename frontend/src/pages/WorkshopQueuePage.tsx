@@ -202,6 +202,16 @@ export function WorkshopQueuePage() {
             {order.delivery_delay_reason && <small className="queue-delay-reason">
               {t("delay.reason")} · {order.delivery_delay_reason}
             </small>}
+            {order.customer_notification_state && <div className="queue-customer-notification">
+              <span className={`queue-notification-state ${order.customer_notification_state}`}>
+                {t(`customerNotification.queue.${order.customer_notification_state}`)}
+              </span>
+              {order.customer_notified_at && <small>
+                {t("customerNotification.last")} · <time dateTime={order.customer_notified_at}>
+                  {formatDate(order.customer_notified_at, language, "Europe/Istanbul")}
+                </time>
+              </small>}
+            </div>}
             {order.action !== "delivered" && order.status !== "cancelled" && <>
               <Link className="ghost-button queue-reschedule" to={`/work-orders/${order.work_order_id}/delivery-plan`}>
                 {t("delay.open")}

@@ -402,7 +402,8 @@ export function WorkOrdersPage({
                 <div className="detail-block"><span>{t("orders.complaint")}</span><p>{selectedOrder.customer_complaint}</p></div>
                 {intake && <WorkOrderCustomerPhoneEditor key={selectedOrder.id} orderId={selectedOrder.id} />}
                 {intake && selectedOrder.delivery_delay_reason && <WorkOrderCustomerNotifications
-                  key={`notifications:${selectedOrder.id}`} orderId={selectedOrder.id} />}
+                  key={`notifications:${selectedOrder.id}:${selectedOrder.delivery_plan_revision}`}
+                  orderId={selectedOrder.id} planRevision={selectedOrder.delivery_plan_revision} />}
                 {selectedOrder.mileage != null && <div className="detail-block"><span>{t("orders.mileage")}</span><p>{formatNumber(selectedOrder.mileage, language)} km</p></div>}
                 {selectedOrder.symptoms && <div className="detail-block"><span>{t("orders.symptomsShort")}</span><p>{selectedOrder.symptoms}</p></div>}
                 {selectedOrder.diagnosis && <div className="detail-block"><span>{t("orders.diagnosis")}</span><p>{selectedOrder.diagnosis}</p></div>}

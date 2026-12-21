@@ -10,11 +10,15 @@ import { Button, Card, Copy, Notice, Title } from "./ui";
 
 const useCustomerNotifications = createCustomerNotificationsHook({ useEffect, useRef, useState });
 
-export function WorkOrderCustomerNotifications({ orderId, session }: { orderId: string; session: string }) {
+export function WorkOrderCustomerNotifications({ orderId, session, planRevision }: {
+  orderId: string;
+  session: string;
+  planRevision?: number;
+}) {
   const { language, t } = useAppearance();
   const read = useCallback(() => api.workOrderCustomerNotifications(session, orderId), [session, orderId]);
-  const write = useCallback((id: string) => api.recordWorkOrderCustomerNotification(session, orderId, id), [session, orderId]);
-  const { history, failed, confirming, saving, saveFailed, reload, setConfirming, cancel, confirm } =
+  const write = useCallback((id: string) => api.recordWorkOrderCustomerNotification(session, orderId, id, planRevision), [session, orderId, planRevision]);
+  const { history, failed, confirming, saving, saveError, reload, setConfirming, cancel, confirm } =
     useCustomerNotifications(read, write, randomUUID);
 
   return <Card>
@@ -31,9 +35,9 @@ export function WorkOrderCustomerNotifications({ orderId, session }: { orderId: 
     </View>)}
     {history && (confirming ? <>
       <Copy>{t("customerNotification.confirmText")}</Copy>
-      <Button label={t("customerNotification.confirm")} busy={saving} onPress={() => void confirm()} />
+      <Button label={t("customerNotification.confirm")} busy={saving} disabled={saveError === "planChanged"} onPress={() => void confirm()} />
       <Button label={t("common.cancel")} secondary disabled={saving} onPress={cancel} />
-      {saveFailed && <Notice message={t("customerNotification.saveError")} />}
+      {saveError && <Notice message={t(`customerNotification.${saveError}`)} />}
     </> : <Button secondary label={t(history.length ? "customerNotification.markAgain" : "customerNotification.mark")}
       onPress={() => setConfirming(true)} />)}
   </Card>;

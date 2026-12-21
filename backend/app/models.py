@@ -80,6 +80,7 @@ class WorkOrder(Base):
     delivered_by_name: Mapped[str | None] = mapped_column(String(120))
     expected_delivery_on: Mapped[date | None] = mapped_column(Date)
     expected_delivery_time: Mapped[time | None] = mapped_column(Time)
+    delivery_plan_revision: Mapped[int] = mapped_column(Integer, server_default="0")
     delivery_delay_reason: Mapped[str | None] = mapped_column(String(600))
     customer_update_note: Mapped[str | None] = mapped_column(String(600))
     customer_show_delivery_date: Mapped[bool] = mapped_column(Boolean, server_default=true())
