@@ -47,6 +47,7 @@ import type {
   ReservedWorkOrderPart,
   PartOrder,
   PartDeliveryImpact,
+  PartReadyNotification,
   CardPaymentStartResult,
   CardChallenge,
   CardChallengeVerifyResult,
@@ -287,6 +288,9 @@ export const api = {
       method: "POST", body: JSON.stringify({ request_id: requestId, delivery_plan_revision: planRevision }),
     }),
   workshopQueue: (signal?: AbortSignal) => request<WorkshopQueue>("/workshop-queue", { signal }),
+  partReadyNotifications: (signal?: AbortSignal) =>
+    request<PartReadyNotification[]>("/part-ready-notifications", { signal, cache: "no-store" }),
+  readPartReadyNotification: (id: string) => request<void>(`/part-ready-notifications/${id}/read`, { method: "PATCH" }),
   listInvoices: () => request<Invoice[]>("/invoices"),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),
   financialPdfPath: (resource: "estimates" | "invoices", id: string, language: "tr" | "en") =>
@@ -419,6 +423,7 @@ export const api = {
     weekly_capacity_hours: string;
     color: string;
     active: boolean;
+    notification_user_id: string | null;
   }>) => request<Technician>(`/technicians/${id}`, {
     method: "PATCH",
     body: JSON.stringify(payload),

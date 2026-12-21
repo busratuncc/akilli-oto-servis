@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { ArrowUpRight, CalendarClock, ListTodo, RefreshCw, UserRound } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, CalendarClock, ListTodo, PackageCheck, RefreshCw, UserRound } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 
 import { api } from "../api";
@@ -8,8 +8,8 @@ import { DeliveryDelayWhatsApp } from "../components/DeliveryDelayWhatsApp";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 import { sendToMobilePanel } from "../mobilePanel";
-import type { WorkshopAction, WorkshopQueue, WorkshopQueueItem } from "../types";
-import { formatCurrency, formatDate, formatDateOnly, orderCode, vehicleSearchKey } from "../utils";
+import type { PendingPartOrder, WorkshopAction, WorkshopQueue, WorkshopQueueItem } from "../types";
+import { formatCurrency, formatDate, formatDateOnly, formatNumber, orderCode, vehicleSearchKey } from "../utils";
 
 const groups = ["all", "estimate", "parts", "payment", "pickup", "delivered", "workshop"] as const;
 type Group = typeof groups[number];
@@ -57,7 +57,7 @@ function reasonKey(order: WorkshopQueueItem) {
   return `queue.action.${order.action}`;
 }
 
-export function WorkshopQueuePage() {
+export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Promise<void>; notify: (message: string) => void }) {
   const { language, t } = useI18n();
   const { state } = useLocation();
   const updatedOrderId = typeof state?.updatedDeliveryOrderId === "string" ? state.updatedDeliveryOrderId : "";
@@ -71,6 +71,10 @@ export function WorkshopQueuePage() {
   const technicianFilterId = useId();
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [confirmation, setConfirmation] = useState<string | null>(null);
+  const [receiving, setReceiving] = useState(false);
+  const [receiptError, setReceiptError] = useState("");
+  const inFlight = useRef(false);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -90,6 +94,24 @@ export function WorkshopQueuePage() {
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+
+  async function receivePart(orderId: string, part: PendingPartOrder) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setReceiving(true);
+    setReceiptError("");
+    try {
+      await api.updatePartOrder(orderId, part.id, "received");
+      setConfirmation(null);
+      notify(t("partsReady.receiptSaved"));
+      await Promise.all([load(), onChanged()]);
+    } catch (error) {
+      setReceiptError(error instanceof Error ? error.message : t("procurement.saveError"));
+    } finally {
+      inFlight.current = false;
+      setReceiving(false);
+    }
+  }
 
   const view = useMemo(() => {
     const counts: Record<Group, number> = { all: 0, estimate: 0, parts: 0, payment: 0, pickup: 0, delivered: 0, workshop: 0 };
@@ -119,7 +141,7 @@ export function WorkshopQueuePage() {
       const affectedParts = order.affected_parts ?? [];
       const matches = [orderCode(order.work_order_id), order.vehicle_code, order.vehicle_description, order.technician_name,
         order.delivered_by_name, order.delivery_delay_reason, t(reasonKey(order)),
-        ...affectedParts.flatMap(({ part_name, sku }) => [part_name, sku])]
+        ...(order.pending_parts ?? affectedParts).flatMap(({ part_name, sku }) => [part_name, sku])]
         .some((value) => value && vehicleSearchKey(value).includes(normalized));
       if (!matches) continue;
       if (affectedParts.length > 0) affectedCount++;
@@ -141,11 +163,12 @@ export function WorkshopQueuePage() {
   return <div className="page-stack">
     <section className="page-title-row">
       <div><h2>{t("queue.title")}</h2><p>{t("queue.help")}</p></div>
-      <button type="button" className="ghost-button" onClick={() => void load()} disabled={loading}>
+      <button type="button" className="ghost-button" onClick={() => void load()} disabled={loading || receiving}>
         <RefreshCw size={17} className={loading ? "spin" : undefined} /> {t("common.refresh")}
       </button>
     </section>
     {failed && <p className="inline-warning" role="alert">{t(queue ? "queue.stale" : "queue.loadError")}</p>}
+    {receiptError && <p className="inline-warning" role="alert">{receiptError}</p>}
     {!queue && loading && <p className="loading-card" role="status">{t("common.loading")}</p>}
     {queue && <section className="panel workshop-queue" aria-busy={loading}>
       <div className="queue-filters" role="group" aria-label={t("queue.groups")}>
@@ -217,6 +240,23 @@ export function WorkshopQueuePage() {
                 {t("procurement.title")} <ArrowUpRight size={13} aria-hidden="true" />
               </Link>
             </div>}
+            {!!order.pending_parts?.length && !["completed", "cancelled"].includes(order.status) && <ul className="queue-part-receipts">
+              {order.pending_parts.map((part) => <li key={part.id}>
+                <strong>{part.part_name}</strong>
+                <small>{part.sku} · {formatNumber(Number(part.quantity), language)} {t(`inventory.unit.${part.unit}`)}</small>
+                {confirmation === part.id ? <div className="queue-receipt-confirmation">
+                  <small>{t("partsReady.receiptHelp")}</small>
+                  <div className="procurement-actions">
+                    <button type="button" className="primary-button" disabled={receiving}
+                      onClick={() => void receivePart(order.work_order_id, part)}>{t(receiving ? "common.saving" : "partsReady.confirmReceipt")}</button>
+                    <button type="button" className="ghost-button" disabled={receiving} onClick={() => setConfirmation(null)}>{t("common.cancel")}</button>
+                  </div>
+                </div> : <button type="button" className="secondary-button" disabled={loading || receiving}
+                  onClick={() => { setReceiptError(""); setConfirmation(part.id); }}>
+                  <PackageCheck size={16} aria-hidden="true" /> {t("procurement.receive")}
+                </button>}
+              </li>)}
+            </ul>}
             {order.action === "await_balance" && order.balance_due != null && <span>
               <small>{t("finance.balance")}</small>
               <strong>{formatCurrency(order.balance_due, language)}</strong>

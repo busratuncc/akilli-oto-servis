@@ -15,11 +15,12 @@ import {
 import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { Technician, TechnicianSummary } from "../types";
+import type { AuthUser, TeamMember, Technician, TechnicianSummary } from "../types";
 import { formatNumber } from "../utils";
 
 type Props = {
   readOnly: boolean;
+  user: AuthUser;
   notify: (message: string) => void;
   reportError: (message: string) => void;
 };
@@ -32,7 +33,7 @@ const emptyForm = {
   color: "#3468D4",
 };
 
-export function TechniciansPage({ readOnly, notify, reportError }: Props) {
+export function TechniciansPage({ readOnly, user, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const creation = useCreationPage();
   const [technicians, setTechnicians] = useState<Technician[]>([]);
@@ -43,6 +44,7 @@ export function TechniciansPage({ readOnly, notify, reportError }: Props) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [members, setMembers] = useState<TeamMember[] | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -63,6 +65,17 @@ export function TechniciansPage({ readOnly, notify, reportError }: Props) {
   }, [reportError, t]);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    if (readOnly) return;
+    let active = true;
+    void api.teamMembers().then((rows) => {
+      if (active) setMembers(rows.filter((member) => member.role === "mechanic"));
+    }).catch(() => {
+      if (active) reportError(t("partsReady.accountsError"));
+    });
+    return () => { active = false; };
+  }, [readOnly, reportError, t]);
 
   const unassignedWork = useMemo(
     () => (summary?.unassigned_active_appointments ?? 0) + (summary?.unassigned_active_work_orders ?? 0),
@@ -164,6 +177,21 @@ export function TechniciansPage({ readOnly, notify, reportError }: Props) {
               <button className="icon-button" title={t("technicians.saveCapacity")} disabled={updatingId === item.id || !capacityDrafts[item.id]} onClick={() => void updateTechnician(item.id, { weekly_capacity_hours: capacityDrafts[item.id] }, t("technicians.capacitySaved"))}><Save size={16} /></button>
               <button className={item.active ? "ghost-button" : "secondary-button"} disabled={updatingId === item.id} onClick={() => void updateTechnician(item.id, { active: !item.active }, t(item.active ? "technicians.deactivated" : "technicians.activated"))}>{t(item.active ? "technicians.deactivate" : "technicians.activate")}</button>
             </div>}
+            {!readOnly && members && <label className="technician-notification-account">
+              {t("partsReady.account")}
+              <select aria-label={`${t("partsReady.account")} · ${item.full_name}`}
+                value={item.notification_user_id ?? ""} disabled={updatingId !== null}
+                onChange={(event) => void updateTechnician(item.id, { notification_user_id: event.target.value || null }, t("partsReady.accountSaved"))}>
+                <option value="">{t("partsReady.noAccount")}</option>
+                {item.notification_user_id && item.notification_user_id !== user.id
+                  && !members.some((member) => member.id === item.notification_user_id)
+                  && <option value={item.notification_user_id}>{t("partsReady.inactiveAccount")}</option>}
+                {[{ id: user.id, full_name: user.full_name, email: user.email }, ...members].map((member) => <option key={member.id}
+                  value={member.id} disabled={technicians.some((other) => other.id !== item.id && other.notification_user_id === member.id)}>
+                  {member.full_name} · {member.email}
+                </option>)}
+              </select>
+            </label>}
           </article>;
         })}
         {technicians.length === 0 && <div className="panel empty-state technician-empty"><UsersRound size={34} /><p>{t("technicians.empty")}</p><small>{t("technicians.emptyHelp")}</small></div>}

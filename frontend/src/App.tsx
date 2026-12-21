@@ -5,6 +5,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-
 import { api, ApiError } from "./api";
 import { canOpenPage } from "./access";
 import { Sidebar } from "./components/Sidebar";
+import { PartReadyNotifications } from "./components/PartReadyNotifications";
 import { useI18n } from "./i18n";
 import { sendToMobilePanel } from "./mobilePanel";
 import { testCardPaymentsEnabled } from "./releaseConfig";
@@ -207,6 +208,7 @@ function App() {
             <label className="compact-select" title={t("common.language")}><Languages size={16} /><select value={language} onChange={(event) => void changeLanguage(event.target.value as "tr" | "en")}><option value="tr">TR</option><option value="en">EN</option></select></label>
             <button className="icon-button" title={theme === "dark" ? t("common.light") : t("common.dark")} onClick={toggleTheme}>{theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}</button>
             <button className="icon-button" title={t("common.refresh")} onClick={() => void refresh()} disabled={loading}><RefreshCw size={18} className={loading ? "spin" : ""} /></button>
+            {user.role !== "advisor" && <PartReadyNotifications key={`${user.id}:${user.workshop_id ?? user.id}`} onOpenOrder={refresh} />}
             <button className="user-button" title={`${user.full_name} · ${user.email}`} onClick={() => void logout()}><span>{user.full_name.split(" ")[0]}</span><LogOut size={17} /><span className="sr-only">{t("common.logout")}</span></button>
           </div>
         </header>
@@ -220,11 +222,11 @@ function App() {
             <Route path="/vehicles" element={<VehiclesPage canManage={user.role !== "mechanic"} canDelete={user.role === "owner"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
             <Route path="/vehicles/:vehicleId" element={<VehicleHistoryPage key={location.pathname} />} />
             <Route path="/work-orders" element={<WorkOrdersPage key={`${user.id}:${user.workshop_id ?? user.id}`} draftKey={`autoservis:work-order-draft:v1:${user.id}:${user.workshop_id ?? user.id}`} role={user.role} vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={setNotice} reportError={setError} />} />
-            <Route path="/workshop-queue" element={<WorkshopQueuePage />} />
+            <Route path="/workshop-queue" element={<WorkshopQueuePage onChanged={refresh} notify={setNotice} />} />
             <Route path="/work-orders/:workOrderId/delivery-plan" element={<DeliveryPlanPage key={location.pathname} onChanged={refresh} notify={setNotice} />} />
             <Route path="/work-orders/:workOrderId/handover" element={<WorkOrderHandoverPage key={location.pathname} onDelivered={refresh} />} />
             <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
-            <Route path="/technicians" element={<TechniciansPage readOnly={user.role !== "owner"} notify={setNotice} reportError={setError} />} />
+            <Route path="/technicians" element={<TechniciansPage user={user} readOnly={user.role !== "owner"} notify={setNotice} reportError={setError} />} />
             <Route path="/analytics" element={<AnalyticsPage reportError={setError} />} />
             <Route path="/inspections" element={<InspectionsPage readOnly={user.role === "advisor"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
             <Route path="/estimates" element={<EstimatesPage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />

@@ -9,12 +9,13 @@ import { formatDate, formatDateOnly, formatNumber } from "../utils";
 
 const emptyOrder = { part_id: "", supplier: "", expected_on: "", quantity: "1" };
 
-export function WorkOrderPartOrders({ orderId, canManage, canCreate, onOpen, onClose }: {
+export function WorkOrderPartOrders({ orderId, canManage, canCreate, onOpen, onClose, onReceipt }: {
   orderId: string;
   canManage: boolean;
   canCreate: boolean;
   onOpen?: () => void;
   onClose?: () => void;
+  onReceipt?: () => Promise<void>;
 }) {
   const { language, t } = useI18n();
   const { hash } = useLocation();
@@ -100,6 +101,7 @@ export function WorkOrderPartOrders({ orderId, canManage, canCreate, onOpen, onC
     try {
       const updated = await api.updatePartOrder(orderId, item.id, status);
       setItems((current) => current?.map((row) => row.id === item.id ? updated : row) ?? [updated]);
+      if (status === "received") await onReceipt?.();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : t("procurement.saveError"));
     } finally {

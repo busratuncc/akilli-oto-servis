@@ -267,7 +267,7 @@ class User(Base):
         back_populates="user", cascade="all, delete-orphan", foreign_keys="AuditEvent.user_id"
     )
     technicians: Mapped[list["Technician"]] = relationship(
-        back_populates="owner", cascade="all, delete-orphan"
+        back_populates="owner", cascade="all, delete-orphan", foreign_keys="Technician.owner_id"
     )
 
 
@@ -324,6 +324,7 @@ class Technician(Base):
     __tablename__ = "technicians"
     __table_args__ = (
         UniqueConstraint("owner_id", "normalized_name", name="uq_technicians_owner_name"),
+        UniqueConstraint("owner_id", "notification_user_id", name="uq_technicians_notification_user"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -332,6 +333,9 @@ class Technician(Base):
     )
     full_name: Mapped[str] = mapped_column(String(120))
     normalized_name: Mapped[str] = mapped_column(String(120))
+    notification_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", name="fk_technicians_notification_user", ondelete="SET NULL"), nullable=True,
+    )
     specialty: Mapped[str | None] = mapped_column(String(120), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(24), nullable=True)
     weekly_capacity_hours: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=40)
@@ -342,7 +346,7 @@ class Technician(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
-    owner: Mapped[User] = relationship(back_populates="technicians")
+    owner: Mapped[User] = relationship(back_populates="technicians", foreign_keys=[owner_id])
     appointments: Mapped[list["Appointment"]] = relationship(back_populates="technician")
     work_orders: Mapped[list[WorkOrder]] = relationship(back_populates="technician")
 
@@ -779,6 +783,19 @@ class PartOrder(Base):
     status: Mapped[str] = mapped_column(String(16), default="ordered")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PartReadyNotification(Base):
+    __tablename__ = "part_ready_notifications"
+
+    work_order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="CASCADE"), primary_key=True,
+    )
+    receipt_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("part_orders.id", ondelete="CASCADE"), unique=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class StockMovement(Base):

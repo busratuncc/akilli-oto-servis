@@ -1,5 +1,6 @@
 import { router, useFocusEffect } from "expo-router";
 import CarFront from "lucide-react-native/icons/car-front";
+import Bell from "lucide-react-native/icons/bell";
 import Bot from "lucide-react-native/icons/bot";
 import CalendarDays from "lucide-react-native/icons/calendar-days";
 import ChartNoAxesCombined from "lucide-react-native/icons/chart-no-axes-combined";
@@ -25,7 +26,7 @@ import Wrench from "lucide-react-native/icons/wrench";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
-import type { DashboardSummary, WorkOrderStatus } from "../../../frontend/src/types";
+import type { DashboardSummary, PartReadyNotification, WorkOrderStatus } from "../../../frontend/src/types";
 import { canOpenPage } from "../../../frontend/src/access";
 import { workshopPages } from "../../../frontend/src/navigation";
 import { formatDate, orderCode, vehicleSearchKey, WORK_ORDER_STATUSES } from "../../../frontend/src/utils";
@@ -63,12 +64,50 @@ export default function Workshop() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [partNotices, setPartNotices] = useState<PartReadyNotification[]>([]);
+  const [noticesOpen, setNoticesOpen] = useState(false);
+  const [openingNotice, setOpeningNotice] = useState(false);
+  const noticeRevision = useRef(0);
   const loadAgain = useRef<(() => void) | null>(null);
   const session = account?.session;
   const canSchedule = Boolean(account && canOpenPage(account.user.role, "/appointments"));
   const userId = account?.user.id;
+  const canReceiveNotices = Boolean(account && account.user.role !== "advisor");
   const workshopId = account?.user.workshop_id ?? null;
   const intake = useMemo(() => userId ? intakeStore({ id: userId, workshop_id: workshopId }) : null, [userId, workshopId]);
+
+  useFocusEffect(useCallback(() => {
+    if (!session || !canReceiveNotices) return;
+    let active = true;
+    const load = () => {
+      const requested = ++noticeRevision.current;
+      void api.partReadyNotifications(session).then((items) => {
+        if (active && requested === noticeRevision.current) setPartNotices(items);
+      }).catch(() => { /* Retry while the workshop is open. */ });
+    };
+    load();
+    const timer = setInterval(load, 30_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [session, canReceiveNotices]));
+
+  async function openPartNotice(item: PartReadyNotification) {
+    if (!session || openingNotice) return;
+    setOpeningNotice(true);
+    setError("");
+    try {
+      await api.readPartReadyNotification(session, item.receipt_id);
+      openOrder(item.work_order_id);
+    } catch (requestError) {
+      if (!(requestError instanceof ApiError && requestError.status === 404)) {
+        setError(errorText(requestError));
+        return;
+      }
+    } finally {
+      setOpeningNotice(false);
+    }
+    noticeRevision.current += 1;
+    setPartNotices((items) => items.filter(({ receipt_id }) => receipt_id !== item.receipt_id));
+  }
 
   useFocusEffect(useCallback(() => {
     if (!session) return;
@@ -181,6 +220,15 @@ export default function Workshop() {
   </>;
 
   return <Screen header={header}>
+    {canReceiveNotices && partNotices.length > 0 && <Card>
+      <Button icon={Bell} secondary label={`${t("partsReady.notifications")} (${partNotices.length})`}
+        onPress={() => setNoticesOpen((value) => !value)} />
+      {noticesOpen && partNotices.map((item) => <View key={item.receipt_id} style={{ paddingTop: 10, gap: 6 }}>
+        <Title small>{t("partsReady.message")}</Title>
+        <Copy small>{item.vehicle_description} · {item.vehicle_code} · {orderCode(item.work_order_id)}</Copy>
+        <Button label={t("queue.openOrder")} secondary disabled={openingNotice} onPress={() => void openPartNotice(item)} />
+      </View>)}
+    </Card>}
     <Notice message={error} />
     {!records && loading && <Card><ActivityIndicator color={color.accent} accessibilityLabel={t("common.loading")} /></Card>}
     {!records && error && <Button label={t("common.refresh")} secondary onPress={() => loadAgain.current?.()} />}

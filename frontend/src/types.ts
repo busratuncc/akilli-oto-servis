@@ -125,6 +125,7 @@ export type WorkshopQueueItem = {
   balance_due: string | null;
   ordered_parts_count: number;
   parts_expected_on: string | null;
+  pending_parts?: PendingPartOrder[];
   affected_parts?: AffectedPartOrder[];
   parts_delivery_conflict?: boolean;
   delivered_at: string | null;
@@ -137,6 +138,16 @@ export type AffectedPartOrder = {
   sku: string;
   previous_expected_on: string | null;
   expected_on: string;
+};
+
+export type PendingPartOrder = AffectedPartOrder & { quantity: string; unit: string };
+
+export type PartReadyNotification = {
+  receipt_id: string;
+  work_order_id: string;
+  vehicle_code: string;
+  vehicle_description: string;
+  created_at: string;
 };
 
 export type PartDeliveryImpact = { affected_parts: AffectedPartOrder[]; latest_arrival: string | null };
@@ -693,6 +704,7 @@ export type Technician = {
   full_name: string;
   specialty: string | null;
   phone: string | null;
+  notification_user_id?: string | null;
   weekly_capacity_hours: string;
   color: string;
   active: boolean;

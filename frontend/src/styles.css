@@ -51,6 +51,15 @@ h1, h2, h3, h4, p { margin-top: 0; }
 .icon-button { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: #5c6875; }
 .icon-button:hover { color: var(--orange); border-color: #f3baa0; }
 .icon-button:disabled { opacity: .55; }
+.part-ready-notifications { position: relative; }
+.part-ready-notifications summary { position: relative; cursor: pointer; list-style: none; }
+.part-ready-notifications summary::-webkit-details-marker { display: none; }
+.part-ready-count { position: absolute; inset-block-start: -6px; inset-inline-end: -5px; padding: 2px 5px; border-radius: 12px; background: var(--orange); color: #17100c; font-size: .68rem; font-weight: 800; }
+.part-ready-menu { position: absolute; inset-inline-end: 0; top: calc(100% + 10px); width: min(320px, calc(100vw - 100px)); padding: 14px; }
+.part-ready-menu h3, .part-ready-menu p { margin: 0 0 8px; }
+.part-ready-menu ul { max-height: min(380px, 60vh); overflow: auto; margin: 0; padding: 0; list-style: none; }
+.part-ready-menu li { display: grid; gap: 5px; padding: 9px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.part-ready-menu li button { justify-self: start; }
 .user-button { min-height: 38px; max-width: 180px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border: 1px solid var(--border); border-radius: 10px; color: #53606d; background: #fff; }
 .user-button span:first-child { overflow: hidden; max-width: 120px; text-overflow: ellipsis; white-space: nowrap; font-size: .74rem; font-weight: 750; }
 .user-button:hover { color: #b04632; border-color: #efb9ae; }
@@ -316,6 +325,10 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 @media (max-width: 440px) { .delivery-plan-datetime { grid-template-columns: minmax(0, 1fr); } }
 .queue-handover-state { width: fit-content; border-radius: 8px; padding: 4px 9px; background: var(--border); font-weight: 750; }
 .queue-parts-impact { display: grid; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.queue-part-receipts { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.queue-part-receipts li { display: grid; justify-items: start; gap: 5px; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 9px; overflow-wrap: anywhere; }
+.queue-part-receipts button { min-height: 36px; height: auto; padding: 5px 9px; text-align: start; }
+.queue-receipt-confirmation { display: grid; gap: 5px; }
 .queue-reason .queue-parts-impact { padding: 8px; border-inline-start: 3px solid var(--orange); border-radius: 7px; background: color-mix(in srgb, var(--orange) 9%, var(--surface)); }
 .affected-part-list { display: grid; gap: 7px; list-style: none; padding: 0; margin: 0; }
 .affected-part-list li { display: grid; gap: 3px; }
@@ -417,6 +430,8 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .technician-actions input { min-height: 38px; padding: 7px 9px; }
 .technician-actions .icon-button { width: 42px; height: 38px; }
 .technician-actions .ghost-button, .technician-actions .secondary-button { min-height: 38px; padding: 0 10px; }
+.technician-notification-account { min-width: 0; }
+.technician-notification-account select { width: 100%; text-overflow: ellipsis; }
 .technician-empty { grid-column: 1 / -1; min-height: 250px; }
 
 .assistant-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }

@@ -440,6 +440,7 @@ export function WorkOrdersPage({
                   orderId={selectedOrder.id} canOpenStock={canOpenPage(role, "/inventory")} />
                 <WorkOrderPartOrders key={`part-orders:${selectedOrder.id}:${role}`} orderId={selectedOrder.id}
                   canManage={intake} canCreate={intake && !selectedOrder.delivered_at && !["completed", "cancelled"].includes(selectedOrder.status)}
+                  onReceipt={onChanged}
                   onOpen={creation.separate ? () => creation.open("part-order", { record: selectedOrder.id }) : undefined} />
                 <RepeatFaultPanel key={`repeat-fault:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} orders={orders} readOnly={!technical} />
                 <WorkOrderPhotos key={`${selectedOrder.id}:${role}`} orderId={selectedOrder.id} role={role} />

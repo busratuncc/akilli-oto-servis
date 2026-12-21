@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 
-import type { Appointment, AuthMessage, AuthUser, CustomerNotification, DashboardSummary, Estimate, HandoverDetails, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderCustomerPhone, WorkOrderCustomerPhoneUpdate, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
+import type { Appointment, AuthMessage, AuthUser, CustomerNotification, DashboardSummary, Estimate, HandoverDetails, ManualDepositPayload, PartReadyNotification, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderCustomerPhone, WorkOrderCustomerPhoneUpdate, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
 
 export type { AuthUser, Vehicle, WorkOrder, WorkOrderPhoto };
 export type PhotoStage = WorkOrderPhoto["stage"];
@@ -165,6 +165,9 @@ export const api = {
       session, timeoutMs: 5_000,
     }),
   dashboard: (session: string) => json<DashboardSummary>("/dashboard/summary", { session }),
+  partReadyNotifications: (session: string) => json<PartReadyNotification[]>("/part-ready-notifications", { session }),
+  readPartReadyNotification: (session: string, id: string) =>
+    json<void>(`/part-ready-notifications/${encodeURIComponent(id)}/read`, { session, method: "PATCH" }),
   orders: (session: string) => json<WorkOrder[]>("/work-orders", { session }),
   estimates: (session: string) => json<Estimate[]>("/estimates", { session }),
   recordDeposit: (session: string, estimateId: string, deposit: ManualDepositPayload) =>

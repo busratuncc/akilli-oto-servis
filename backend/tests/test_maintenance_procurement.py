@@ -95,6 +95,69 @@ def test_part_receipt_is_idempotent_and_visible_in_stock_and_queue(clients):
     assert [(item["movement_type"], item["reference_id"]) for item in movements] == [("stock_in", purchase["id"])]
     queue = checked(owner.get("/api/workshop-queue"))["orders"][0]
     assert (queue["action"], queue["ordered_parts_count"], queue["parts_expected_on"]) == ("parts_received", 0, None)
+    assert checked(owner.get(f"/api/work-orders/{job['id']}"))["status"] == "repairing"
+
+
+def test_last_received_part_notifies_only_the_assigned_account(clients):
+    owner, mechanic = clients
+    technician = checked(owner.post("/api/technicians", json={"full_name": "Bildirim Ustası"}), 201)
+    technician_url = f"/api/technicians/{technician['id']}"
+    mechanic_id = checked(mechanic.get("/api/auth/me"))["user"]["id"]
+    binding = {"notification_user_id": mechanic_id}
+    assert owner.patch(technician_url, json=binding).status_code == 422
+    _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+    checked(mechanic.post("/api/team/accept", json=invite))
+    assert mechanic.patch(technician_url, json=binding).status_code == 403
+    assert checked(owner.patch(technician_url, json=binding))["notification_user_id"] == mechanic_id
+    other_tech = checked(owner.post("/api/technicians", json={"full_name": "Diğer Usta"}), 201)
+    assert owner.patch(f"/api/technicians/{other_tech['id']}", json=binding).status_code == 409
+
+    job = create_order(owner, create_vehicle(owner, "PART-READY"), "P0299", status="waiting_parts", technician_id=technician["id"])
+    job_url = f"/api/work-orders/{job['id']}"
+    purchases_url = f"{job_url}/part-orders"
+    inbox = "/api/part-ready-notifications"
+    part = checked(owner.post("/api/inventory/parts", json={"sku": "READY-NOTICE", "name": "Yağ filtresi"}), 201)
+    data = {"part_id": part["id"], "supplier": "Tedarikçi", "expected_on": str(scheduling.workshop_today()), "quantity": "1"}
+    first = checked(owner.post(purchases_url, json=data), 201)
+    last = checked(owner.post(purchases_url, json=data), 201)
+    final_url = f"{purchases_url}/{last['id']}"
+    receipt = {"status": "received"}
+
+    def queue():
+        return checked(owner.get("/api/workshop-queue"))["orders"][0]
+
+    assert {entry["id"] for entry in queue()["pending_parts"]} == {first["id"], last["id"]}
+    assert mechanic.patch(final_url, json=receipt).status_code == 403
+    checked(owner.patch(f"{purchases_url}/{first['id']}", json=receipt))
+    assert checked(mechanic.get(inbox)) == []
+    assert queue()["status"] == "waiting_parts" and queue()["ordered_parts_count"] == 1
+    checked(owner.patch(final_url, json=receipt))
+    checked(owner.patch(final_url, json=receipt))
+    assert queue()["action"] == "parts_received" and queue()["pending_parts"] == []
+    assert checked(owner.get(job_url))["status"] == "repairing"
+    [notice] = checked(mechanic.get(inbox))
+    assert notice["receipt_id"] == last["id"] and notice["work_order_id"] == job["id"]
+    assert notice["vehicle_code"] == "PART-READY"
+    assert checked(owner.get(inbox)) == []
+    read_url = f"{inbox}/{notice['receipt_id']}/read"
+    assert owner.patch(read_url).status_code == 404
+    checked(owner.patch(f"/api/team/members/{mechanic_id}", json={"role": "advisor"}), 204)
+    assert checked(mechanic.get(inbox)) == [] and mechanic.patch(read_url).status_code == 404
+    checked(owner.patch(f"/api/team/members/{mechanic_id}", json={"role": "mechanic"}), 204)
+    checked(mechanic.patch(read_url), 204)
+    checked(mechanic.patch(read_url), 204)
+    assert checked(mechanic.get(inbox)) == []
+    assert float(checked(owner.get("/api/inventory/parts"))[0]["stock_quantity"]) == 2
+
+    additional = checked(owner.post(purchases_url, json=data), 201)
+    assert checked(mechanic.get(inbox)) == [] and queue()["action"] == "waiting_parts"
+    checked(owner.patch(f"{purchases_url}/{additional['id']}", json=receipt))
+    assert checked(mechanic.get(inbox))[0]["receipt_id"] == additional["id"]
+    assert mechanic.patch(read_url).status_code == 404
+    checked(owner.patch(job_url, json={"technician_id": other_tech["id"]}))
+    assert checked(mechanic.get(inbox)) == []
+    checked(owner.patch(f"{purchases_url}/{additional['id']}", json=receipt))
+    assert float(checked(owner.get("/api/inventory/parts"))[0]["stock_quantity"]) == 3
 
 
 def test_part_reschedule_updates_only_its_job_and_requires_new_customer_delivery_plan(clients):

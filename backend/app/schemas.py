@@ -392,6 +392,19 @@ class AffectedPartOrder(BaseModel):
     expected_on: date
 
 
+class PendingPartOrder(AffectedPartOrder):
+    quantity: Decimal
+    unit: str
+
+
+class PartReadyNotificationRead(BaseModel):
+    receipt_id: uuid.UUID
+    work_order_id: uuid.UUID
+    vehicle_code: str
+    vehicle_description: str
+    created_at: UtcTimestamp
+
+
 class PartDeliveryImpact(BaseModel):
     affected_parts: list[AffectedPartOrder]
     latest_arrival: date | None
@@ -416,6 +429,7 @@ class WorkshopQueueItem(BaseModel):
     balance_due: Decimal | None
     ordered_parts_count: int = 0
     parts_expected_on: date | None = None
+    pending_parts: list[PendingPartOrder] = Field(default_factory=list)
     affected_parts: list[AffectedPartOrder] = Field(default_factory=list)
     parts_delivery_conflict: bool = False
     delivered_at: UtcTimestamp | None = None
@@ -574,6 +588,7 @@ class TechnicianUpdate(BaseModel):
     weekly_capacity_hours: Decimal | None = Field(default=None, gt=0, le=168, decimal_places=2)
     color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     active: bool | None = None
+    notification_user_id: uuid.UUID | None = None
 
 
 class TechnicianRead(BaseModel):
@@ -581,6 +596,7 @@ class TechnicianRead(BaseModel):
     full_name: str
     specialty: str | None
     phone: str | None
+    notification_user_id: uuid.UUID | None
     weekly_capacity_hours: Decimal
     color: str
     active: bool
