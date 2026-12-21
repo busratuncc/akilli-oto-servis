@@ -125,9 +125,21 @@ export type WorkshopQueueItem = {
   balance_due: string | null;
   ordered_parts_count: number;
   parts_expected_on: string | null;
+  affected_parts?: AffectedPartOrder[];
+  parts_delivery_conflict?: boolean;
   delivered_at: string | null;
   delivered_by_name: string | null;
 };
+
+export type AffectedPartOrder = {
+  id: string;
+  part_name: string;
+  sku: string;
+  previous_expected_on: string | null;
+  expected_on: string;
+};
+
+export type PartDeliveryImpact = { affected_parts: AffectedPartOrder[]; latest_arrival: string | null };
 
 export type PartOrder = {
   id: string;
@@ -142,6 +154,8 @@ export type PartOrder = {
   status: "ordered" | "received" | "cancelled";
   created_at: string;
   received_at: string | null;
+  previous_expected_on?: string | null;
+  schedule_version?: number;
 };
 
 export type WorkshopQueue = {

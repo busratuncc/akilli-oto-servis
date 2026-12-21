@@ -1,6 +1,10 @@
 from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
-from app import scheduling
+from fastapi.testclient import TestClient
+
+from app import main, scheduling
 from test_financial_pdf import pdf_pages
 from test_team_and_photos import checked, create_invite
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
@@ -91,3 +95,79 @@ def test_part_receipt_is_idempotent_and_visible_in_stock_and_queue(clients):
     assert [(item["movement_type"], item["reference_id"]) for item in movements] == [("stock_in", purchase["id"])]
     queue = checked(owner.get("/api/workshop-queue"))["orders"][0]
     assert (queue["action"], queue["ordered_parts_count"], queue["parts_expected_on"]) == ("parts_received", 0, None)
+
+
+def test_part_reschedule_updates_only_its_job_and_requires_new_customer_delivery_plan(clients):
+    owner, colleague = clients
+    today = scheduling.workshop_today()
+    first_day, second_day, third_day = (str(today + timedelta(days=days)) for days in (1, 2, 3))
+    jobs = [
+        create_order(owner, create_vehicle(owner, code), "P0299", status="waiting_parts", customer_phone="+905550102030")
+        for code in ("DELAY-PART-01", "DELAY-PART-02")
+    ]
+    order_id = jobs[0]["id"]
+    order_url = f"/api/work-orders/{order_id}"
+    part = checked(owner.post("/api/inventory/parts", json={"sku": "PART-DATE", "name": "Yağ filtresi"}), 201)
+    payload = {"part_id": part["id"], "supplier": "İç tedarikçi adı", "expected_on": first_day, "quantity": "1"}
+    first_purchase = checked(owner.post(f"{order_url}/part-orders", json=payload), 201)
+    checked(owner.post(f"/api/work-orders/{jobs[1]['id']}/part-orders", json=payload), 201)
+    url = f"{order_url}/part-orders/{first_purchase['id']}/schedule"
+    plan_url = f"{order_url}/customer-progress"
+    share_url = f"{order_url}/delivery-share"
+    notification_url = f"{order_url}/customer-notifications"
+    plan = {
+        "expected_delivery_on": first_day, "expected_delivery_time": "16:00",
+        "delivery_delay_reason": "Atölyenin iç teslim notu", "customer_update_note": "Aracınız serviste.",
+        "customer_show_delivery_time": True, "version": None,
+    }
+    initial = checked(owner.put(plan_url, json=plan))
+    checked(owner.post(notification_url, json={
+        "request_id": str(uuid4()), "delivery_plan_revision": initial["delivery_plan_revision"],
+    }), 201)
+
+    def queue():
+        return {item["work_order_id"]: item for item in checked(owner.get("/api/workshop-queue"))["orders"]}
+
+    assert not queue()[order_id]["affected_parts"]
+    assert colleague.patch(url, json={"expected_on": second_day, "version": 0}).status_code == 404
+    _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+    member = checked(colleague.post("/api/team/accept", json=invite))["user"]
+    assert colleague.patch(url, json={"expected_on": second_day, "version": 0}).status_code == 403
+    checked(owner.patch(f"/api/team/members/{member['id']}", json={"role": "advisor"}), 204)
+    assert colleague.patch(url, json={"expected_on": str(today - timedelta(days=1)), "version": 0}).status_code == 422
+    update = {"expected_on": third_day, "version": 0}
+    updated = checked(colleague.patch(url, json=update))
+    assert (updated["previous_expected_on"], updated["expected_on"], updated["schedule_version"]) == (first_day, third_day, 1)
+    assert checked(colleague.patch(url, json=update)) == updated
+    assert colleague.patch(url, json={"expected_on": second_day, "version": 0}).status_code == 409
+    assert len([event for event in checked(owner.get("/api/auth/activity")) if event["event_type"] == "part_order.rescheduled"]) == 1
+    [affected] = queue()[order_id]["affected_parts"]
+    assert affected == {"id": first_purchase["id"], "sku": part["sku"], "part_name": part["name"],
+                        "previous_expected_on": first_day, "expected_on": third_day}
+    assert not queue()[jobs[1]["id"]]["affected_parts"]
+    assert queue()[order_id]["parts_delivery_conflict"]
+    assert checked(owner.get(f"{order_url}/part-delivery-impact"))["latest_arrival"] == third_day
+    assert checked(owner.get(order_url))["expected_delivery_on"] == first_day
+    assert owner.get(share_url).status_code == 409
+    assert owner.put(plan_url, json={**plan, "expected_delivery_on": second_day, "version": initial["customer_updated_at"]}).status_code == 422
+    saved = checked(colleague.put(plan_url, json={
+        **plan, "expected_delivery_on": third_day, "customer_update_note": "Yeni teslim planı hazır.",
+        "version": initial["customer_updated_at"],
+    }))
+    assert not queue()[order_id]["parts_delivery_conflict"]
+    assert queue()[order_id]["customer_notification_state"] == "renotify"
+    share = checked(colleague.get(share_url))
+    assert share["expected_delivery_on"] == third_day and share["whatsapp_recipient"] == "905550102030"
+    tracking = urlsplit(share["tracking_url"])
+    token = parse_qs(tracking.fragment)["token"][0]
+    with TestClient(main.app) as customer:
+        public = checked(customer.post(f"/api/public{tracking.path}/details", json={"token": token}))
+    assert public["service_progress"]["note"] == "Yeni teslim planı hazır."
+    assert "İç tedarikçi adı" not in str(public) and part["sku"] not in str(public)
+    checked(colleague.post(notification_url, json={
+        "request_id": str(uuid4()), "delivery_plan_revision": saved["delivery_plan_revision"],
+    }), 201)
+    assert queue()[order_id]["customer_notification_state"] == "notified"
+    checked(owner.patch(url.removesuffix("/schedule"), json={"status": "received"}))
+    assert not queue()[order_id]["affected_parts"]
+    assert owner.patch(url, json={"expected_on": second_day, "version": 1}).status_code == 409

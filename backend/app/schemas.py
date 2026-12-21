@@ -384,6 +384,19 @@ WorkshopAction = Literal[
 ]
 
 
+class AffectedPartOrder(BaseModel):
+    id: uuid.UUID
+    part_name: str
+    sku: str
+    previous_expected_on: date | None
+    expected_on: date
+
+
+class PartDeliveryImpact(BaseModel):
+    affected_parts: list[AffectedPartOrder]
+    latest_arrival: date | None
+
+
 class WorkshopQueueItem(BaseModel):
     work_order_id: uuid.UUID
     vehicle_code: str
@@ -403,6 +416,8 @@ class WorkshopQueueItem(BaseModel):
     balance_due: Decimal | None
     ordered_parts_count: int = 0
     parts_expected_on: date | None = None
+    affected_parts: list[AffectedPartOrder] = Field(default_factory=list)
+    parts_delivery_conflict: bool = False
     delivered_at: UtcTimestamp | None = None
     delivered_by_name: str | None = None
 
@@ -1727,6 +1742,11 @@ class PartOrderUpdate(BaseModel):
     status: Literal["received", "cancelled"]
 
 
+class PartOrderReschedule(BaseModel):
+    expected_on: date
+    version: int = Field(ge=0)
+
+
 class PartOrderRead(PartOrderCreate):
     model_config = ConfigDict(from_attributes=True)
 
@@ -1738,6 +1758,8 @@ class PartOrderRead(PartOrderCreate):
     status: Literal["ordered", "received", "cancelled"]
     created_at: UtcTimestamp
     received_at: UtcTimestamp | None
+    previous_expected_on: date | None
+    schedule_version: int
 
 
 class StockMovementCreate(BaseModel):

@@ -3,24 +3,32 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../api";
+import { AffectedPartOrders } from "../components/AffectedPartOrders";
 import { CustomerProgressEditor } from "../components/CustomerProgress";
 import { useI18n } from "../i18n";
-import type { WorkOrder } from "../types";
-import { orderCode } from "../utils";
+import type { PartDeliveryImpact, WorkOrder } from "../types";
+import { formatDateOnly, orderCode } from "../utils";
 
 export default function DeliveryPlanPage({ onChanged, notify }: { onChanged: () => Promise<void>; notify: (message: string) => void }) {
   const { workOrderId = "" } = useParams();
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const navigate = useNavigate();
   const [order, setOrder] = useState<WorkOrder>();
+  const [impact, setImpact] = useState<PartDeliveryImpact>();
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setFailed(false);
     try {
-      const result = await api.getWorkOrder(workOrderId, signal);
-      if (!signal?.aborted) setOrder(result);
+      const [result, parts] = await Promise.all([
+        api.getWorkOrder(workOrderId, signal),
+        api.partDeliveryImpact(workOrderId, signal),
+      ]);
+      if (!signal?.aborted) {
+        setOrder(result);
+        setImpact(parts);
+      }
     } catch {
       if (!signal?.aborted) setFailed(true);
     } finally {
@@ -44,8 +52,15 @@ export default function DeliveryPlanPage({ onChanged, notify }: { onChanged: () 
       <button type="button" className="ghost-button" onClick={() => void load()}>{t("common.refresh")}</button>
     </section>}
     {!order && loading && <p className="loading-card" role="status">{t("common.loading")}</p>}
-    {order && <div className="panel" aria-busy={loading}>
-      <CustomerProgressEditor order={order} delay onReload={() => load()} onSaved={async (saved) => {
+    {!!impact?.affected_parts.length && <section className="panel queue-parts-impact delivery-parts-impact">
+      <h3>{t("queue.affectedParts")}</h3>
+      <AffectedPartOrders parts={impact.affected_parts} />
+      {impact.latest_arrival && <p>{t("queue.latestPartArrival")} · {formatDateOnly(impact.latest_arrival, language)}</p>}
+    </section>}
+    {order && !failed && <div className="panel" aria-busy={loading}>
+      <CustomerProgressEditor order={order} delay earliestDeliveryDate={impact?.latest_arrival ?? undefined}
+        suggestedReason={impact?.affected_parts.length ? t("queue.partDelayReason") : undefined}
+        onReload={() => load()} onSaved={async (saved) => {
         setOrder(saved);
         void onChanged();
         notify(t("delay.saved"));

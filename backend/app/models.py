@@ -772,6 +772,8 @@ class PartOrder(Base):
     )
     supplier: Mapped[str] = mapped_column(String(120))
     expected_on: Mapped[date] = mapped_column(Date)
+    previous_expected_on: Mapped[date | None] = mapped_column(Date)
+    schedule_version: Mapped[int] = mapped_column(Integer, server_default="0")
     quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     unit: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(16), default="ordered")

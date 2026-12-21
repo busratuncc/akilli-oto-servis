@@ -46,6 +46,7 @@ import type {
   StockReservation,
   ReservedWorkOrderPart,
   PartOrder,
+  PartDeliveryImpact,
   CardPaymentStartResult,
   CardChallenge,
   CardChallengeVerifyResult,
@@ -215,10 +216,16 @@ export const api = {
     request<ReservedWorkOrderPart[]>(`/work-orders/${id}/reserved-parts`, { signal }),
   listPartOrders: (id: string, signal?: AbortSignal) =>
     request<PartOrder[]>(`/work-orders/${id}/part-orders`, { signal }),
+  partDeliveryImpact: (id: string, signal?: AbortSignal) =>
+    request<PartDeliveryImpact>(`/work-orders/${id}/part-delivery-impact`, { signal }),
   createPartOrder: (id: string, payload: Pick<PartOrder, "part_id" | "quantity" | "supplier" | "expected_on">) =>
     request<PartOrder>(`/work-orders/${id}/part-orders`, { method: "POST", body: JSON.stringify(payload) }),
   updatePartOrder: (id: string, partOrderId: string, status: "received" | "cancelled") =>
     request<PartOrder>(`/work-orders/${id}/part-orders/${partOrderId}`, { method: "PATCH", body: JSON.stringify({ status }) }),
+  reschedulePartOrder: (id: string, partOrderId: string, expected_on: string, version: number) =>
+    request<PartOrder>(`/work-orders/${id}/part-orders/${partOrderId}/schedule`, {
+      method: "PATCH", body: JSON.stringify({ expected_on, version }),
+    }),
   workOrderPhotos: (id: string) => request<WorkOrderPhoto[]>(`/work-orders/${id}/photos`),
   workOrderPhotoUrl: (id: string, photoId: string) => `${API_URL}/work-orders/${id}/photos/${photoId}`,
   uploadWorkOrderPhoto: (id: string, body: FormData) =>

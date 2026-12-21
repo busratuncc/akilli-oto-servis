@@ -85,14 +85,20 @@ function progressForm(order: WorkOrder) {
   };
 }
 
-export function CustomerProgressEditor({ order, onSaved, onReload, delay = false }: {
+export function CustomerProgressEditor({ order, onSaved, onReload, delay = false, earliestDeliveryDate, suggestedReason }: {
   order: WorkOrder;
   onSaved: (saved: WorkOrder) => Promise<void>;
   onReload: () => Promise<void>;
   delay?: boolean;
+  earliestDeliveryDate?: string;
+  suggestedReason?: string;
 }) {
   const { t } = useI18n();
-  const [form, setForm] = useState(() => progressForm(order));
+  function initialForm() {
+    const current = progressForm(order);
+    return { ...current, reason: current.reason || suggestedReason || "" };
+  }
+  const [form, setForm] = useState(initialForm);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
@@ -104,7 +110,8 @@ export function CustomerProgressEditor({ order, onSaved, onReload, delay = false
   const changed = date !== original.date || time !== original.time || note.trim() !== original.note
     || showDate !== original.showDate || showTime !== original.showTime || showNote !== original.showNote
     || (delay && reason.trim() !== original.reason);
-  const valid = changed && !saving && !stale && !closed && (!delay || Boolean(date && time && reason.trim()));
+  const tooEarly = Boolean(earliestDeliveryDate && date && date < earliestDeliveryDate);
+  const valid = changed && !saving && !stale && !closed && !tooEarly && (!delay || Boolean(date && time && reason.trim()));
   const edit = (values: Partial<typeof form>) => setForm((current) => ({ ...current, ...values }));
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -142,7 +149,7 @@ export function CustomerProgressEditor({ order, onSaved, onReload, delay = false
       <form onSubmit={save} className="delivery-plan-form">
         <div className="delivery-plan-datetime">
           <label>{t(delay ? "delay.date" : "tracking.expected")}
-            <input type="date" value={date} required={delay} disabled={saving} onChange={(event) => {
+            <input type="date" value={date} min={earliestDeliveryDate} required={delay} disabled={saving} onChange={(event) => {
               const value = event.target.value;
               edit(value ? { date: value } : { date: "", time: "" });
             }} />
@@ -151,6 +158,7 @@ export function CustomerProgressEditor({ order, onSaved, onReload, delay = false
             <input type="time" value={time} required={delay} disabled={saving || !date} onChange={(event) => edit({ time: event.target.value })} />
           </label>
         </div>
+        {tooEarly && <p className="inline-warning">{t("queue.deliveryBeforeParts")}</p>}
         {delay && <label>{t("delay.internalReason")}
           <textarea rows={3} maxLength={600} required value={reason} disabled={saving} onChange={(event) => edit({ reason: event.target.value })} />
           <small className="muted-text">{t("delay.reasonHelp")}</small>
@@ -180,7 +188,7 @@ export function CustomerProgressEditor({ order, onSaved, onReload, delay = false
         </section>
         {error && <p className="inline-warning" role="alert">{error}</p>}
         {stale ? <button type="button" className="secondary-button" disabled={saving} onClick={() => {
-          setForm(progressForm(order));
+          setForm(initialForm());
           setError("");
         }}>{t("tracking.reloadUpdate")}</button> : (
           <button type="submit" className="primary-button" disabled={!valid}>{t(saving ? "common.saving" : delay ? "delay.save" : "tracking.save")}</button>

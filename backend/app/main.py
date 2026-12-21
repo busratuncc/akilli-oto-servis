@@ -1742,6 +1742,54 @@ def workshop_action(
     return "in_workshop"
 
 
+def affected_part_orders(
+    db: Session, owner_id: uuid.UUID, *, work_order_id: uuid.UUID | None = None,
+) -> dict[uuid.UUID, list[schemas.AffectedPartOrder]]:
+    part_order, part, job, vehicle = models.PartOrder, models.InventoryPart, models.WorkOrder, models.Vehicle
+    query = (
+        select(part_order.work_order_id, part_order.id, part.name, part.sku, part_order.previous_expected_on, part_order.expected_on)
+        .select_from(part_order).join(part, part.id == part_order.part_id)
+        .join(job, job.id == part_order.work_order_id).join(vehicle, vehicle.id == job.vehicle_id)
+        .where(
+            vehicle.owner_id == owner_id, part.owner_id == owner_id, part_order.status == "ordered",
+            job.delivered_at.is_(None), job.status != "cancelled",
+            or_(part_order.previous_expected_on.is_not(None), part_order.expected_on > job.expected_delivery_on),
+        )
+        .order_by(part_order.expected_on.desc(), part.sku, part_order.id)
+    )
+    if work_order_id is not None:
+        query = query.where(part_order.work_order_id == work_order_id)
+    result: dict[uuid.UUID, list[schemas.AffectedPartOrder]] = {}
+    for order_id, part_order_id, name, sku, previous, expected in db.execute(query):
+        result.setdefault(order_id, []).append(schemas.AffectedPartOrder(
+            id=part_order_id, part_name=name, sku=sku, previous_expected_on=previous, expected_on=expected,
+        ))
+    return result
+
+
+def latest_part_arrival(db: Session, work_order_id: uuid.UUID) -> date | None:
+    part_order = models.PartOrder
+    return db.scalar(select(func.max(part_order.expected_on)).where(
+        part_order.work_order_id == work_order_id, part_order.status == "ordered",
+    ))
+
+
+@app.get(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/part-delivery-impact",
+    response_model=schemas.PartDeliveryImpact,
+)
+def get_part_delivery_impact(
+    work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db),
+) -> schemas.PartDeliveryImpact:
+    owner_id = request.state.owner_id
+    job = get_work_order_or_404(work_order_id, owner_id, db)
+    affected = affected_part_orders(db, owner_id, work_order_id=job.id).get(job.id, [])
+    return schemas.PartDeliveryImpact(
+        affected_parts=affected,
+        latest_arrival=latest_part_arrival(db, job.id) if not job.delivered_at and job.status != "cancelled" else None,
+    )
+
+
 @app.get(f"{settings.api_prefix}/workshop-queue", response_model=schemas.WorkshopQueueRead)
 def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> schemas.WorkshopQueueRead:
     order, vehicle, technician = models.WorkOrder, models.Vehicle, models.Technician
@@ -1774,7 +1822,8 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
     query = (
         select(
             order, vehicle.anonymous_code, vehicle.brand, vehicle.model, technician.id, technician.full_name, record, invoice,
-            part_summary.c.ordered, part_summary.c.received, part_summary.c.expected_on, invoice_pending_extra(invoice.id),
+            part_summary.c.ordered, part_summary.c.received, part_summary.c.expected_on,
+            invoice_pending_extra(invoice.id),
             notifications.c.last_at, notifications.c.revision,
         )
         .join(vehicle, vehicle.id == order.vehicle_id)
@@ -1797,7 +1846,8 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
     )
     jobs = []
     delivered = []
-    for job, code, brand, model, technician_id, technician_name, active_estimate, current_invoice, ordered, received, expected, pending_extra, notified_at, notified_revision in db.execute(query):
+    for (job, code, brand, model, technician_id, technician_name, active_estimate, current_invoice,
+         ordered, received, expected, pending_extra, notified_at, notified_revision) in db.execute(query):
         balance = (
             finance.balance_due(current_invoice)
             if current_invoice is not None and current_invoice.status != "cancelled" else None
@@ -1834,6 +1884,12 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
             delivered_at=job.delivered_at,
             delivered_by_name=job.delivered_by_name,
         ))
+    affected = affected_part_orders(db, owner_id)
+    for item in jobs:
+        item.affected_parts = affected.get(item.work_order_id, [])
+        item.parts_delivery_conflict = bool(
+            item.expected_delivery_on and any(part.expected_on > item.expected_delivery_on for part in item.affected_parts)
+        )
     return schemas.WorkshopQueueRead(workshop_date=today, orders=jobs, delivered_orders=delivered)
 
 
@@ -1875,6 +1931,7 @@ def part_order_read(order: models.PartOrder, part: models.InventoryPart) -> sche
         sku=part.sku, part_name=part.name, unit=order.unit, supplier=order.supplier,
         expected_on=order.expected_on, quantity=order.quantity, status=order.status,
         created_at=order.created_at, received_at=order.received_at,
+        previous_expected_on=order.previous_expected_on, schedule_version=order.schedule_version,
     )
 
 
@@ -1944,6 +2001,42 @@ def update_part_order(
         ))
     order.status = payload.status
     auth.add_audit_event(db, owner_id, f"part_order.{payload.status}", entity_type="part_order", entity_id=order.id)
+    db.commit()
+    return part_order_read(order, part)
+
+
+@app.patch(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/part-orders/{{part_order_id}}/schedule",
+    response_model=schemas.PartOrderRead,
+)
+def reschedule_part_order(
+    work_order_id: uuid.UUID, part_order_id: uuid.UUID, payload: schemas.PartOrderReschedule,
+    request: Request, db: Session = Depends(get_db),
+) -> schemas.PartOrderRead:
+    owner_id = request.state.owner_id
+    job = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    order = db.scalar(select(models.PartOrder).where(
+        models.PartOrder.id == part_order_id, models.PartOrder.work_order_id == job.id,
+    ))
+    if order is None:
+        raise HTTPException(status_code=404, detail="Parça siparişi bulunamadı")
+    if order.status != "ordered" or job.delivered_at or job.status in {"completed", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Yalnızca açık işlerde bekleyen parça siparişlerinin tarihi değiştirilebilir")
+    part = get_inventory_part_or_404(order.part_id, owner_id, db)
+    if order.expected_on == payload.expected_on:
+        return part_order_read(order, part)
+    if payload.version != order.schedule_version:
+        raise HTTPException(status_code=409, detail="Parçanın geliş tarihi değişti. Güncel siparişi kontrol edin")
+    if payload.expected_on < scheduling.workshop_today():
+        raise HTTPException(status_code=422, detail="Beklenen parça tarihi geçmişte olamaz")
+    previous = order.expected_on
+    order.previous_expected_on = previous
+    order.expected_on = payload.expected_on
+    order.schedule_version += 1
+    auth.add_audit_event(
+        db, owner_id, "part_order.rescheduled", entity_type="part_order", entity_id=order.id,
+        event_data={"work_order_id": str(job.id), "previous_expected_on": str(previous), "expected_on": str(order.expected_on)},
+    )
     db.commit()
     return part_order_read(order, part)
 
@@ -2195,6 +2288,10 @@ def update_customer_progress(
     delivery_date_changed = "expected_delivery_on" in changes and payload.expected_delivery_on is not None
     if delivery_date_changed and payload.expected_delivery_on < scheduling.workshop_today():
         raise HTTPException(status_code=422, detail="Tahmini teslim tarihi geçmişte olamaz")
+    if payload.expected_delivery_on is not None:
+        latest = latest_part_arrival(db, order.id)
+        if latest and payload.expected_delivery_on < latest:
+            raise HTTPException(status_code=422, detail="Teslim tarihi beklenen son parçanın gelişinden önce olamaz")
     if ("expected_delivery_time" in changes or delivery_date_changed) and payload.expected_delivery_time is not None and scheduling.delivery_state(
         payload.expected_delivery_on, payload.expected_delivery_time, datetime.now(scheduling.WORKSHOP_TIMEZONE),
     ) == "overdue":
@@ -2251,6 +2348,9 @@ def get_delivery_delay_share(work_order_id: uuid.UUID, request: Request, respons
     order = get_work_order_or_404(work_order_id, request.state.owner_id, db)
     if not order.delivery_delay_reason or order.delivered_at or order.status == "cancelled":
         raise HTTPException(status_code=409, detail="Paylaşılabilir bir teslim gecikmesi kaydı yok")
+    latest = latest_part_arrival(db, order.id)
+    if latest and (order.expected_delivery_on is None or order.expected_delivery_on < latest):
+        raise HTTPException(status_code=409, detail="Paylaşmadan önce teslim planını parça geliş tarihine göre güncelleyin")
     response.headers["Cache-Control"] = "private, no-store"
     return schemas.DeliveryDelayShare(
         **customer_delivery_update(order).model_dump(), tracking_url=customer_tracking.create_url(order.id),

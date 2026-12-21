@@ -315,6 +315,13 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .delivery-plan-form > button { justify-self: start; }
 @media (max-width: 440px) { .delivery-plan-datetime { grid-template-columns: minmax(0, 1fr); } }
 .queue-handover-state { width: fit-content; border-radius: 8px; padding: 4px 9px; background: var(--border); font-weight: 750; }
+.queue-parts-impact { display: grid; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.queue-reason .queue-parts-impact { padding: 8px; border-inline-start: 3px solid var(--orange); border-radius: 7px; background: color-mix(in srgb, var(--orange) 9%, var(--surface)); }
+.affected-part-list { display: grid; gap: 7px; list-style: none; padding: 0; margin: 0; }
+.affected-part-list li { display: grid; gap: 3px; }
+.affected-part-list small, .delivery-parts-impact p { color: var(--muted); }
+.delivery-parts-impact { padding: 16px; }
+.delivery-parts-impact h3, .delivery-parts-impact p { margin: 0; }
 .queue-handover-state.ready_for_pickup { color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); }
 .queue-handover-state.delivered { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
 .handover-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); align-items: start; gap: 16px; }
@@ -1106,6 +1113,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .reminder-completion > label { max-width: 260px; }
 .reminder-completion > button { justify-self: start; }
 .work-order-part-orders { display: grid; gap: 9px; margin: 12px 0; padding: 12px 0; border-block: 1px solid var(--border); }
+.work-order-part-orders { scroll-margin-top: 100px; }
 .procurement-heading, .procurement-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .procurement-heading { justify-content: space-between; }
 .work-order-part-orders h4, .work-order-part-orders p { margin: 0; }

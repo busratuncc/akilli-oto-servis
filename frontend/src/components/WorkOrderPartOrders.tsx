@@ -1,8 +1,8 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 
 import { CreationPage } from "./CreationPage";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
 import type { InventoryPart, PartOrder } from "../types";
 import { formatDate, formatDateOnly, formatNumber } from "../utils";
@@ -17,6 +17,8 @@ export function WorkOrderPartOrders({ orderId, canManage, canCreate, onOpen, onC
   onClose?: () => void;
 }) {
   const { language, t } = useI18n();
+  const { hash } = useLocation();
+  const section = useRef<HTMLElement>(null);
   const [items, setItems] = useState<PartOrder[] | null>(null);
   const [parts, setParts] = useState<InventoryPart[]>([]);
   const [form, setForm] = useState(emptyOrder);
@@ -25,6 +27,15 @@ export function WorkOrderPartOrders({ orderId, canManage, canCreate, onOpen, onC
   const [loadingParts, setLoadingParts] = useState(separate);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [edit, setEdit] = useState<{ id: string; expectedOn: string } | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (hash === "#part-orders" && section.current) {
+      section.current.focus({ preventScroll: true });
+      section.current.scrollIntoView({ block: "start" });
+    }
+  }, [hash]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -96,6 +107,29 @@ export function WorkOrderPartOrders({ orderId, canManage, canCreate, onOpen, onC
     }
   }
 
+  async function reschedule(event: FormEvent, item: PartOrder) {
+    event.preventDefault();
+    if (!edit || !edit.expectedOn || edit.expectedOn === item.expected_on || saving) return;
+    setSaving(true);
+    setError("");
+    setSaved(false);
+    try {
+      const updated = await api.reschedulePartOrder(orderId, item.id, edit.expectedOn, item.schedule_version ?? 0);
+      setItems((current) => current?.map((row) => row.id === updated.id ? updated : row) ?? [updated]);
+      setEdit(null);
+      setSaved(true);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : t("procurement.saveError"));
+      if (failure instanceof ApiError && failure.status === 409) {
+        setEdit(null);
+        const refreshed = await api.listPartOrders(orderId).catch(() => null);
+        if (refreshed) setItems(refreshed);
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const orderForm = <form className="procurement-form" onSubmit={create}>
       <label><span id="procurement-part-label">{t("procurement.part")}</span><select aria-labelledby="procurement-part-label" required value={form.part_id} onChange={(event) => setForm({ ...form, part_id: event.target.value })}>
         <option value="">{t("common.select")}</option>
@@ -117,12 +151,16 @@ export function WorkOrderPartOrders({ orderId, canManage, canCreate, onOpen, onC
     </section>
   </CreationPage>;
 
-  return <section className="work-order-part-orders" aria-labelledby="work-order-part-orders-title">
+  return <section ref={section} id="part-orders" tabIndex={-1} className="work-order-part-orders" aria-labelledby="work-order-part-orders-title">
     <div className="procurement-heading"><h4 id="work-order-part-orders-title">{t("procurement.title")}</h4>
       {canCreate && !showForm && <button className="ghost-button" type="button" disabled={saving || items === null} onClick={onOpen ?? (() => void openForm())}>{t("procurement.add")}</button>}
     </div>
     {showForm && orderForm}
     {error && <p className="card-form-error" role="alert">{error}</p>}
+    {saved && <div className="procurement-actions">
+      <p role="status">{t("procurement.dateSaved")}</p>
+      <Link className="ghost-button" to="/workshop-queue">{t("queue.title")}</Link>
+    </div>}
     {items?.length === 0 && <p>{t("procurement.empty")}</p>}
     {items && items.length > 0 && <ul>{items.map((item) => <li key={item.id}>
       <div><strong>{canManage ? <Link to={`/inventory?part=${item.part_id}`}>{item.part_name}</Link> : item.part_name}</strong>
@@ -130,12 +168,27 @@ export function WorkOrderPartOrders({ orderId, canManage, canCreate, onOpen, onC
       </div>
       <div><strong>{t(`procurement.status.${item.status}`)}</strong>
         {item.status === "ordered" && <small>{t("procurement.expected")} · {formatDateOnly(item.expected_on, language)}</small>}
+        {item.previous_expected_on && <small>{t("procurement.previousDate")} · {formatDateOnly(item.previous_expected_on, language)}</small>}
         {item.received_at && <small>{formatDate(item.received_at, language)}</small>}
       </div>
       {canManage && item.status === "ordered" && <div className="procurement-actions">
+        {canCreate && edit?.id !== item.id && <button type="button" className="ghost-button" disabled={saving}
+          onClick={() => { setError(""); setSaved(false); setEdit({ id: item.id, expectedOn: item.expected_on }); }}>
+          {t("procurement.editDate")}
+        </button>}
         <button type="button" className="secondary-button" disabled={saving} onClick={() => void update(item, "received")}>{t("procurement.receive")}</button>
         <button type="button" className="ghost-button" disabled={saving} onClick={() => void update(item, "cancelled")}>{t("procurement.cancel")}</button>
       </div>}
+      {canCreate && edit?.id === item.id && <form className="procurement-form" onSubmit={(event) => void reschedule(event, item)}>
+        <label>{t("procurement.newDate")}<input type="date" required value={edit.expectedOn} disabled={saving}
+          onChange={(event) => setEdit({ id: item.id, expectedOn: event.target.value })} /></label>
+        <div className="procurement-actions">
+          <button className="primary-button" disabled={saving || !edit.expectedOn || edit.expectedOn === item.expected_on}>
+            {t("procurement.saveDate")}
+          </button>
+          <button type="button" className="ghost-button" disabled={saving} onClick={() => setEdit(null)}>{t("common.cancel")}</button>
+        </div>
+      </form>}
     </li>)}</ul>}
   </section>;
 }

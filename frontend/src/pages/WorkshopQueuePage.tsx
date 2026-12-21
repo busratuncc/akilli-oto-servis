@@ -3,6 +3,7 @@ import { ArrowUpRight, CalendarClock, ListTodo, RefreshCw, UserRound } from "luc
 import { Link, useLocation } from "react-router-dom";
 
 import { api } from "../api";
+import { AffectedPartOrders } from "../components/AffectedPartOrders";
 import { DeliveryDelayWhatsApp } from "../components/DeliveryDelayWhatsApp";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
@@ -64,6 +65,7 @@ export function WorkshopQueuePage() {
   const [group, setGroup] = useState<Group>("all");
   const [query, setQuery] = useState(() => updatedOrderId ? orderCode(updatedOrderId) : "");
   const [overdueOnly, setOverdueOnly] = useState(false);
+  const [affectedOnly, setAffectedOnly] = useState(false);
   const [technician, setTechnician] = useState("");
   const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>("all");
   const technicianFilterId = useId();
@@ -94,6 +96,7 @@ export function WorkshopQueuePage() {
     const notificationCounts = { pending: 0, renotify: 0 };
     const rows = [];
     let overdueCount = 0;
+    let affectedCount = 0;
     const locale = language === "tr" ? "tr-TR" : "en-GB";
     const normalized = vehicleSearchKey(query);
     const technicians = new Map<string, string>();
@@ -113,10 +116,14 @@ export function WorkshopQueuePage() {
       if (overdue) overdueCount++;
       if ((group !== "all" && category !== group) || (overdueOnly && !overdue)) continue;
       if (technician && (order.technician_id ?? "unassigned") !== technician) continue;
+      const affectedParts = order.affected_parts ?? [];
       const matches = [orderCode(order.work_order_id), order.vehicle_code, order.vehicle_description, order.technician_name,
-        order.delivered_by_name, order.delivery_delay_reason, t(reasonKey(order))]
+        order.delivered_by_name, order.delivery_delay_reason, t(reasonKey(order)),
+        ...affectedParts.flatMap(({ part_name, sku }) => [part_name, sku])]
         .some((value) => value && vehicleSearchKey(value).includes(normalized));
       if (!matches) continue;
+      if (affectedParts.length > 0) affectedCount++;
+      if (affectedOnly && affectedParts.length === 0) continue;
       const notificationState = order.customer_notification_state;
       if (category !== "delivered" && (notificationState === "pending" || notificationState === "renotify")) {
         notificationCounts[notificationState]++;
@@ -126,10 +133,10 @@ export function WorkshopQueuePage() {
       }
     }
     return {
-      counts, rows, overdueCount, notificationCounts,
+      counts, rows, overdueCount, affectedCount, notificationCounts,
       technicians: [...technicians].sort(([, a], [, b]) => a.localeCompare(b, locale)),
     };
-  }, [queue, query, group, overdueOnly, language, technician, notificationFilter, t]);
+  }, [queue, query, group, overdueOnly, affectedOnly, language, technician, notificationFilter, t]);
 
   return <div className="page-stack">
     <section className="page-title-row">
@@ -146,6 +153,7 @@ export function WorkshopQueuePage() {
           setGroup(item);
           if (item === "delivered") {
             setOverdueOnly(false);
+            setAffectedOnly(false);
             setNotificationFilter("all");
           }
           if ((item === "delivered") !== (group === "delivered")) setTechnician("");
@@ -168,6 +176,10 @@ export function WorkshopQueuePage() {
         {group !== "delivered" && <label className="queue-overdue-filter">
           <input type="checkbox" checked={overdueOnly} onChange={(event) => setOverdueOnly(event.target.checked)} />
           {t("queue.overdueOnly", { count: view.overdueCount })}
+        </label>}
+        {group !== "delivered" && <label className="queue-overdue-filter">
+          <input type="checkbox" checked={affectedOnly} onChange={(event) => setAffectedOnly(event.target.checked)} />
+          {t("queue.affectedPartsFilter", { count: view.affectedCount })}
         </label>}
       </div>
       {group !== "delivered" && <div className="queue-filters queue-notification-filters" role="group"
@@ -198,6 +210,13 @@ export function WorkshopQueuePage() {
               <small>{t("queue.partsDate")}</small>
               <time dateTime={order.parts_expected_on}>{formatDateOnly(order.parts_expected_on, language)}</time>
             </span>}
+            {!!order.affected_parts?.length && <div className="queue-parts-impact">
+              <strong>{t(order.parts_delivery_conflict ? "queue.partsConflict" : "queue.affectedParts")}</strong>
+              <AffectedPartOrders parts={order.affected_parts} />
+              <Link className="text-button" to={`/work-orders?order=${order.work_order_id}#part-orders`}>
+                {t("procurement.title")} <ArrowUpRight size={13} aria-hidden="true" />
+              </Link>
+            </div>}
             {order.action === "await_balance" && order.balance_due != null && <span>
               <small>{t("finance.balance")}</small>
               <strong>{formatCurrency(order.balance_due, language)}</strong>
@@ -237,9 +256,9 @@ export function WorkshopQueuePage() {
             </div>}
             {order.action !== "delivered" && order.status !== "cancelled" && <>
               <Link className="ghost-button queue-reschedule" to={`/work-orders/${order.work_order_id}/delivery-plan`}>
-                {t("delay.open")}
+                {t(order.affected_parts?.length ? "queue.updateDeliveryPlan" : "delay.open")}
               </Link>
-              {order.delivery_delay_reason && <DeliveryDelayWhatsApp orderId={order.work_order_id} />}
+              {order.delivery_delay_reason && !order.parts_delivery_conflict && <DeliveryDelayWhatsApp orderId={order.work_order_id} />}
             </>}
           </div>
           <Link className="ghost-button" to={next.url} onClick={(event) => {
