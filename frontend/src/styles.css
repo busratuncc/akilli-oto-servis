@@ -260,6 +260,9 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .team-member-row p { margin: 3px 0 0; color: var(--muted); overflow-wrap: anywhere; }
 .clean-fieldset { border: 0; padding: 0; min-width: 0; }
 .order-review-panel, .obd-history-panel { display: grid; gap: 10px; margin: 12px 0 18px; padding-top: 14px; border-top: 1px solid var(--border); }
+.work-order-customer-phone { display: grid; gap: 8px; }
+.work-order-customer-phone-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.work-order-customer-phone-actions input { flex: 1 1 180px; min-width: 0; }
 .order-review-panel h4, .order-review-panel p, .obd-history-panel h4, .obd-history-panel p { margin: 0; }
 .customer-progress-editor .settings-form { grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; }
 .customer-progress-editor .settings-form button { justify-self: start; }

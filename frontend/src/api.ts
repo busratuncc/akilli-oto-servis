@@ -7,6 +7,8 @@ import type {
   Vehicle,
   VehicleHistory,
   WorkOrder,
+  WorkOrderCustomerPhone,
+  WorkOrderCustomerPhoneUpdate,
   CustomerProgressUpdate,
   DeliveryDelayShare,
   PublicWorkOrderTracking,
@@ -260,6 +262,10 @@ export const api = {
   updateCustomerProgress: (id: string, payload: CustomerProgressUpdate) =>
     request<WorkOrder>(`/work-orders/${id}/customer-progress`, { method: "PUT", body: JSON.stringify(payload) }),
   deliveryDelayShare: (id: string) => request<DeliveryDelayShare>(`/work-orders/${id}/delivery-share`, { cache: "no-store" }),
+  workOrderCustomerPhone: (id: string) =>
+    request<WorkOrderCustomerPhone>(`/work-orders/${id}/customer-phone`, { cache: "no-store" }),
+  updateWorkOrderCustomerPhone: (id: string, payload: WorkOrderCustomerPhoneUpdate) =>
+    request<WorkOrderCustomerPhone>(`/work-orders/${id}/customer-phone`, { method: "PATCH", body: JSON.stringify(payload) }),
   workshopQueue: (signal?: AbortSignal) => request<WorkshopQueue>("/workshop-queue", { signal }),
   listInvoices: () => request<Invoice[]>("/invoices"),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),

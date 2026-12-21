@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 
-import type { Appointment, AuthMessage, AuthUser, DashboardSummary, Estimate, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
+import type { Appointment, AuthMessage, AuthUser, DashboardSummary, Estimate, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderCustomerPhone, WorkOrderCustomerPhoneUpdate, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
 
 export type { AuthUser, Vehicle, WorkOrder, WorkOrderPhoto };
 export type PhotoStage = WorkOrderPhoto["stage"];
@@ -175,6 +175,10 @@ export const api = {
       json: { reason, return_unused_parts: returnUnusedParts, manual_refund_confirmed: true },
     }),
   order: (session: string, orderId: string) => json<WorkOrder>(`/work-orders/${encodeURIComponent(orderId)}`, { session }),
+  workOrderCustomerPhone: (session: string, orderId: string) =>
+    json<WorkOrderCustomerPhone>(`/work-orders/${encodeURIComponent(orderId)}/customer-phone`, { session }),
+  updateWorkOrderCustomerPhone: (session: string, orderId: string, payload: WorkOrderCustomerPhoneUpdate) =>
+    json<WorkOrderCustomerPhone>(`/work-orders/${encodeURIComponent(orderId)}/customer-phone`, { session, method: "PATCH", json: payload }),
   handover: (session: string, orderId: string) =>
     json<WorkOrderHandover>(`/work-orders/${encodeURIComponent(orderId)}/handover`, { session }),
   deliverOrder: (session: string, orderId: string) =>

@@ -788,6 +788,10 @@ export type CustomerProgress = {
   }[];
 };
 
+export type WorkOrderCustomerPhone = { customer_phone: string | null };
+
+export type WorkOrderCustomerPhoneUpdate = WorkOrderCustomerPhone & { previous_phone: string | null };
+
 export type DeliveryDelayShare = Pick<CustomerProgress, "expected_delivery_on" | "expected_delivery_time" | "note"> & {
   tracking_url: string;
   whatsapp_recipient?: string | null;

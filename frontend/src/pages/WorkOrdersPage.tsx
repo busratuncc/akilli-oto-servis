@@ -25,6 +25,7 @@ import { WorkOrderReviewPanel } from "../components/WorkOrderReviewPanel";
 import { WorkOrderReservedParts } from "../components/WorkOrderReservedParts";
 import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { WorkOrderPartOrders } from "../components/WorkOrderPartOrders";
+import { WorkOrderCustomerPhoneEditor } from "../components/WorkOrderCustomerPhoneEditor";
 import { normalizeCustomerPhone } from "../customerPhone";
 import { useI18n } from "../i18n";
 import type { Technician, Vehicle, WorkOrder, WorkOrderReviewFields, WorkOrderStatus, WorkshopRole } from "../types";
@@ -398,6 +399,7 @@ export function WorkOrdersPage({
                 <div className="detail-head"><div><span className="section-kicker">{orderCode(selectedOrder.id)}</span><h3>{vehicle ? `${vehicle.brand} ${vehicle.model}` : t("orders.vehicleRecord")}</h3></div><StatusBadge status={selectedOrder.status} /></div>
                 <div className="detail-meta"><span><CalendarDays size={15} /> {formatDate(selectedOrder.created_at, language)}</span><span><ShieldCheck size={15} /> {selectedOrder.approved_by_mechanic ? t("orders.mechanicApproved") : t("orders.awaitingApproval")}</span></div>
                 <div className="detail-block"><span>{t("orders.complaint")}</span><p>{selectedOrder.customer_complaint}</p></div>
+                {intake && <WorkOrderCustomerPhoneEditor key={selectedOrder.id} orderId={selectedOrder.id} />}
                 {selectedOrder.mileage != null && <div className="detail-block"><span>{t("orders.mileage")}</span><p>{formatNumber(selectedOrder.mileage, language)} km</p></div>}
                 {selectedOrder.symptoms && <div className="detail-block"><span>{t("orders.symptomsShort")}</span><p>{selectedOrder.symptoms}</p></div>}
                 {selectedOrder.diagnosis && <div className="detail-block"><span>{t("orders.diagnosis")}</span><p>{selectedOrder.diagnosis}</p></div>}

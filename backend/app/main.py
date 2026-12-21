@@ -2192,6 +2192,36 @@ def update_customer_progress(
     return get_work_order_or_404(work_order_id, owner_id, db)
 
 
+@app.get(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/customer-phone", response_model=schemas.WorkOrderCustomerPhone,
+)
+def get_work_order_customer_phone(work_order_id: uuid.UUID, request: Request, response: Response, db: Session = Depends(get_db)):
+    order = get_work_order_or_404(work_order_id, request.state.owner_id, db)
+    response.headers["Cache-Control"] = "private, no-store"
+    return schemas.WorkOrderCustomerPhone(customer_phone=order.customer_phone)
+
+
+@app.patch(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/customer-phone", response_model=schemas.WorkOrderCustomerPhone,
+)
+def update_work_order_customer_phone(
+    work_order_id: uuid.UUID, payload: schemas.WorkOrderCustomerPhoneUpdate, request: Request, response: Response,
+    db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    order = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    response.headers["Cache-Control"] = "private, no-store"
+    if payload.customer_phone != order.customer_phone:
+        if payload.previous_phone != order.customer_phone:
+            raise HTTPException(status_code=409, detail="Müşteri telefonu değişti. Güncel numarayı yeniden yükleyin")
+        order.customer_phone = payload.customer_phone
+        auth.add_audit_event(
+            db, owner_id, "work_order.customer_phone_updated", entity_type="work_order", entity_id=order.id,
+        )
+        db.commit()
+    return schemas.WorkOrderCustomerPhone(customer_phone=payload.customer_phone)
+
+
 @app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/delivery-share", response_model=schemas.DeliveryDelayShare)
 def get_delivery_delay_share(work_order_id: uuid.UUID, request: Request, response: Response, db: Session = Depends(get_db)):
     order = get_work_order_or_404(work_order_id, request.state.owner_id, db)

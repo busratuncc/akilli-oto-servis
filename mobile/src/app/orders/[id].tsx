@@ -17,6 +17,7 @@ import type { PhotoStage, Vehicle, WorkOrder, WorkOrderPhoto } from "../../api";
 import { useAppearance } from "../../appearance";
 import { OrderPhotoComparison } from "../../orderPhotoComparison";
 import { useSession } from "../../session";
+import { WorkOrderCustomerPhoneEditor } from "../../workOrderCustomerPhoneEditor";
 import { Button, Card, Copy, Field, Heading, Kicker, Notice, Screen, StatusBadge, Title } from "../../ui";
 
 const photoLimit = 12;
@@ -146,6 +147,7 @@ export default function OrderDetails() {
             <Button label={t("handover.open")} secondary
               onPress={() => router.push({ pathname: "/vehicle-handover", params: { orderId: data.order.id } })} />}
         </Card>
+        {session && account?.user.role !== "mechanic" && <WorkOrderCustomerPhoneEditor key={data.order.id} orderId={data.order.id} session={session} />}
         <Card>
           <Title small>{t("photos.title")}</Title>
           {session && <OrderPhotoComparison orderId={id} photos={data.photos} session={session} />}

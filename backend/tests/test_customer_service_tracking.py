@@ -238,6 +238,59 @@ def test_delay_share_works_without_an_estimate_and_shares_only_visible_details(c
             assert customer.post(public, json={"token": token}).status_code == 404
 
 
+def test_staff_can_add_update_and_clear_order_phone_for_whatsapp(clients):
+    owner, colleague = clients
+    order = create_order(owner, create_vehicle(owner, "EDIT-PHONE"), "P0299")
+    path = f"/api/work-orders/{order['id']}"
+    phone = f"{path}/customer-phone"
+    share = f"{path}/delivery-share"
+    assert checked(owner.get(phone)) == {"customer_phone": None}
+    first = {"customer_phone": "+90 555 010 20 30", "previous_phone": None}
+    assert colleague.get(phone).status_code == 404
+    assert colleague.patch(phone, json=first).status_code == 404
+    _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+    member = checked(colleague.post("/api/team/accept", json=invite))["user"]
+    assert colleague.get(phone).status_code == 403
+    assert colleague.patch(phone, json=first).status_code == 403
+    assert owner.patch(f"/api/team/members/{member['id']}", json={"role": "advisor"}).status_code == 204
+
+    checked(owner.put(f"{path}/customer-progress", json={
+        "expected_delivery_on": str(scheduling.workshop_today() + timedelta(days=2)),
+        "expected_delivery_time": "16:30", "delivery_delay_reason": "Parça bekleniyor",
+        "customer_update_note": "Yeni teslim planı hazır.", "version": None,
+    }))
+    assert checked(owner.get(share))["whatsapp_recipient"] is None
+    added = checked(colleague.patch(phone, json=first))
+    assert added == {"customer_phone": "+905550102030"}
+    response = owner.get(phone)
+    assert response.headers["cache-control"] == "private, no-store"
+    assert checked(response) == added
+    assert checked(owner.get(share))["whatsapp_recipient"] == "905550102030"
+    assert checked(colleague.patch(phone, json=first)) == added
+    assert owner.patch(phone, json={**first, "customer_phone": "555abc"}).status_code == 422
+    assert owner.patch(phone, json={"customer_phone": None}).status_code == 422
+
+    replacement = {"customer_phone": "0044 7700 900123", "previous_phone": added["customer_phone"]}
+    updated = checked(owner.patch(phone, json=replacement))
+    assert updated == {"customer_phone": "+447700900123"}
+    stale = colleague.patch(phone, json={"customer_phone": None, "previous_phone": added["customer_phone"]})
+    assert stale.status_code == 409
+    shared = checked(colleague.get(share))
+    assert shared["whatsapp_recipient"] == "447700900123"
+    assert shared["note"] == "Yeni teslim planı hazır."
+    assert "customer_phone" not in checked(owner.get(path))
+    url = urlsplit(shared["tracking_url"])
+    with TestClient(main.app) as customer:
+        assert customer.get(phone).status_code == 401
+        assert customer.patch(phone, json=first).status_code == 401
+        public = customer.post(f"/api/public{url.path}/details", json={"token": parse_qs(url.fragment)["token"][0]})
+        assert "447700900123" not in public.text and "customer_phone" not in checked(public)
+
+    cleared = checked(colleague.patch(phone, json={"customer_phone": None, "previous_phone": updated["customer_phone"]}))
+    assert cleared == {"customer_phone": None}
+    assert checked(owner.get(share))["whatsapp_recipient"] is None
+
+
 def test_production_disables_test_card_routes_and_keeps_cash_payments(clients, monkeypatch):
     owner, _ = clients
     monkeypatch.setattr(main.settings, "test_card_payments_enabled", False)

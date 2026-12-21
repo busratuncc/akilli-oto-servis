@@ -254,6 +254,36 @@ class DtcCodeRead(DtcCodeCreate):
     id: uuid.UUID
 
 
+def normalize_customer_phone(value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    phone = re.sub(r"[ \t().-]", "", value.strip())
+    if phone.startswith("00"):
+        phone = "+" + phone[2:]
+    elif re.fullmatch(r"0?[2-9][0-9]{9}", phone):
+        phone = "+90" + phone[-10:]
+    elif re.fullmatch(r"90[2-9][0-9]{9}", phone):
+        phone = "+" + phone
+    if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone) or (
+        phone.startswith("+90") and not re.fullmatch(r"\+90[2-9][0-9]{9}", phone)
+    ):
+        raise ValueError("Geçerli bir müşteri telefonu girin")
+    return phone
+
+
+CustomerPhone = Annotated[str | None, Field(max_length=40), AfterValidator(normalize_customer_phone)]
+
+
+class WorkOrderCustomerPhone(BaseModel):
+    customer_phone: CustomerPhone
+
+
+class WorkOrderCustomerPhoneUpdate(WorkOrderCustomerPhone):
+    model_config = ConfigDict(extra="forbid")
+
+    previous_phone: CustomerPhone
+
+
 class WorkOrderCreate(BaseModel):
     vehicle_id: uuid.UUID
     client_request_id: uuid.UUID | None = None
@@ -261,7 +291,7 @@ class WorkOrderCreate(BaseModel):
     estimated_labor_hours: Decimal | None = Field(default=None, ge=0, le=10_000, decimal_places=2)
     actual_labor_hours: Decimal | None = Field(default=None, ge=0, le=10_000, decimal_places=2)
     customer_complaint: str = Field(min_length=3)
-    customer_phone: str | None = Field(default=None, max_length=40)
+    customer_phone: CustomerPhone = None
     mileage: int | None = Field(default=None, ge=0, le=5_000_000)
     symptoms: str | None = None
     diagnosis: str | None = None
@@ -271,25 +301,6 @@ class WorkOrderCreate(BaseModel):
     approved_by_mechanic: bool = False
     voice_transcript: str | None = None
     dtc_codes: list[DtcCodeCreate] = Field(default_factory=list)
-
-    @field_validator("customer_phone")
-    @classmethod
-    def normalize_customer_phone(cls, value: str | None) -> str | None:
-        if value is None or not value.strip():
-            return None
-        phone = re.sub(r"[ \t().-]", "", value.strip())
-        if phone.startswith("00"):
-            phone = "+" + phone[2:]
-        elif re.fullmatch(r"0?[2-9][0-9]{9}", phone):
-            phone = "+90" + phone[-10:]
-        elif re.fullmatch(r"90[2-9][0-9]{9}", phone):
-            phone = "+" + phone
-        if not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone) or (
-            phone.startswith("+90") and not re.fullmatch(r"\+90[2-9][0-9]{9}", phone)
-        ):
-            raise ValueError("Geçerli bir müşteri telefonu girin")
-        return phone
-
 
 class WorkOrderUpdate(BaseModel):
     technician_id: uuid.UUID | None = None
