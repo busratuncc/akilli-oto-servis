@@ -2234,6 +2234,64 @@ def get_delivery_delay_share(work_order_id: uuid.UUID, request: Request, respons
     )
 
 
+def customer_notification_events(owner_id: uuid.UUID, order_id: uuid.UUID):
+    event = models.AuditEvent
+    return select(event).where(
+        event.user_id == owner_id, event.entity_type == "work_order", event.entity_id == order_id,
+        event.event_type == "work_order.customer_notified_whatsapp",
+    )
+
+
+def customer_notification_read(event: models.AuditEvent) -> schemas.CustomerNotificationRead:
+    return schemas.CustomerNotificationRead(
+        id=event.id, actor_name=event.event_data["actor_name"], notified_at=event.created_at,
+    )
+
+
+@app.get(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/customer-notifications",
+    response_model=list[schemas.CustomerNotificationRead],
+)
+def list_work_order_customer_notifications(
+    work_order_id: uuid.UUID, request: Request, response: Response, db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    get_work_order_or_404(work_order_id, owner_id, db)
+    response.headers["Cache-Control"] = "private, no-store"
+    events = db.scalars(customer_notification_events(owner_id, work_order_id).order_by(
+        models.AuditEvent.created_at.desc(), models.AuditEvent.id.desc(),
+    ))
+    return [customer_notification_read(event) for event in events]
+
+
+@app.post(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/customer-notifications",
+    response_model=schemas.CustomerNotificationRead, status_code=201,
+)
+def record_work_order_customer_notification(
+    work_order_id: uuid.UUID, payload: schemas.CustomerNotificationCreate, request: Request, response: Response,
+    db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    order = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    if not order.delivery_delay_reason:
+        raise HTTPException(status_code=409, detail="Bu iş emrinde teslim gecikmesi kaydı yok")
+    response.headers["Cache-Control"] = "private, no-store"
+    events = customer_notification_events(owner_id, order.id)
+    # Retries for the same confirmation reuse its original actor and timestamp.
+    request_match = models.AuditEvent.event_data["request_id"].as_string() == str(payload.request_id)
+    if event := db.scalar(events.where(request_match)):
+        return customer_notification_read(event)
+    auth.add_audit_event(
+        db, owner_id, "work_order.customer_notified_whatsapp",
+        entity_type="work_order", entity_id=order.id,
+        event_data={"request_id": str(payload.request_id), "actor_name": request.state.user.full_name},
+        created_at=datetime.now(timezone.utc),
+    )
+    db.commit()
+    return customer_notification_read(db.scalars(events.where(request_match)).one())
+
+
 @app.post(f"{settings.api_prefix}/public/service-tracking/{{work_order_id}}/details", response_model=schemas.PublicWorkOrderTracking)
 def public_work_order_tracking(work_order_id: uuid.UUID, payload: schemas.EstimatePublicAccess, db: Session = Depends(get_db)):
     if not customer_tracking.accepts_token(work_order_id, payload.token):

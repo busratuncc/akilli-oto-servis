@@ -1,5 +1,6 @@
 import { MessageCircle } from "lucide-react";
 import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
@@ -49,6 +50,9 @@ export function DeliveryDelayWhatsApp({ orderId }: { orderId: string }) {
     <button type="button" className="secondary-button queue-reschedule" disabled={busy} onClick={() => void share()}>
       <MessageCircle size={16} aria-hidden="true" /> {t(busy ? "delay.sharePreparing" : "delay.shareWhatsApp")}
     </button>
+    <Link className="ghost-button queue-reschedule" to={`/work-orders?order=${orderId}#customer-notifications`}>
+      {t("customerNotification.history")}
+    </Link>
     {error && <small className="inline-warning" role="alert">{error}</small>}
   </div>;
 }

@@ -792,6 +792,12 @@ export type WorkOrderCustomerPhone = { customer_phone: string | null };
 
 export type WorkOrderCustomerPhoneUpdate = WorkOrderCustomerPhone & { previous_phone: string | null };
 
+export type CustomerNotification = {
+  id: string;
+  actor_name: string;
+  notified_at: string;
+};
+
 export type DeliveryDelayShare = Pick<CustomerProgress, "expected_delivery_on" | "expected_delivery_time" | "note"> & {
   tracking_url: string;
   whatsapp_recipient?: string | null;

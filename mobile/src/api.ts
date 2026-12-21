@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 
-import type { Appointment, AuthMessage, AuthUser, DashboardSummary, Estimate, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderCustomerPhone, WorkOrderCustomerPhoneUpdate, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
+import type { Appointment, AuthMessage, AuthUser, CustomerNotification, DashboardSummary, Estimate, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderCustomerPhone, WorkOrderCustomerPhoneUpdate, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
 
 export type { AuthUser, Vehicle, WorkOrder, WorkOrderPhoto };
 export type PhotoStage = WorkOrderPhoto["stage"];
@@ -179,6 +179,12 @@ export const api = {
     json<WorkOrderCustomerPhone>(`/work-orders/${encodeURIComponent(orderId)}/customer-phone`, { session }),
   updateWorkOrderCustomerPhone: (session: string, orderId: string, payload: WorkOrderCustomerPhoneUpdate) =>
     json<WorkOrderCustomerPhone>(`/work-orders/${encodeURIComponent(orderId)}/customer-phone`, { session, method: "PATCH", json: payload }),
+  workOrderCustomerNotifications: (session: string, orderId: string) =>
+    json<CustomerNotification[]>(`/work-orders/${encodeURIComponent(orderId)}/customer-notifications`, { session }),
+  recordWorkOrderCustomerNotification: (session: string, orderId: string, requestId: string) =>
+    json<CustomerNotification>(`/work-orders/${encodeURIComponent(orderId)}/customer-notifications`, {
+      session, method: "POST", json: { request_id: requestId },
+    }),
   handover: (session: string, orderId: string) =>
     json<WorkOrderHandover>(`/work-orders/${encodeURIComponent(orderId)}/handover`, { session }),
   deliverOrder: (session: string, orderId: string) =>

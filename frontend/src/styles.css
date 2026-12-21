@@ -263,6 +263,12 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .work-order-customer-phone { display: grid; gap: 8px; }
 .work-order-customer-phone-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .work-order-customer-phone-actions input { flex: 1 1 180px; min-width: 0; }
+.customer-notification-history { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.customer-notification-history li { display: grid; gap: 3px; border: 1px solid var(--border); padding: 9px 12px; border-radius: 9px; }
+.customer-notification-history li span { font-size: .8rem; }
+.customer-notification-action { display: grid; justify-items: start; gap: 8px; }
+.customer-notification-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+#customer-notifications { scroll-margin-top: 90px; }
 .order-review-panel h4, .order-review-panel p, .obd-history-panel h4, .obd-history-panel p { margin: 0; }
 .customer-progress-editor .settings-form { grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; }
 .customer-progress-editor .settings-form button { justify-self: start; }

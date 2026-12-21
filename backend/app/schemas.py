@@ -1214,6 +1214,18 @@ class DeliveryDelayShare(CustomerDeliveryUpdate):
     whatsapp_recipient: str | None = None
 
 
+class CustomerNotificationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: uuid.UUID
+
+
+class CustomerNotificationRead(BaseModel):
+    id: uuid.UUID
+    actor_name: str
+    notified_at: UtcTimestamp
+
+
 CustomerNextAction = Literal[
     "approve_estimate", "pay_deposit", "request_deposit_extension", "review_extra",
     "await_workshop", "await_invoice", "pay_balance", "collect_vehicle",

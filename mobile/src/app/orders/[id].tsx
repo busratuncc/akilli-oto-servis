@@ -18,6 +18,7 @@ import { useAppearance } from "../../appearance";
 import { OrderPhotoComparison } from "../../orderPhotoComparison";
 import { useSession } from "../../session";
 import { WorkOrderCustomerPhoneEditor } from "../../workOrderCustomerPhoneEditor";
+import { WorkOrderCustomerNotifications } from "../../workOrderCustomerNotifications";
 import { Button, Card, Copy, Field, Heading, Kicker, Notice, Screen, StatusBadge, Title } from "../../ui";
 
 const photoLimit = 12;
@@ -148,6 +149,8 @@ export default function OrderDetails() {
               onPress={() => router.push({ pathname: "/vehicle-handover", params: { orderId: data.order.id } })} />}
         </Card>
         {session && account?.user.role !== "mechanic" && <WorkOrderCustomerPhoneEditor key={data.order.id} orderId={data.order.id} session={session} />}
+        {session && account?.user.role !== "mechanic" && data.order.delivery_delay_reason &&
+          <WorkOrderCustomerNotifications key={`notifications:${data.order.id}`} orderId={data.order.id} session={session} />}
         <Card>
           <Title small>{t("photos.title")}</Title>
           {session && <OrderPhotoComparison orderId={id} photos={data.photos} session={session} />}

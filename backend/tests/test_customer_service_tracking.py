@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -289,6 +289,67 @@ def test_staff_can_add_update_and_clear_order_phone_for_whatsapp(clients):
     cleared = checked(colleague.patch(phone, json={"customer_phone": None, "previous_phone": updated["customer_phone"]}))
     assert cleared == {"customer_phone": None}
     assert checked(owner.get(share))["whatsapp_recipient"] is None
+
+
+def test_staff_record_whatsapp_confirmation_and_see_order_history(clients, monkeypatch):
+    owner, colleague = clients
+    vehicle = create_vehicle(owner, "WHATSAPP-HISTORY")
+    order = create_order(owner, vehicle, "P0299", customer_phone="+905550102030")
+    other = create_order(owner, vehicle, "P0300")
+    base = f"/api/work-orders/{order['id']}"
+    path = f"{base}/customer-notifications"
+    payload = {"request_id": str(uuid4())}
+    assert colleague.get(path).status_code == 404
+    assert colleague.post(path, json=payload).status_code == 404
+    assert owner.post(path, json=payload).status_code == 409
+    _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+    member = checked(colleague.post("/api/team/accept", json=invite))["user"]
+    assert colleague.get(path).status_code == 403
+    assert colleague.post(path, json=payload).status_code == 403
+    assert owner.patch(f"/api/team/members/{member['id']}", json={"role": "advisor"}).status_code == 204
+    with main.SessionLocal() as db:
+        db.get(main.models.User, UUID(member["id"])).full_name = "Test Servis Danışmanı"
+        db.commit()
+
+    checked(colleague.put(f"{base}/customer-progress", json={
+        "expected_delivery_on": str(scheduling.workshop_today() + timedelta(days=2)),
+        "expected_delivery_time": "16:00", "delivery_delay_reason": "Parça bekleniyor",
+        "customer_update_note": "Yeni teslim planı hazır.", "version": None,
+    }))
+    share = checked(colleague.get(f"{base}/delivery-share"))
+    response = owner.get(path)
+    assert response.headers["cache-control"] == "private, no-store"
+    assert checked(response) == []
+    assert colleague.post(path, json={**payload, "actor_name": "Başka kişi"}).status_code == 422
+
+    instant = datetime.now(timezone.utc).replace(microsecond=0)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(main, "datetime", Clock)
+    first = checked(colleague.post(path, json=payload), 201)
+    assert first["actor_name"] == "Test Servis Danışmanı"
+    assert datetime.fromisoformat(first["notified_at"]) == instant
+    instant += timedelta(minutes=1)
+    assert checked(colleague.post(path, json=payload), 201) == first
+    second = checked(owner.post(path, json={"request_id": str(uuid4())}), 201)
+    assert second["id"] != first["id"]
+    assert datetime.fromisoformat(second["notified_at"]) == instant
+    assert checked(colleague.get(path)) == [second, first]
+    assert checked(owner.get(f"/api/work-orders/{other['id']}/customer-notifications")) == []
+    events = [row for row in checked(owner.get("/api/auth/activity")) if row["event_type"] == "work_order.customer_notified_whatsapp"]
+    assert len(events) == 2
+    assert {row["actor_name"] for row in events} == {"Test Servis Danışmanı", checked(owner.get("/api/auth/me"))["user"]["full_name"]}
+    assert "905550102030" not in str(events)
+    with TestClient(main.app) as customer:
+        assert customer.get(path).status_code == 401
+        assert customer.post(path, json=payload).status_code == 401
+        url = urlsplit(share["tracking_url"])
+        public = checked(customer.post(f"/api/public{url.path}/details", json={"token": parse_qs(url.fragment)["token"][0]}))
+        assert first["id"] not in str(public) and second["id"] not in str(public)
 
 
 def test_production_disables_test_card_routes_and_keeps_cash_payments(clients, monkeypatch):
