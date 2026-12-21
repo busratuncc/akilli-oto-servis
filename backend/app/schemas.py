@@ -493,6 +493,33 @@ HandoverState = Literal[
 ]
 
 
+class HandoverMaintenance(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    due_date: date | None = None
+    due_mileage: int | None = Field(default=None, ge=0, le=5_000_000)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def trim_title(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+class HandoverDetails(BaseModel):
+    service_summary: str | None = Field(default=None, max_length=2000)
+    maintenance: HandoverMaintenance | None = None
+
+    @field_validator("service_summary")
+    @classmethod
+    def trim_summary(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+
+class CustomerHandover(HandoverDetails):
+    work_order_code: str
+    vehicle_description: str
+    delivered_at: UtcTimestamp
+
+
 class WorkOrderHandoverRead(BaseModel):
     work_order_id: uuid.UUID
     vehicle_code: str
@@ -506,6 +533,8 @@ class WorkOrderHandoverRead(BaseModel):
     delivered_at: UtcTimestamp | None
     delivered_by_name: str | None
     photos: list[InternalWorkOrderPhotoRead]
+    inspection: "InspectionReportRead | None"
+    customer_handover: CustomerHandover | None
 
 
 class PhotoVisibilityUpdate(BaseModel):
@@ -1245,6 +1274,8 @@ class CustomerProgressRead(CustomerDeliveryUpdate):
 class PublicWorkOrderTracking(BaseModel):
     workshop_name: str
     service_progress: CustomerProgressRead
+    handover: CustomerHandover | None
+    photos: list[WorkOrderPhotoRead]
 
 
 class EstimatePublicRead(EstimatePaymentSummary):
@@ -1252,6 +1283,7 @@ class EstimatePublicRead(EstimatePaymentSummary):
     estimate_number: str
     status: EstimateStatus
     workshop_name: str
+    handover: CustomerHandover | None
     vehicle_code: str
     vehicle_description: str
     complaint: str

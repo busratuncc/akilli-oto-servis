@@ -3,7 +3,9 @@ import { useEffect, useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api";
+import { CustomerHandover } from "../components/CustomerHandover";
 import { PublicServiceProgress } from "../components/CustomerProgress";
+import { CustomerWorkOrderPhotos } from "../components/WorkOrderPhotos";
 import { useI18n } from "../i18n";
 import type { PublicWorkOrderTracking } from "../types";
 
@@ -48,6 +50,11 @@ export default function ServiceTrackingPage() {
       </header>
       <div className="public-estimate-content">
         <PublicServiceProgress progress={data.service_progress} busy={busy} refreshing={busy} onRefresh={refresh} />
+        {data.handover && <>
+          <CustomerHandover receipt={data.handover} resource="service-tracking" id={orderId} token={token} />
+          {!!data.photos?.length && <CustomerWorkOrderPhotos key={`${orderId}:${token}:${attempt}`}
+            resource="service-tracking" id={orderId} token={token} photos={data.photos} />}
+        </>}
         {error && <p className="card-form-error" role="alert">{t("tracking.refreshError")}</p>}
       </div>
     </div> : busy ? <div className="public-estimate-loading" role="status">

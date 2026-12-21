@@ -5,8 +5,10 @@ import { requestPdf } from "../api";
 import { useI18n } from "../i18n";
 import { sendToMobilePanel } from "../mobilePanel";
 
-export function PdfDownloadButton({ pdfPath, fullWidth = false, disabled = false }: {
+export function PdfDownloadButton({ pdfPath, token, label, fullWidth = false, disabled = false }: {
   pdfPath: (language: "tr" | "en") => string;
+  token?: string;
+  label?: string;
   fullWidth?: boolean;
   disabled?: boolean;
 }) {
@@ -16,11 +18,11 @@ export function PdfDownloadButton({ pdfPath, fullWidth = false, disabled = false
 
   async function download() {
     const path = pdfPath(language);
-    if (sendToMobilePanel({ kind: "download", url: `/api${path}` })) return;
+    if (!token && sendToMobilePanel({ kind: "download", url: `/api${path}` })) return;
     setDownloading(true);
     setFailed(false);
     try {
-      const { blob, filename } = await requestPdf(path);
+      const { blob, filename } = await requestPdf(path, token ? { method: "POST", body: JSON.stringify({ token }) } : undefined);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -38,7 +40,7 @@ export function PdfDownloadButton({ pdfPath, fullWidth = false, disabled = false
 
   return <>
     <button type="button" className={fullWidth ? "secondary-button full-button" : "secondary-button"} disabled={disabled || downloading} onClick={() => void download()}>
-      <Download size={17} /> {t(downloading ? "pdf.preparing" : "pdf.download")}
+      <Download size={17} /> {downloading ? t("pdf.preparing") : label ?? t("pdf.download")}
     </button>
     {failed && <p className="inline-warning" role="alert">{t("pdf.error")}</p>}
   </>;

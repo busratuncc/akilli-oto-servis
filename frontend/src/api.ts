@@ -15,6 +15,7 @@ import type {
   PublicWorkOrderTracking,
   WorkshopQueue,
   WorkOrderHandover,
+  HandoverDetails,
   WorkOrderPhoto,
   TeamMember,
   TeamInvite,
@@ -117,8 +118,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export async function requestPdf(path: string): Promise<{ blob: Blob; filename: string }> {
-  const response = await apiResponse(path);
+export async function requestPdf(path: string, init?: RequestInit): Promise<{ blob: Blob; filename: string }> {
+  const response = await apiResponse(path, init);
   const disposition = response.headers.get("Content-Disposition");
   const filename = disposition?.match(/^attachment;\s*filename="([^"]+)"$/i)?.[1] ?? "report.pdf";
   return { blob: await response.blob(), filename };
@@ -228,12 +229,12 @@ export const api = {
     }),
   deleteWorkOrderPhoto: (id: string, photoId: string) =>
     request<void>(`/work-orders/${id}/photos/${photoId}`, { method: "DELETE" }),
-  publicWorkOrderPhotos: (id: string, token: string) => request<WorkOrderPhoto[]>(`/public/estimates/${id}/photos`, {
-    method: "POST", body: JSON.stringify({ token }),
+  publicWorkOrderPhotos: (id: string, token: string, signal?: AbortSignal) => request<WorkOrderPhoto[]>(`/public/estimates/${id}/photos`, {
+    method: "POST", body: JSON.stringify({ token }), signal,
   }),
-  publicWorkOrderPhoto: async (id: string, photoId: string, token: string) =>
-    (await apiResponse(`/public/estimates/${id}/photos/${photoId}`, {
-      method: "POST", body: JSON.stringify({ token }),
+  publicWorkOrderPhoto: async (resource: "estimates" | "service-tracking", id: string, photoId: string, token: string, signal?: AbortSignal) =>
+    (await apiResponse(`/public/${resource}/${id}/photos/${photoId}`, {
+      method: "POST", body: JSON.stringify({ token }), signal,
     })).blob(),
   saveSpeechObdCorrection: (payload: Omit<SpeechObdCorrection, "id" | "created_at"> & { confirmation_token: string }) =>
     request<SpeechObdCorrection>("/speech-evaluations/obd-corrections", { method: "POST", body: JSON.stringify(payload) }),
@@ -259,10 +260,12 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
-  deliverWorkOrder: (id: string) =>
-    request<WorkOrder>(`/work-orders/${id}/deliver`, { method: "POST" }),
+  deliverWorkOrder: (id: string, details?: HandoverDetails) =>
+    request<WorkOrder>(`/work-orders/${id}/deliver`, { method: "POST", body: details && JSON.stringify(details) }),
   workOrderHandover: (id: string, signal?: AbortSignal) =>
     request<WorkOrderHandover>(`/work-orders/${encodeURIComponent(id)}/handover`, { signal }),
+  handoverTrackingLink: (id: string) =>
+    request<{ tracking_url: string }>(`/work-orders/${id}/handover/tracking-link`, { cache: "no-store" }),
   updateCustomerProgress: (id: string, payload: CustomerProgressUpdate) =>
     request<WorkOrder>(`/work-orders/${id}/customer-progress`, { method: "PUT", body: JSON.stringify(payload) }),
   deliveryDelayShare: (id: string) => request<DeliveryDelayShare>(`/work-orders/${id}/delivery-share`, { cache: "no-store" }),

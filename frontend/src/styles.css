@@ -326,6 +326,19 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .handover-details div { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; padding: 8px 0; }
 .handover-details dd { margin: 0; font-weight: 750; }
 .handover-actions p { margin-top: 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.handover-customer-form { display: grid; min-width: 0; }
+.handover-customer-form label { display: grid; color: var(--muted); }
+.handover-customer-form .handover-confirm-check { display: flex; }
+.handover-customer-form > button { justify-self: start; }
+.handover-maintenance-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr)); gap: 10px; }
+.handover-maintenance-fields label { min-width: 0; }
+.handover-inspection summary { cursor: pointer; font-weight: 700; }
+.handover-inspection ul { list-style: none; padding: 0; margin: 9px 0 0; display: grid; gap: 5px; }
+.handover-inspection li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 9px; padding: 6px 0; border-top: 1px solid var(--border); }
+.handover-inspection li span, .handover-inspection li small { color: var(--muted); }
+.handover-customer-summary { display: grid; gap: 10px; margin-top: 15px; }
+.handover-customer-summary > button { justify-self: start; }
+.handover-customer-summary h3, .handover-customer-summary h4, .handover-customer-summary p { margin: 0; }
 @media (max-width: 850px) { .handover-layout { grid-template-columns: minmax(0, 1fr); } }
 .queue-row .queue-today { color: var(--blue); font-weight: 750; }
 .queue-row .queue-overdue { color: #a83a25; font-weight: 750; }

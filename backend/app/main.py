@@ -20,7 +20,7 @@ from sqlalchemy.sql import ColumnElement
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import access, customer_tracking, financial_pdf, obd, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
+from app import access, customer_tracking, financial_pdf, handover_pdf, obd, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 from app.date_range import DateRange, read_date_range
@@ -809,6 +809,7 @@ def public_estimate_read(
         estimate_number=estimate_record.estimate_number,
         status=status,
         workshop_name=workshop_name,
+        handover=customer_handover(estimate_record.work_order) if status == "converted" else None,
         vehicle_code=vehicle.anonymous_code,
         vehicle_description=vehicle_description,
         complaint=estimate_record.work_order.customer_complaint,
@@ -2320,19 +2321,26 @@ def record_work_order_customer_notification(
     return customer_notification_read(db.scalars(events.where(request_match)).one())
 
 
-@app.post(f"{settings.api_prefix}/public/service-tracking/{{work_order_id}}/details", response_model=schemas.PublicWorkOrderTracking)
-def public_work_order_tracking(work_order_id: uuid.UUID, payload: schemas.EstimatePublicAccess, db: Session = Depends(get_db)):
-    if not customer_tracking.accepts_token(work_order_id, payload.token):
+def tracking_order_or_404(work_order_id: uuid.UUID, token: str, db: Session) -> models.WorkOrder:
+    if not customer_tracking.accepts_token(work_order_id, token):
         raise HTTPException(status_code=404, detail="Takip bağlantısı geçersiz veya süresi dolmuş")
     order = db.get(models.WorkOrder, work_order_id)
     if order is None:
         raise HTTPException(status_code=404, detail="Takip bağlantısı geçersiz veya süresi dolmuş")
+    return order
+
+
+@app.post(f"{settings.api_prefix}/public/service-tracking/{{work_order_id}}/details", response_model=schemas.PublicWorkOrderTracking)
+def public_work_order_tracking(work_order_id: uuid.UUID, payload: schemas.EstimatePublicAccess, db: Session = Depends(get_db)):
+    order = tracking_order_or_404(work_order_id, payload.token, db)
+    delivered = customer_handover(order)
     workshop_name = db.scalar(
         select(models.User.workshop_name).join(models.Vehicle, models.Vehicle.owner_id == models.User.id)
         .where(models.Vehicle.id == order.vehicle_id)
     ) or "Akıllı Oto Servis"
     return schemas.PublicWorkOrderTracking(
         workshop_name=workshop_name, service_progress=service_tracking_progress(order, closed=order.status == "cancelled"),
+        handover=delivered, photos=photo_list(db, order.id, shared_only=True) if delivered else [],
     )
 
 
@@ -2513,6 +2521,71 @@ def get_public_work_order_photo(
     return image_response(find_photo(db, record.work_order_id, photo_id, shared_only=True))
 
 
+@app.post(f"{settings.api_prefix}/public/service-tracking/{{work_order_id}}/photos/{{photo_id}}")
+def get_tracking_photo(
+    work_order_id: uuid.UUID, photo_id: uuid.UUID, payload: schemas.EstimatePublicAccess, db: Session = Depends(get_db),
+):
+    order = tracking_order_or_404(work_order_id, payload.token, db)
+    if not customer_handover(order):
+        raise HTTPException(status_code=404, detail="Fotoğraf bulunamadı")
+    return image_response(find_photo(db, order.id, photo_id, shared_only=True))
+
+
+def customer_handover(order: models.WorkOrder) -> schemas.CustomerHandover | None:
+    if order.delivered_at is None or order.status == "cancelled":
+        return None
+    details = schemas.HandoverDetails.model_validate(order.handover_details or {})
+    return schemas.CustomerHandover(
+        **details.model_dump(),
+        work_order_code=vehicle_history_pdf.order_code(order.id),
+        vehicle_description=f"{order.vehicle.brand} {order.vehicle.model}",
+        delivered_at=order.delivered_at,
+    )
+
+
+def handover_receipt(order: models.WorkOrder, db: Session, language: schemas.Language) -> Response:
+    receipt = customer_handover(order)
+    if receipt is None:
+        raise HTTPException(status_code=409, detail="Teslim fişi, araç teslim edildikten sonra hazırlanır")
+    name = workshop_name(db, order.vehicle.owner_id)
+    return pdf_response(handover_pdf.render(receipt, name, language), f"{receipt.work_order_code}-teslim")
+
+
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/handover/pdf")
+def download_handover_receipt(
+    work_order_id: uuid.UUID, request: Request, language: schemas.Language = "tr", db: Session = Depends(get_db),
+) -> Response:
+    return handover_receipt(get_work_order_or_404(work_order_id, request.state.owner_id, db), db, language)
+
+
+@app.post(f"{settings.api_prefix}/public/service-tracking/{{work_order_id}}/handover/pdf")
+def download_tracking_receipt(
+    work_order_id: uuid.UUID, payload: schemas.EstimatePublicAccess, language: schemas.Language = "tr",
+    db: Session = Depends(get_db),
+) -> Response:
+    order = tracking_order_or_404(work_order_id, payload.token, db)
+    return handover_receipt(order, db, language)
+
+
+@app.post(f"{settings.api_prefix}/public/estimates/{{estimate_id}}/handover/pdf")
+def download_estimate_handover_receipt(
+    estimate_id: uuid.UUID, payload: schemas.EstimatePublicAccess, language: schemas.Language = "tr",
+    db: Session = Depends(get_db),
+) -> Response:
+    record = public_estimate_or_404(estimate_id, payload.token, db)
+    if estimate_display_status(record) != "converted":
+        raise HTTPException(status_code=404, detail="Teslim fişi bulunamadı")
+    return handover_receipt(record.work_order, db, language)
+
+
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/handover/tracking-link")
+def handover_tracking_link(work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db)) -> dict[str, str]:
+    order = get_work_order_or_404(work_order_id, request.state.owner_id, db)
+    if customer_handover(order) is None:
+        raise HTTPException(status_code=409, detail="Takip bağlantısını paylaşmadan önce araç teslimini kaydedin")
+    return {"tracking_url": customer_tracking.create_url(order.id)}
+
+
 def handover_state(
     order: models.WorkOrder, invoice: models.Invoice | None, balance: Decimal | None, pending_extra: bool,
 ) -> schemas.HandoverState:
@@ -2556,6 +2629,8 @@ def get_work_order_handover(
         delivered_at=order.delivered_at,
         delivered_by_name=order.delivered_by_name,
         photos=photo_list(db, order.id),
+        inspection=inspection_read(order.inspection) if order.inspection else None,
+        customer_handover=customer_handover(order),
     )
 
 
@@ -2563,6 +2638,7 @@ def get_work_order_handover(
 def deliver_work_order(
     work_order_id: uuid.UUID,
     request: Request,
+    payload: schemas.HandoverDetails | None = None,
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
     user_id = request.state.owner_id
@@ -2578,6 +2654,8 @@ def deliver_work_order(
     require_no_pending_extra(db, invoice.id)
     if invoice.status == "cancelled" or finance.balance_due(invoice) > 0:
         raise HTTPException(status_code=409, detail="Kalan fatura bakiyesi ödenmeden araç teslim edilemez")
+    if payload is not None:
+        order.handover_details = payload.model_dump(mode="json")
     delivered_at = datetime.now(timezone.utc)
     actor = request.state.user
     order.delivered_at = delivered_at

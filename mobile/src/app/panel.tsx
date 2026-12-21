@@ -1,7 +1,4 @@
-import { Directory, File, Paths } from "expo-file-system";
-import { randomUUID } from "expo-crypto";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { shareAsync } from "expo-sharing";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, BackHandler, Linking, StyleSheet, View } from "react-native";
@@ -10,12 +7,13 @@ import type { WebViewMessageEvent } from "react-native-webview";
 
 import { canOpenPage } from "../../../frontend/src/access";
 import { workshopPages } from "../../../frontend/src/navigation";
-import { ApiError, api, downloadPanelReport, mobilePanelSource, siteUrl } from "../api";
+import { ApiError, api, mobilePanelSource, siteUrl } from "../api";
 import { useAppearance } from "../appearance";
 import { useSession } from "../session";
+import { shareReport } from "../shareReport";
 import { Button, Center, IconButton, Notice } from "../ui";
 
-const exportPath = /^\/api\/(?:inventory\/movements\/export\.(?:csv|pdf)|work-orders\/reviews\/export\.csv|vehicles\/[\da-f-]{36}\/history\/pdf|(?:estimates|invoices)\/[\da-f-]{36}\/pdf)$/i;
+const exportPath = /^\/api\/(?:inventory\/movements\/export\.(?:csv|pdf)|work-orders\/reviews\/export\.csv|work-orders\/[\da-f-]{36}\/handover\/pdf|vehicles\/[\da-f-]{36}\/history\/pdf|(?:estimates|invoices)\/[\da-f-]{36}\/pdf)$/i;
 
 function getUrl(value: string) {
   try { return new URL(value, siteUrl); } catch { return null; }
@@ -65,19 +63,9 @@ export default function WorkshopPanel() {
   async function saveReport(url: URL) {
     if (!session || downloading.current || url.origin !== siteUrl || !exportPath.test(url.pathname)) return;
     downloading.current = true;
-    let folder: Directory | undefined;
     try {
-      const { filename, mime, contents } = await downloadPanelReport(url, session);
-      const cache = new Directory(Paths.cache, "servis-raporlari");
-      cache.create({ idempotent: true, intermediates: true });
-      folder = new Directory(cache, randomUUID());
-      folder.create();
-      const file = new File(folder, filename);
-      file.create();
-      file.write(contents);
-      await shareAsync(file.uri, { mimeType: mime, dialogTitle: filename });
+      await shareReport(url, session);
     } catch (error) {
-      try { if (folder?.exists) folder.delete(); } catch { /* Cached reports can also be cleared by the system. */ }
       if (error instanceof ApiError && error.status === 401) void invalidate().catch(() => setFailure(true));
       else Alert.alert(t("pdf.error"));
     } finally {

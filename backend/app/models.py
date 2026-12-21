@@ -78,6 +78,7 @@ class WorkOrder(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     delivered_by_name: Mapped[str | None] = mapped_column(String(120))
+    handover_details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     expected_delivery_on: Mapped[date | None] = mapped_column(Date)
     expected_delivery_time: Mapped[time | None] = mapped_column(Time)
     delivery_plan_revision: Mapped[int] = mapped_column(Integer, server_default="0")

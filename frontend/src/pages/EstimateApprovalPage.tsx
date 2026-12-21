@@ -16,6 +16,7 @@ import { PublicServiceProgress } from "../components/CustomerProgress";
 import { EstimateExtrasList } from "../components/EstimateExtras";
 import { VatBreakdown } from "../components/VatBreakdown";
 import { CustomerWorkOrderPhotos } from "../components/WorkOrderPhotos";
+import { CustomerHandover } from "../components/CustomerHandover";
 import { useI18n } from "../i18n";
 import type { CustomerPaymentStage, PublicEstimate } from "../types";
 import { formatCurrency, formatDate, formatDateOnly } from "../utils";
@@ -191,7 +192,9 @@ export function EstimateApprovalPage() {
             : testCardPaymentsEnabled && estimate.status === "converted" && Number(estimate.balance_due) > 0 && !paymentStage && <p>{t("estimate.balanceAfterRepair")}</p>}
         </section>}
         {error && <div className="card-form-error" role="alert">{error}</div>}
-        <CustomerWorkOrderPhotos key={`${estimateId}:${token}:${photoVersion}`} estimateId={estimateId} token={token} />
+        {estimate.handover && <CustomerHandover receipt={estimate.handover} resource="estimates"
+          id={estimateId} token={token} />}
+        <CustomerWorkOrderPhotos key={`${estimateId}:${token}:${photoVersion}`} id={estimateId} token={token} />
       </main>
     </div>
   </div>;

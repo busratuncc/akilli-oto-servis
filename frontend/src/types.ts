@@ -150,6 +150,23 @@ export type WorkshopQueue = {
   delivered_orders: WorkshopQueueItem[];
 };
 
+export type HandoverMaintenance = {
+  title: string;
+  due_date: string | null;
+  due_mileage: number | null;
+};
+
+export type HandoverDetails = {
+  service_summary: string | null;
+  maintenance: HandoverMaintenance | null;
+};
+
+export type CustomerHandover = HandoverDetails & {
+  work_order_code: string;
+  vehicle_description: string;
+  delivered_at: string;
+};
+
 export type WorkOrderHandover = {
   work_order_id: string;
   vehicle_code: string;
@@ -163,6 +180,8 @@ export type WorkOrderHandover = {
   delivered_at: string | null;
   delivered_by_name: string | null;
   photos: WorkOrderPhoto[];
+  inspection?: InspectionReport | null;
+  customer_handover?: CustomerHandover | null;
 };
 
 export type WorkOrderReviewFields = {
@@ -862,6 +881,8 @@ export type DeliveryDelayShare = Pick<CustomerProgress, "expected_delivery_on" |
 export type PublicWorkOrderTracking = {
   workshop_name: string;
   service_progress: CustomerProgress;
+  handover?: CustomerHandover | null;
+  photos?: WorkOrderPhoto[];
 };
 
 export type PublicEstimate = EstimatePaymentSummary & {
@@ -885,5 +906,6 @@ export type PublicEstimate = EstimatePaymentSummary & {
   response_note: string | null;
   line_items: EstimateLine[];
   service_progress: CustomerProgress | null;
+  handover?: CustomerHandover | null;
 };
 

@@ -116,31 +116,40 @@ export function WorkOrderPhotos({ orderId, role }: { orderId: string; role: Work
   </section>;
 }
 
-export function CustomerWorkOrderPhotos({ estimateId, token }: { estimateId: string; token: string }) {
+export function CustomerWorkOrderPhotos({ resource = "estimates", id, token, photos }: {
+  resource?: "estimates" | "service-tracking";
+  id: string;
+  token: string;
+  photos?: WorkOrderPhoto[];
+}) {
   const { t } = useI18n();
   const [images, setImages] = useState<{ photo: WorkOrderPhoto; url?: string }[]>([]);
   const [error, setError] = useState(false);
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     const urls: string[] = [];
-    void api.publicWorkOrderPhotos(estimateId, token).then(async (photos) => {
-      const loaded = await Promise.allSettled(photos.map(async (photo) => {
-        const blob = await api.publicWorkOrderPhoto(estimateId, photo.id, token);
-        if (!active) return { photo };
+    setImages([]);
+    setError(false);
+    const list = photos ?? (resource === "estimates" ? api.publicWorkOrderPhotos(id, token, signal) : []);
+    void Promise.resolve(list).then(async (pictures) => {
+      const loaded = await Promise.allSettled(pictures.map(async (photo) => {
+        const blob = await api.publicWorkOrderPhoto(resource, id, photo.id, token, signal);
+        if (signal.aborted) return { photo };
         const url = URL.createObjectURL(blob);
         urls.push(url);
         return { photo, url };
       }));
-      if (active) {
+      if (!signal.aborted) {
         setImages(loaded.flatMap((item) => item.status === "fulfilled" ? [item.value] : []));
         setError(loaded.some((item) => item.status === "rejected"));
       }
-    }).catch(() => { if (active) setError(true); });
+    }).catch(() => { if (!signal.aborted) setError(true); });
     return () => {
-      active = false;
+      controller.abort();
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [estimateId, token]);
+  }, [resource, id, token, photos]);
   if (!images.length && !error) return null;
   return <section className="order-review-panel">
     <h3>{t("photos.title")}</h3>

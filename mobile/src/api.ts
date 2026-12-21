@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 
-import type { Appointment, AuthMessage, AuthUser, CustomerNotification, DashboardSummary, Estimate, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderCustomerPhone, WorkOrderCustomerPhoneUpdate, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
+import type { Appointment, AuthMessage, AuthUser, CustomerNotification, DashboardSummary, Estimate, HandoverDetails, ManualDepositPayload, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderCustomerPhone, WorkOrderCustomerPhoneUpdate, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
 
 export type { AuthUser, Vehicle, WorkOrder, WorkOrderPhoto };
 export type PhotoStage = WorkOrderPhoto["stage"];
@@ -187,8 +187,14 @@ export const api = {
     }),
   handover: (session: string, orderId: string) =>
     json<WorkOrderHandover>(`/work-orders/${encodeURIComponent(orderId)}/handover`, { session }),
-  deliverOrder: (session: string, orderId: string) =>
-    json<WorkOrder>(`/work-orders/${encodeURIComponent(orderId)}/deliver`, { method: "POST", session }),
+  deliverOrder: (session: string, orderId: string, details?: HandoverDetails) =>
+    json<WorkOrder>(`/work-orders/${encodeURIComponent(orderId)}/deliver`, { method: "POST", session, json: details }),
+  handoverTrackingLink: (session: string, orderId: string) =>
+    json<{ tracking_url: string }>(`/work-orders/${encodeURIComponent(orderId)}/handover/tracking-link`, { session }),
+  setHandoverPhotoVisibility: (session: string, orderId: string, photoId: string, shared: boolean) =>
+    json<void>(`/work-orders/${encodeURIComponent(orderId)}/photos/${encodeURIComponent(photoId)}`, {
+      session, method: "PATCH", json: { shared_with_customer: shared },
+    }),
   createOrder: (session: string, draft: WorkOrderDraft) =>
     json<WorkOrder>("/work-orders", { method: "POST", json: draft, session, timeoutMs: 120_000 }),
   createAppointmentOrder: (session: string, appointmentId: string, draft: WorkOrderDraft) =>
