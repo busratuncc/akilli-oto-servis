@@ -31,6 +31,9 @@ import type {
   ProfileUpdatePayload,
   AuditEvent,
   FinanceSummary,
+  DailyCollections,
+  DailyCashCount,
+  DailyCashCountInput,
   Invoice,
   InvoiceCreatePayload,
   PaymentCreatePayload,
@@ -279,6 +282,13 @@ export const api = {
   financialPdfPath: (resource: "estimates" | "invoices", id: string, language: "tr" | "en") =>
     `/${resource}/${id}/pdf?language=${language}`,
   financeSummary: () => request<FinanceSummary>("/finance/summary"),
+  dailyCollections: (day: string, signal?: AbortSignal) =>
+    request<DailyCollections>(`/finance/daily-collections${day ? `?day=${encodeURIComponent(day)}` : ""}`, { signal }),
+  saveDailyCashCount: (day: string, payload: DailyCashCountInput & { version: string | null; observed_net_cash: string }) =>
+    request<DailyCashCount>(`/finance/daily-collections/cash-count?day=${encodeURIComponent(day)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   createInvoice: (workOrderId: string, payload: InvoiceCreatePayload) =>
     request<Invoice>(`/work-orders/${workOrderId}/invoice`, {
       method: "POST",

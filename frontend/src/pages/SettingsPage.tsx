@@ -40,6 +40,7 @@ const EVENT_LABEL_KEYS: Record<string, string> = {
   "work_order.updated": "settings.eventOrderUpdated",
   "work_order.customer_progress_updated": "settings.eventCustomerProgressUpdated",
   "work_order.customer_notified_whatsapp": "customerNotification.recorded",
+  "finance.cash_count_saved": "collections.saved",
   "invoice.created": "settings.eventInvoiceCreated",
   "payment.recorded": "settings.eventPaymentRecorded",
   "inventory.part_created": "settings.eventPartCreated",

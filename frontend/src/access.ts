@@ -1,6 +1,6 @@
 import type { WorkshopRole } from "./types";
 
-const advisorPages = new Set(["/appointments", "/technicians", "/estimates", "/inventory", "/finance", "/workshop-queue"]);
+const advisorPages = new Set(["/appointments", "/technicians", "/estimates", "/inventory", "/finance", "/finance/daily-collections", "/workshop-queue"]);
 
 export function canOpenPage(role: WorkshopRole, path: string): boolean {
   if (role === "owner") return true;

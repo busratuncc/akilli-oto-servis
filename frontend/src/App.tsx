@@ -35,6 +35,7 @@ const InspectionsPage = lazy(() => import("./pages/InspectionsPage").then((modul
 const EstimatesPage = lazy(() => import("./pages/EstimatesPage").then((module) => ({ default: module.EstimatesPage })));
 const EstimateApprovalPage = lazy(() => import("./pages/EstimateApprovalPage").then((module) => ({ default: module.EstimateApprovalPage })));
 const ServiceTrackingPage = lazy(() => import("./pages/ServiceTrackingPage"));
+const DailyCollectionsPage = lazy(() => import("./pages/DailyCollectionsPage"));
 
 const PAGE_TITLE_KEYS: Record<string, string> = {
   "/": "nav.dashboard",
@@ -48,6 +49,7 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
   "/estimates": "nav.estimates",
   "/inventory": "nav.inventory",
   "/finance": "nav.finance",
+  "/finance/daily-collections": "collections.title",
   "/assistant": "nav.assistant",
   "/settings": "nav.settings",
   "/team": "team.title",
@@ -228,6 +230,7 @@ function App() {
             <Route path="/estimates" element={<EstimatesPage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
             <Route path="/inventory" element={<InventoryPage readOnly={user.role === "advisor"} orders={orders} vehicles={vehicles} notify={setNotice} reportError={setError} />} />
             <Route path="/finance" element={<FinancePage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
+            <Route path="/finance/daily-collections" element={<DailyCollectionsPage canSave={user.role === "owner"} />} />
             {testCardPaymentsEnabled && <Route path="/finance/card-payment/:invoiceId" element={<CardPaymentPage reportError={setError} />} />}
             <Route path="/assistant" element={<AssistantPage onUseDraft={useAssistantDraft} notify={setNotice} reportError={setError} />} />
             <Route path="/settings" element={<SettingsPage user={user} onUserUpdated={setUser} notify={setNotice} reportError={setError} />} />

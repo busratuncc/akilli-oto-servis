@@ -423,6 +423,59 @@ export type FinanceSummary = {
   overdue_invoices: number;
 };
 
+export type DailyCollectionMethod = Exclude<PaymentMethod, "test_card">;
+
+export type DailyCollectionTotals = {
+  collected: string;
+  refunded: string;
+  net: string;
+};
+
+type CollectionWorkOrder = {
+  work_order_id: string;
+  vehicle_id: string;
+  vehicle_code: string;
+  invoice_id: string | null;
+};
+
+export type DailyCollectionMovement = CollectionWorkOrder & {
+  id: string;
+  kind: "deposit" | "payment" | "refund";
+  method: DailyCollectionMethod;
+  amount: string;
+  occurred_at: string;
+  invoice_number: string | null;
+  estimate_number: string | null;
+  reference: string | null;
+};
+
+export type DailyCashCountInput = {
+  opening_cash: string;
+  counted_cash: string;
+  note: string | null;
+};
+
+export type DailyCashCount = DailyCashCountInput & {
+  net_cash: string;
+  expected_cash: string;
+  difference: string;
+  updated_at: string;
+};
+
+export type DailyCollections = {
+  day: string;
+  totals: DailyCollectionTotals;
+  by_method: Record<DailyCollectionMethod, DailyCollectionTotals>;
+  movements: DailyCollectionMovement[];
+  open_balances: Array<CollectionWorkOrder & {
+    document_number: string;
+    due_date: string | null;
+    amount: string;
+  }>;
+  outstanding_total: string;
+  cash_count: DailyCashCount | null;
+};
+
 export type InvoiceCreatePayload = {
   line_items: Array<{
     item_type: InvoiceItemType;

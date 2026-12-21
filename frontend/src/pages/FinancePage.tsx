@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Banknote,
+  CalendarCheck,
   CircleDollarSign,
   CreditCard,
   Plus,
@@ -9,7 +10,7 @@ import {
   Trash2,
   WalletCards,
 } from "lucide-react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { api } from "../api";
@@ -303,9 +304,14 @@ export function FinancePage({ canCollect, vehicles, orders, notify, reportError 
           <h2>{t("finance.title")}</h2>
           <p>{t("finance.subtitle")}</p>
         </div>
-        <button className="primary-button" onClick={() => creation.separate ? creation.open("invoice") : setShowForm((value) => !value)}>
-          <Plus size={18} /> {t("finance.newInvoice")}
-        </button>
+        <div className="daily-collections-actions">
+          <Link className="ghost-button" to="/finance/daily-collections">
+            <CalendarCheck size={18} aria-hidden="true" /> {t("collections.title")}
+          </Link>
+          <button className="primary-button" onClick={() => creation.separate ? creation.open("invoice") : setShowForm((value) => !value)}>
+            <Plus size={18} /> {t("finance.newInvoice")}
+          </button>
+        </div>
       </section>
 
       <section className="metric-grid finance-metrics">

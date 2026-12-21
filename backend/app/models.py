@@ -661,6 +661,20 @@ class DepositRefund(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class DailyCashCount(Base):
+    __tablename__ = "daily_cash_counts"
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True,
+    )
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    opening_cash: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    counted_cash: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    net_cash: Mapped[Decimal] = mapped_column(Numeric(16, 2))
+    note: Mapped[str | None] = mapped_column(String(1000))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class CardPaymentChallenge(Base):
     __tablename__ = "card_payment_challenges"
 

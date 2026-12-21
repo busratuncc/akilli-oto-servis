@@ -3288,6 +3288,67 @@ def finance_summary(request: Request, db: Session = Depends(get_db)) -> schemas.
     )
 
 
+def collections_day(day: date | None = None) -> date:
+    today = scheduling.workshop_today()
+    if day is not None and (day.year < 1900 or day > today):
+        raise HTTPException(status_code=422, detail="Gün sonu için geçerli bir tarih seçin")
+    return day or today
+
+
+@app.get(f"{settings.api_prefix}/finance/daily-collections", response_model=schemas.DailyCollections)
+def get_daily_collections(
+    request: Request, day: date = Depends(collections_day), db: Session = Depends(get_db),
+) -> schemas.DailyCollections:
+    owner_id = request.state.owner_id
+    movements = finance.daily_movements(db, owner_id, day)
+    balances = finance.open_balances(db, owner_id)
+    count = db.get(models.DailyCashCount, (owner_id, day))
+    return schemas.DailyCollections(
+        day=day, totals=finance.movement_totals(movements),
+        by_method={
+            method: finance.movement_totals(item for item in movements if item.method == method)
+            for method in ("cash", "bank_transfer", "card_pos", "other")
+        },
+        movements=movements, open_balances=balances,
+        outstanding_total=finance.money(sum((item.amount for item in balances), Decimal("0"))),
+        cash_count=finance.cash_count_read(count) if count else None,
+    )
+
+
+@app.put(f"{settings.api_prefix}/finance/daily-collections/cash-count", response_model=schemas.DailyCashCountRead)
+def save_daily_cash_count(
+    payload: schemas.DailyCashCountSave, request: Request, day: date = Depends(collections_day),
+    db: Session = Depends(get_db),
+) -> schemas.DailyCashCountRead:
+    owner_id = request.state.owner_id
+    note = (payload.note or "").strip() or None
+    # Serialize first saves too, when there is no cash count row to lock.
+    db.scalar(select(models.User.id).where(models.User.id == owner_id).with_for_update())
+    count = db.get(models.DailyCashCount, (owner_id, day))
+    movements = finance.daily_movements(db, owner_id, day)
+    net_cash = finance.movement_totals(item for item in movements if item.method == "cash").net
+    if payload.observed_net_cash != net_cash:
+        raise HTTPException(status_code=409, detail="Nakit hareketleri değişti. Kasa sayımından önce raporu yenileyin")
+    if count and (
+        count.opening_cash, count.counted_cash, count.net_cash, count.note
+    ) == (payload.opening_cash, payload.counted_cash, net_cash, note):
+        return finance.cash_count_read(count)
+    current_version = schemas.to_utc(count.updated_at) if count else None
+    if payload.version != current_version:
+        raise HTTPException(status_code=409, detail="Kasa sayımı değişti. Kaydetmeden önce güncel kaydı açın")
+    if count is None:
+        count = models.DailyCashCount(owner_id=owner_id, day=day)
+        db.add(count)
+    count.opening_cash = payload.opening_cash
+    count.counted_cash = payload.counted_cash
+    count.net_cash = net_cash
+    count.note = note
+    count.updated_at = datetime.now(timezone.utc)
+    auth.add_audit_event(db, owner_id, "finance.cash_count_saved", event_data={"day": day.isoformat()})
+    db.commit()
+    return finance.cash_count_read(count)
+
+
 @app.get(f"{settings.api_prefix}/dashboard/summary", response_model=schemas.DashboardSummary)
 def dashboard_summary(request: Request, db: Session = Depends(get_db)) -> schemas.DashboardSummary:
     user_id = request.state.owner_id

@@ -1458,6 +1458,71 @@ class FinanceSummary(BaseModel):
     overdue_invoices: int
 
 
+DailyPaymentMethod = Literal["cash", "bank_transfer", "card_pos", "other"]
+
+
+class DailyCollectionTotals(BaseModel):
+    collected: Decimal
+    refunded: Decimal
+    net: Decimal
+
+
+class DailyCollectionMovement(BaseModel):
+    id: uuid.UUID
+    kind: Literal["deposit", "payment", "refund"]
+    method: DailyPaymentMethod
+    amount: Decimal
+    occurred_at: UtcTimestamp
+    work_order_id: uuid.UUID
+    vehicle_id: uuid.UUID
+    vehicle_code: str
+    invoice_id: uuid.UUID | None
+    invoice_number: str | None
+    estimate_number: str | None
+    reference: str | None
+
+
+class OpenBalance(BaseModel):
+    work_order_id: uuid.UUID
+    vehicle_id: uuid.UUID
+    vehicle_code: str
+    invoice_id: uuid.UUID | None
+    document_number: str
+    due_date: date | None
+    amount: Decimal
+
+
+CashCountAmount = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
+
+
+class DailyCashCountSave(BaseModel):
+    opening_cash: CashCountAmount
+    counted_cash: CashCountAmount
+    observed_net_cash: Decimal = Field(max_digits=16, decimal_places=2)
+    note: str | None = Field(default=None, max_length=1000)
+    version: UtcTimestamp | None
+
+
+class DailyCashCountRead(BaseModel):
+    opening_cash: Decimal
+    counted_cash: Decimal
+    net_cash: Decimal
+    expected_cash: Decimal
+    difference: Decimal
+    note: str | None
+    updated_at: UtcTimestamp
+
+
+class DailyCollections(BaseModel):
+    day: date
+    totals: DailyCollectionTotals
+    by_method: dict[DailyPaymentMethod, DailyCollectionTotals]
+    movements: list[DailyCollectionMovement]
+    open_balances: list[OpenBalance]
+    outstanding_total: Decimal
+    cash_count: DailyCashCountRead | None
+
+
 CardChallengeStatus = Literal["pending", "succeeded", "failed", "expired"]
 
 
