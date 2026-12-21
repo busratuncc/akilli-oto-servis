@@ -1172,17 +1172,32 @@ class CustomerProgressMilestone(BaseModel):
     at: UtcTimestamp
 
 
-class CustomerProgressRead(BaseModel):
-    status: Literal["received", "inspection", "repairing", "waiting_parts", "completed", "delivered", "cancelled"]
-    next_action: Literal[
-        "approve_estimate", "pay_deposit", "request_deposit_extension", "review_extra",
-        "await_workshop", "await_invoice", "pay_balance", "collect_vehicle",
-    ] | None
+class CustomerDeliveryUpdate(BaseModel):
     expected_delivery_on: date | None
     expected_delivery_time: time | None = None
     note: str | None
     updated_at: UtcTimestamp | None
+
+
+class DeliveryDelayShare(CustomerDeliveryUpdate):
+    tracking_url: str
+
+
+CustomerNextAction = Literal[
+    "approve_estimate", "pay_deposit", "request_deposit_extension", "review_extra",
+    "await_workshop", "await_invoice", "pay_balance", "collect_vehicle",
+]
+
+
+class CustomerProgressRead(CustomerDeliveryUpdate):
+    status: Literal["received", "inspection", "repairing", "waiting_parts", "completed", "delivered", "cancelled"]
+    next_action: CustomerNextAction | None
     milestones: list[CustomerProgressMilestone]
+
+
+class PublicWorkOrderTracking(BaseModel):
+    workshop_name: str
+    service_progress: CustomerProgressRead
 
 
 class EstimatePublicRead(EstimatePaymentSummary):

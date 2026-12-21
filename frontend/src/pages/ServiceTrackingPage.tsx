@@ -1,0 +1,61 @@
+import { LoaderCircle, ShieldCheck, Wrench, XCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useLocation, useParams } from "react-router-dom";
+
+import { api, ApiError } from "../api";
+import { PublicServiceProgress } from "../components/CustomerProgress";
+import { useI18n } from "../i18n";
+import type { PublicWorkOrderTracking } from "../types";
+
+export default function ServiceTrackingPage() {
+  const { orderId = "" } = useParams();
+  const { hash } = useLocation();
+  const token = new URLSearchParams(hash.slice(1)).get("token") ?? "";
+  const { t } = useI18n();
+  const [data, setData] = useState<PublicWorkOrderTracking>();
+  const [error, setError] = useState<"invalid" | "request">();
+  const [busy, setBusy] = useState(Boolean(token));
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!token || !orderId) return;
+    const controller = new AbortController();
+    void api.publicWorkOrderTracking(orderId, token, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setData(result); })
+      .catch((problem: unknown) => {
+        if (controller.signal.aborted) return;
+        if (problem instanceof ApiError && [404, 422].includes(problem.status)) {
+          setData(undefined);
+          setError("invalid");
+        } else setError("request");
+      })
+      .finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    return () => controller.abort();
+  }, [orderId, token, attempt]);
+
+  function refresh() {
+    setBusy(true);
+    setError(undefined);
+    setAttempt((value) => value + 1);
+  }
+
+  return <main className="public-estimate-page">
+    {data ? <div className="public-estimate-shell">
+      <header className="public-estimate-header">
+        <span className="brand-mark"><Wrench size={21} /></span>
+        <div><strong>{data.workshop_name}</strong><small>{t("tracking.header")}</small></div>
+        <span className="public-security"><ShieldCheck size={16} /> {t("publicEstimate.privateLink")}</span>
+      </header>
+      <div className="public-estimate-content">
+        <PublicServiceProgress progress={data.service_progress} busy={busy} refreshing={busy} onRefresh={refresh} />
+        {error && <p className="card-form-error" role="alert">{t("tracking.refreshError")}</p>}
+      </div>
+    </div> : busy ? <div className="public-estimate-loading" role="status">
+      <LoaderCircle className="spin" size={30} /><strong>{t("common.loading")}</strong>
+    </div> : <div className="public-estimate-error" role="alert">
+      <XCircle size={42} /><h2>{t("tracking.title")}</h2>
+      <p>{t(error === "request" ? "tracking.refreshError" : "delay.invalidTrackingLink")}</p>
+      {error === "request" && <button type="button" className="service-progress-refresh" onClick={refresh}>{t("common.refresh")}</button>}
+    </div>}
+  </main>;
+}

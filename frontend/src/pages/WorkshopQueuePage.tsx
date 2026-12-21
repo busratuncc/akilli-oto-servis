@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { ArrowUpRight, CalendarClock, ListTodo, RefreshCw, UserRound } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 import { api } from "../api";
+import { DeliveryDelayWhatsApp } from "../components/DeliveryDelayWhatsApp";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 import { sendToMobilePanel } from "../mobilePanel";
@@ -55,9 +56,11 @@ function reasonKey(order: WorkshopQueueItem) {
 
 export function WorkshopQueuePage() {
   const { language, t } = useI18n();
+  const { state } = useLocation();
+  const updatedOrderId = typeof state?.updatedDeliveryOrderId === "string" ? state.updatedDeliveryOrderId : "";
   const [queue, setQueue] = useState<WorkshopQueue | null>(null);
   const [group, setGroup] = useState<Group>("all");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => updatedOrderId ? orderCode(updatedOrderId) : "");
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [technician, setTechnician] = useState("");
   const technicianFilterId = useId();
@@ -199,10 +202,12 @@ export function WorkshopQueuePage() {
             {order.delivery_delay_reason && <small className="queue-delay-reason">
               {t("delay.reason")} · {order.delivery_delay_reason}
             </small>}
-            {order.action !== "delivered" && order.status !== "cancelled" &&
+            {order.action !== "delivered" && order.status !== "cancelled" && <>
               <Link className="ghost-button queue-reschedule" to={`/work-orders/${order.work_order_id}/delivery-plan`}>
                 {t("delay.open")}
-              </Link>}
+              </Link>
+              {order.delivery_delay_reason && <DeliveryDelayWhatsApp orderId={order.work_order_id} />}
+            </>}
           </div>
           <Link className="ghost-button" to={next.url} onClick={(event) => {
             if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && next.label === "handover.open" &&

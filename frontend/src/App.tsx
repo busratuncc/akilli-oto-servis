@@ -34,6 +34,7 @@ const TechniciansPage = lazy(() => import("./pages/TechniciansPage").then((modul
 const InspectionsPage = lazy(() => import("./pages/InspectionsPage").then((module) => ({ default: module.InspectionsPage })));
 const EstimatesPage = lazy(() => import("./pages/EstimatesPage").then((module) => ({ default: module.EstimatesPage })));
 const EstimateApprovalPage = lazy(() => import("./pages/EstimateApprovalPage").then((module) => ({ default: module.EstimateApprovalPage })));
+const ServiceTrackingPage = lazy(() => import("./pages/ServiceTrackingPage"));
 
 const PAGE_TITLE_KEYS: Record<string, string> = {
   "/": "nav.dashboard",
@@ -163,6 +164,14 @@ function App() {
     return <Suspense fallback={<div className="auth-splash"><Server size={24} /><strong>{t("common.loading")}</strong></div>}><Routes><Route path="/estimate-approval/:estimateId" element={<EstimateApprovalPage />} /><Route path="*" element={<Navigate to="/" replace />} /></Routes></Suspense>;
   }
 
+  if (location.pathname.startsWith("/service-tracking/")) {
+    return <Suspense fallback={<div className="auth-splash" role="status">{t("common.loading")}</div>}>
+      <Routes><Route path="/service-tracking/:orderId" element={<ServiceTrackingPage key={location.pathname + location.hash} />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>;
+  }
+
   if (location.pathname === "/privacy" || location.pathname === "/account-deletion") {
     return <AccountInformationPage deletion={location.pathname === "/account-deletion"} />;
   }
@@ -210,7 +219,7 @@ function App() {
             <Route path="/vehicles/:vehicleId" element={<VehicleHistoryPage key={location.pathname} />} />
             <Route path="/work-orders" element={<WorkOrdersPage key={`${user.id}:${user.workshop_id ?? user.id}`} draftKey={`autoservis:work-order-draft:v1:${user.id}:${user.workshop_id ?? user.id}`} role={user.role} vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={setNotice} reportError={setError} />} />
             <Route path="/workshop-queue" element={<WorkshopQueuePage />} />
-            <Route path="/work-orders/:workOrderId/delivery-plan" element={<DeliveryPlanPage key={location.pathname} onChanged={refresh} />} />
+            <Route path="/work-orders/:workOrderId/delivery-plan" element={<DeliveryPlanPage key={location.pathname} onChanged={refresh} notify={setNotice} />} />
             <Route path="/work-orders/:workOrderId/handover" element={<WorkOrderHandoverPage key={location.pathname} onDelivered={refresh} />} />
             <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
             <Route path="/technicians" element={<TechniciansPage readOnly={user.role !== "owner"} notify={setNotice} reportError={setError} />} />

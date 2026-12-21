@@ -8,7 +8,7 @@ import { useI18n } from "../i18n";
 import type { WorkOrder } from "../types";
 import { orderCode } from "../utils";
 
-export default function DeliveryPlanPage({ onChanged }: { onChanged: () => Promise<void> }) {
+export default function DeliveryPlanPage({ onChanged, notify }: { onChanged: () => Promise<void>; notify: (message: string) => void }) {
   const { workOrderId = "" } = useParams();
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -48,7 +48,8 @@ export default function DeliveryPlanPage({ onChanged }: { onChanged: () => Promi
       <CustomerProgressEditor order={order} delay onReload={() => load()} onSaved={async (saved) => {
         setOrder(saved);
         void onChanged();
-        void navigate("/workshop-queue");
+        notify(t("delay.saved"));
+        void navigate("/workshop-queue", { state: { updatedDeliveryOrderId: saved.id } });
       }} />
     </div>}
   </div>;

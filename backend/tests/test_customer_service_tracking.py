@@ -5,10 +5,10 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from app import main, scheduling
+from app import customer_tracking, main, scheduling
 from test_speech_and_estimate_changes import checked, deposit, extra, proposal
 from test_team_and_photos import create_invite
-from test_work_order_review import clients  # noqa: F401
+from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
 
 
 def test_customer_sees_progress_through_payment_and_delivery(clients):
@@ -169,6 +169,64 @@ def test_delivery_delay_sharing_and_tracking_preview_fields(clients, monkeypatch
     assert kept["customer_show_delivery_date"] is False
     assert kept["delivery_delay_reason"] == reason and kept["expected_delivery_time"] == "16:20:00"
     assert public_update()["note"] == "Eski istemciden güncellendi."
+
+
+def test_delay_share_works_without_an_estimate_and_shares_only_visible_details(clients, monkeypatch):
+    owner, advisor = clients
+    order = create_order(owner, create_vehicle(owner, "DELAY-SHARE"), "P0299")
+    other_order = create_order(advisor, create_vehicle(advisor, "OTHER"), "P0299")
+    path = f"/api/work-orders/{order['id']}"
+    share_path = f"{path}/delivery-share"
+    assert owner.get(share_path).status_code == 409
+    assert advisor.get(share_path).status_code == 404
+    with TestClient(main.app) as customer:
+        assert customer.get(share_path).status_code == 401
+        day = str(scheduling.workshop_today() + timedelta(days=2))
+        plan = {
+            "expected_delivery_on": day, "expected_delivery_time": "16:45",
+            "delivery_delay_reason": "Özel tedarikçi bilgisi", "customer_update_note": "Parçayı bekliyoruz.",
+            "customer_show_delivery_date": True, "customer_show_delivery_time": False, "customer_show_note": True,
+            "version": None,
+        }
+        saved = checked(owner.put(f"{path}/customer-progress", json=plan))
+        _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+        member = checked(advisor.post("/api/team/accept", json=invite))["user"]
+        assert advisor.get(share_path).status_code == 403
+        assert owner.patch(f"/api/team/members/{member['id']}", json={"role": "advisor"}).status_code == 204
+
+        share_response = advisor.get(share_path)
+        assert share_response.headers["cache-control"] == "private, no-store"
+        share = checked(share_response)
+        assert (share["expected_delivery_on"], share["expected_delivery_time"], share["note"]) == (day, None, plan["customer_update_note"])
+        assert plan["delivery_delay_reason"] not in share_response.text
+        url = urlsplit(share["tracking_url"])
+        assert url.path == f"/service-tracking/{order['id']}"
+        assert not url.query
+        token = parse_qs(url.fragment)["token"][0]
+        public = f"/api/public{url.path}/details"
+        response = customer.post(public, json={"token": token})
+        assert response.headers["cache-control"] == "private, no-store"
+        assert plan["delivery_delay_reason"] not in response.text
+        tracking = checked(response)["service_progress"]
+        assert tracking["status"] == "received"
+        assert (tracking["expected_delivery_on"], tracking["expected_delivery_time"], tracking["note"]) == (day, None, plan["customer_update_note"])
+        assert customer.post(public, json={"token": "x" * 40}).status_code == 404
+        assert customer.post(f"/api/public/service-tracking/{other_order['id']}/details", json={"token": token}).status_code == 404
+
+        checked(owner.put(f"{path}/customer-progress", json={
+            **plan, "customer_show_delivery_date": False, "customer_show_note": False,
+            "version": saved["customer_updated_at"],
+        }))
+        hidden = checked(advisor.get(share_path))
+        assert hidden["note"] is hidden["expected_delivery_on"] is hidden["expected_delivery_time"] is None
+        tracking = checked(customer.post(public, json={"token": token}))["service_progress"]
+        assert tracking["note"] is tracking["expected_delivery_on"] is tracking["expected_delivery_time"] is None
+        checked(owner.patch(path, json={"status": "cancelled"}))
+        assert advisor.get(share_path).status_code == 409
+        assert checked(customer.post(public, json={"token": token}))["service_progress"]["status"] == "cancelled"
+        with monkeypatch.context() as expired:
+            expired.setattr(customer_tracking, "LINK_MAX_AGE", -1)
+            assert customer.post(public, json={"token": token}).status_code == 404
 
 
 def test_production_disables_test_card_routes_and_keeps_cash_payments(clients, monkeypatch):

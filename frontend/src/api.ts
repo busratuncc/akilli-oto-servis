@@ -8,6 +8,8 @@ import type {
   VehicleHistory,
   WorkOrder,
   CustomerProgressUpdate,
+  DeliveryDelayShare,
+  PublicWorkOrderTracking,
   WorkshopQueue,
   WorkOrderHandover,
   WorkOrderPhoto,
@@ -257,6 +259,7 @@ export const api = {
     request<WorkOrderHandover>(`/work-orders/${encodeURIComponent(id)}/handover`, { signal }),
   updateCustomerProgress: (id: string, payload: CustomerProgressUpdate) =>
     request<WorkOrder>(`/work-orders/${id}/customer-progress`, { method: "PUT", body: JSON.stringify(payload) }),
+  deliveryDelayShare: (id: string) => request<DeliveryDelayShare>(`/work-orders/${id}/delivery-share`, { cache: "no-store" }),
   workshopQueue: (signal?: AbortSignal) => request<WorkshopQueue>("/workshop-queue", { signal }),
   listInvoices: () => request<Invoice[]>("/invoices"),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),
@@ -518,6 +521,10 @@ export const api = {
     request<PublicEstimate>(`/public/estimates/${id}/details`, {
       method: "POST",
       body: JSON.stringify({ token }),
+    }),
+  publicWorkOrderTracking: (id: string, token: string, signal?: AbortSignal) =>
+    request<PublicWorkOrderTracking>(`/public/service-tracking/${id}/details`, {
+      method: "POST", body: JSON.stringify({ token }), signal,
     }),
   publicEstimateDecision: (
     id: string,

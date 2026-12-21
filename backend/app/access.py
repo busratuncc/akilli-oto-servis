@@ -25,7 +25,7 @@ MECHANIC = {
     "delete_evaluation_query", "run_evaluation", "list_evaluation_runs", "evaluation_summary", "export_evaluation_run",
 }
 ADVISOR = {
-    "create_vehicle", "update_vehicle", "set_vehicle_archived", "deliver_work_order", "update_customer_progress", "technician_summary",
+    "create_vehicle", "update_vehicle", "set_vehicle_archived", "deliver_work_order", "update_customer_progress", "get_delivery_delay_share", "technician_summary",
     "list_workshop_queue", "get_work_order_handover", "create_part_order", "update_part_order",
     "create_appointment", "list_appointments", "update_appointment", "list_appointment_history", "create_maintenance_reminder",
     "list_appointment_intake", "create_appointment_intake",

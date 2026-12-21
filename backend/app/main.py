@@ -20,7 +20,7 @@ from sqlalchemy.sql import ColumnElement
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
-from app import access, financial_pdf, obd, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
+from app import access, customer_tracking, financial_pdf, obd, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
 from app.config import settings
 from app.database import SessionLocal, get_db
 from app.date_range import DateRange, read_date_range
@@ -35,7 +35,7 @@ PUBLIC_API_PATHS = {
     f"{settings.api_prefix}/auth/password-reset/request",
     f"{settings.api_prefix}/auth/password-reset/confirm",
 }
-PUBLIC_API_PREFIXES = (f"{settings.api_prefix}/public/estimates/",)
+PUBLIC_API_PREFIXES = (f"{settings.api_prefix}/public/estimates/", f"{settings.api_prefix}/public/service-tracking/")
 MOBILE_WEB_SESSION_PATH = f"{settings.api_prefix}/auth/mobile-web"
 MOBILE_WEB_PAGES = frozenset({
     "/", "/vehicles", "/work-orders", "/workshop-queue", "/appointments", "/technicians",
@@ -705,7 +705,7 @@ def public_estimate_or_404(
     return estimate_record
 
 
-def customer_next_action(record: models.Estimate, payment: dict) -> str | None:
+def customer_next_action(record: models.Estimate, payment: dict) -> schemas.CustomerNextAction | None:
     order = record.work_order
     if order.delivered_at or order.status == "cancelled" or record.status == "cancelled":
         return None
@@ -734,14 +734,20 @@ def visible_customer_update(order: models.WorkOrder, *, closed: bool = False) ->
     return expected_date, expected_time, note
 
 
-def customer_progress(
-    record: models.Estimate, status: str, payment: dict,
-) -> schemas.CustomerProgressRead | None:
-    if status not in {"sent", "approved", "converted", "cancelled"}:
-        return None
+def customer_delivery_update(order: models.WorkOrder, *, closed: bool = False) -> schemas.CustomerDeliveryUpdate:
+    expected_date, expected_time, note = visible_customer_update(order, closed=closed)
+    return schemas.CustomerDeliveryUpdate(
+        expected_delivery_on=expected_date,
+        expected_delivery_time=expected_time,
+        note=note,
+        updated_at=order.customer_visible_updated_at if expected_date or note else None,
+    )
 
-    order = record.work_order
-    closed = order.status == "cancelled" or status == "cancelled"
+
+def service_tracking_progress(
+    order: models.WorkOrder, *, closed: bool, next_action: schemas.CustomerNextAction | None = None,
+    approved_at: datetime | None = None, deposit_paid_at: datetime | None = None, refunded_at: datetime | None = None,
+) -> schemas.CustomerProgressRead:
     if closed:
         phase = "cancelled"
     elif order.delivered_at:
@@ -751,30 +757,39 @@ def customer_progress(
     else:
         phase = order.status
 
-    deposit = record.deposit
-    refund = deposit.refund if deposit else None
     events = [
         ("opened", order.created_at),
-        ("approved", record.responded_at),
-        ("deposit_paid", deposit.received_at if deposit else None),
+        ("approved", approved_at),
+        ("deposit_paid", deposit_paid_at),
         ("repair_completed", order.completed_at),
         ("delivered", order.delivered_at),
-        ("refunded", refund.created_at if refund else None),
+        ("refunded", refunded_at),
     ]
     milestones = [
         schemas.CustomerProgressMilestone(event=event, at=at)
         for event, at in events if at is not None
     ]
     milestones.sort(key=lambda milestone: milestone.at)
-    expected_date, expected_time, note = visible_customer_update(order, closed=closed)
     return schemas.CustomerProgressRead(
+        **customer_delivery_update(order, closed=closed).model_dump(),
         status=phase,
-        next_action=customer_next_action(record, payment),
-        expected_delivery_on=expected_date,
-        expected_delivery_time=expected_time,
-        note=note,
-        updated_at=order.customer_visible_updated_at if expected_date or note else None,
+        next_action=next_action,
         milestones=milestones,
+    )
+
+
+def customer_progress(
+    record: models.Estimate, status: str, payment: dict,
+) -> schemas.CustomerProgressRead | None:
+    if status not in {"sent", "approved", "converted", "cancelled"}:
+        return None
+    order = record.work_order
+    deposit = record.deposit
+    refund = deposit.refund if deposit else None
+    return service_tracking_progress(
+        order, closed=order.status == "cancelled" or status == "cancelled",
+        next_action=customer_next_action(record, payment), approved_at=record.responded_at,
+        deposit_paid_at=deposit.received_at if deposit else None, refunded_at=refund.created_at if refund else None,
     )
 
 
@@ -2172,6 +2187,33 @@ def update_customer_progress(
     )
     db.commit()
     return get_work_order_or_404(work_order_id, owner_id, db)
+
+
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/delivery-share", response_model=schemas.DeliveryDelayShare)
+def get_delivery_delay_share(work_order_id: uuid.UUID, request: Request, response: Response, db: Session = Depends(get_db)):
+    order = get_work_order_or_404(work_order_id, request.state.owner_id, db)
+    if not order.delivery_delay_reason or order.delivered_at or order.status == "cancelled":
+        raise HTTPException(status_code=409, detail="Paylaşılabilir bir teslim gecikmesi kaydı yok")
+    response.headers["Cache-Control"] = "private, no-store"
+    return schemas.DeliveryDelayShare(
+        **customer_delivery_update(order).model_dump(), tracking_url=customer_tracking.create_url(order.id),
+    )
+
+
+@app.post(f"{settings.api_prefix}/public/service-tracking/{{work_order_id}}/details", response_model=schemas.PublicWorkOrderTracking)
+def public_work_order_tracking(work_order_id: uuid.UUID, payload: schemas.EstimatePublicAccess, db: Session = Depends(get_db)):
+    if not customer_tracking.accepts_token(work_order_id, payload.token):
+        raise HTTPException(status_code=404, detail="Takip bağlantısı geçersiz veya süresi dolmuş")
+    order = db.get(models.WorkOrder, work_order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Takip bağlantısı geçersiz veya süresi dolmuş")
+    workshop_name = db.scalar(
+        select(models.User.workshop_name).join(models.Vehicle, models.Vehicle.owner_id == models.User.id)
+        .where(models.Vehicle.id == order.vehicle_id)
+    ) or "Akıllı Oto Servis"
+    return schemas.PublicWorkOrderTracking(
+        workshop_name=workshop_name, service_progress=service_tracking_progress(order, closed=order.status == "cancelled"),
+    )
 
 
 def enforce_work_order_role(request: Request, payload: schemas.WorkOrderCreate | schemas.WorkOrderUpdate) -> None:

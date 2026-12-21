@@ -788,6 +788,15 @@ export type CustomerProgress = {
   }[];
 };
 
+export type DeliveryDelayShare = Pick<CustomerProgress, "expected_delivery_on" | "expected_delivery_time" | "note"> & {
+  tracking_url: string;
+};
+
+export type PublicWorkOrderTracking = {
+  workshop_name: string;
+  service_progress: CustomerProgress;
+};
+
 export type PublicEstimate = EstimatePaymentSummary & {
   id: string;
   estimate_number: string;
