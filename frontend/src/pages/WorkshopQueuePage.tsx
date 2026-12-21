@@ -12,6 +12,8 @@ import { formatCurrency, formatDate, formatDateOnly, orderCode, vehicleSearchKey
 
 const groups = ["all", "estimate", "parts", "payment", "pickup", "delivered", "workshop"] as const;
 type Group = typeof groups[number];
+const waitingNotificationStates = ["pending", "renotify"] as const;
+type NotificationFilter = "all" | typeof waitingNotificationStates[number];
 
 const actionGroup: Record<WorkshopAction, Exclude<Group, "all">> = {
   send_estimate: "estimate",
@@ -63,6 +65,7 @@ export function WorkshopQueuePage() {
   const [query, setQuery] = useState(() => updatedOrderId ? orderCode(updatedOrderId) : "");
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [technician, setTechnician] = useState("");
+  const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>("all");
   const technicianFilterId = useId();
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -88,6 +91,7 @@ export function WorkshopQueuePage() {
 
   const view = useMemo(() => {
     const counts: Record<Group, number> = { all: 0, estimate: 0, parts: 0, payment: 0, pickup: 0, delivered: 0, workshop: 0 };
+    const notificationCounts = { pending: 0, renotify: 0 };
     const rows = [];
     let overdueCount = 0;
     const locale = language === "tr" ? "tr-TR" : "en-GB";
@@ -112,13 +116,20 @@ export function WorkshopQueuePage() {
       const matches = [orderCode(order.work_order_id), order.vehicle_code, order.vehicle_description, order.technician_name,
         order.delivered_by_name, order.delivery_delay_reason, t(reasonKey(order))]
         .some((value) => value && vehicleSearchKey(value).includes(normalized));
-      if (matches) rows.push({ order, next: nextLink(order) });
+      if (!matches) continue;
+      const notificationState = order.customer_notification_state;
+      if (category !== "delivered" && (notificationState === "pending" || notificationState === "renotify")) {
+        notificationCounts[notificationState]++;
+      }
+      if (notificationFilter === "all" || notificationFilter === notificationState) {
+        rows.push({ order, next: nextLink(order) });
+      }
     }
     return {
-      counts, rows, overdueCount,
+      counts, rows, overdueCount, notificationCounts,
       technicians: [...technicians].sort(([, a], [, b]) => a.localeCompare(b, locale)),
     };
-  }, [queue, query, group, overdueOnly, language, technician, t]);
+  }, [queue, query, group, overdueOnly, language, technician, notificationFilter, t]);
 
   return <div className="page-stack">
     <section className="page-title-row">
@@ -133,7 +144,10 @@ export function WorkshopQueuePage() {
       <div className="queue-filters" role="group" aria-label={t("queue.groups")}>
         {groups.map((item) => <button key={item} type="button" className="ghost-button" aria-pressed={group === item} onClick={() => {
           setGroup(item);
-          if (item === "delivered") setOverdueOnly(false);
+          if (item === "delivered") {
+            setOverdueOnly(false);
+            setNotificationFilter("all");
+          }
           if ((item === "delivered") !== (group === "delivered")) setTechnician("");
         }}>
           {t(`queue.group.${item}`)} <span>{view.counts[item]}</span>
@@ -156,6 +170,15 @@ export function WorkshopQueuePage() {
           {t("queue.overdueOnly", { count: view.overdueCount })}
         </label>}
       </div>
+      {group !== "delivered" && <div className="queue-filters queue-notification-filters" role="group"
+        aria-label={t("queue.notificationFilters")}>
+        <button type="button" className="ghost-button" aria-pressed={notificationFilter === "all"}
+          onClick={() => setNotificationFilter("all")}>{t("queue.allNotificationStates")}</button>
+        {waitingNotificationStates.map((item) => <button key={item} type="button" className="ghost-button"
+          aria-pressed={notificationFilter === item} onClick={() => setNotificationFilter(item)}>
+          {t(`customerNotification.queue.${item}`)} <span>{view.notificationCounts[item]}</span>
+        </button>)}
+      </div>}
       {view.rows.length > 0 ? <ul className="queue-list">
         {view.rows.map(({ order, next }) => <li className={`queue-row${order.delivery_state === "overdue" ? " queue-row-overdue" : ""}`} key={order.work_order_id}>
           <div className="queue-vehicle">
