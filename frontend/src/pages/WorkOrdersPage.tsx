@@ -25,6 +25,7 @@ import { WorkOrderReviewPanel } from "../components/WorkOrderReviewPanel";
 import { WorkOrderReservedParts } from "../components/WorkOrderReservedParts";
 import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { WorkOrderPartOrders } from "../components/WorkOrderPartOrders";
+import { normalizeCustomerPhone } from "../customerPhone";
 import { useI18n } from "../i18n";
 import type { Technician, Vehicle, WorkOrder, WorkOrderReviewFields, WorkOrderStatus, WorkshopRole } from "../types";
 import { formatDate, formatNumber, orderCode, WORK_ORDER_STATUSES } from "../utils";
@@ -83,6 +84,8 @@ export function WorkOrdersPage({
   const draftRef = useRef(draft);
   const sendingRef = useRef(false);
   const form = draft?.form ?? emptyWorkOrderForm;
+  const customerPhone = intake ? normalizeCustomerPhone(form.customer_phone) : null;
+  const invalidCustomerPhone = intake && Boolean(form.customer_phone.trim()) && customerPhone === null;
   const sourceDraft = draft?.comparison;
   const [online, setOnline] = useState(() => navigator.onLine);
   const [sendInterrupted, setSendInterrupted] = useState(false);
@@ -237,6 +240,7 @@ export function WorkOrdersPage({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (sendingRef.current || draftRef.current?.submission) return;
+    if (invalidCustomerPhone) return;
     const codes = parseDtcInput(form.dtc_code);
     const invalidCode = codes.find((code) => !/^[PBCU][0-3][0-9A-F]{3}$/.test(code));
     if (invalidCode) {
@@ -254,6 +258,7 @@ export function WorkOrdersPage({
         client_request_id: current.id,
         vehicle_id: form.vehicle_id,
         customer_complaint: form.customer_complaint,
+        ...(customerPhone && { customer_phone: customerPhone }),
         mileage: form.mileage === "" ? null : Number(form.mileage),
         symptoms: form.symptoms || null,
         ...(technical && { diagnosis: form.diagnosis || null, actions: form.actions || null,
@@ -318,11 +323,18 @@ export function WorkOrdersPage({
             <div className="inline-warning">{t("orders.needVehicle")}</div>
           ) : (
             <form className="form-grid order-form" onSubmit={submit}>
-              <label>{t("orders.vehicle")}<select aria-label={t("orders.vehicle")} required value={activeVehicles.some((vehicle) => vehicle.id === form.vehicle_id) ? form.vehicle_id : ""} onChange={(event) => setForm({ ...form, vehicle_id: event.target.value })}><option value="">{t("orders.selectVehicle")}</option>{activeVehicles.map((vehicle) => <option value={vehicle.id} key={vehicle.id}>{vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}</option>)}</select></label>
+              <label>{t("orders.vehicle")}<select aria-label={t("orders.vehicle")} required value={activeVehicles.some((vehicle) => vehicle.id === form.vehicle_id) ? form.vehicle_id : ""} onChange={(event) => setForm({ ...form, vehicle_id: event.target.value, customer_phone: form.vehicle_id && form.vehicle_id !== event.target.value ? "" : form.customer_phone })}><option value="">{t("orders.selectVehicle")}</option>{activeVehicles.map((vehicle) => <option value={vehicle.id} key={vehicle.id}>{vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}</option>)}</select></label>
               <label>{t("orders.initialStatus")}<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as WorkOrderStatus })}>{permittedStatuses.filter((status) => status !== "cancelled").map((status) => <option value={status} key={status}>{t(`status.${status}`)}</option>)}</select></label>
               {intake && <label>{t("orders.technician")}<select value={form.technician_id} onChange={(event) => setForm({ ...form, technician_id: event.target.value })}><option value="">{t("orders.noTechnician")}</option>{technicians.filter((item) => item.active).map((item) => <option value={item.id} key={item.id}>{item.full_name}{item.specialty ? ` · ${item.specialty}` : ""}</option>)}</select></label>}
               <label>{t("orders.estimatedHours")}<input type="number" min="0" max="10000" step="0.25" value={form.estimated_labor_hours} onChange={(event) => setForm({ ...form, estimated_labor_hours: event.target.value })} placeholder="2.5" /></label>
               <label>{t("orders.mileage")}<input type="number" min="0" max="5000000" value={form.mileage} onChange={(event) => setForm({ ...form, mileage: event.target.value })} /></label>
+              {intake && <label>{t("orders.customerPhoneOptional")}
+                <input type="tel" inputMode="tel" maxLength={40} placeholder="+90 5XX XXX XX XX" value={form.customer_phone}
+                  aria-invalid={invalidCustomerPhone} onChange={(event) => setForm({ ...form, customer_phone: event.target.value })} />
+                <small className={invalidCustomerPhone ? "field-error" : "field-help"}>
+                  {t(invalidCustomerPhone ? "orders.customerPhoneInvalid" : "orders.customerPhoneHelp")}
+                </small>
+              </label>}
               <label className="span-2">{t("orders.complaint")}<textarea required minLength={3} rows={3} value={form.customer_complaint} onChange={(event) => setForm({ ...form, customer_complaint: event.target.value })} placeholder={t("orders.complaintPlaceholder")} /></label>
               <label>{t("orders.symptoms")}<textarea rows={3} value={form.symptoms} onChange={(event) => setForm({ ...form, symptoms: event.target.value })} placeholder={t("orders.symptomsPlaceholder")} /></label>
               <label>{t("orders.dtc")}<input value={form.dtc_code} onChange={(event) => setForm({ ...form, dtc_code: event.target.value.toUpperCase() })} placeholder="P0299, P0401" /></label>
@@ -343,7 +355,7 @@ export function WorkOrdersPage({
               <div className="form-actions span-2">
                 {draft && <button type="button" className="ghost-button" onClick={discardDraft}>{t("orders.discardLocalDraft")}</button>}
                 <button type="button" className="ghost-button" onClick={() => setShowForm(false)}>{t("orders.closeLocalDraft")}</button>
-                <button type={online ? "submit" : "button"} className="primary-button" disabled={saving}
+                <button type={online ? "submit" : "button"} className="primary-button" disabled={saving || (online && invalidCustomerPhone)}
                   onClick={online ? undefined : () => { if (draftRef.current && persistDraft(draftRef.current)) setShowForm(false); }}>
                   {t(online ? (draft ? "orders.sendLocalDraft" : "orders.submit") : "orders.queueLocalDraft")}
                 </button>

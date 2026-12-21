@@ -790,6 +790,7 @@ export type CustomerProgress = {
 
 export type DeliveryDelayShare = Pick<CustomerProgress, "expected_delivery_on" | "expected_delivery_time" | "note"> & {
   tracking_url: string;
+  whatsapp_recipient?: string | null;
 };
 
 export type PublicWorkOrderTracking = {

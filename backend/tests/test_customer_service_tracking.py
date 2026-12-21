@@ -3,6 +3,7 @@ from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import customer_tracking, main, scheduling
@@ -171,9 +172,13 @@ def test_delivery_delay_sharing_and_tracking_preview_fields(clients, monkeypatch
     assert public_update()["note"] == "Eski istemciden güncellendi."
 
 
-def test_delay_share_works_without_an_estimate_and_shares_only_visible_details(clients, monkeypatch):
+@pytest.mark.parametrize(("phone", "whatsapp_recipient"), [
+    (None, None), ("0 (555) 010-20-30", "905550102030"), ("0044 7700 900123", "447700900123"),
+])
+def test_delay_share_works_without_an_estimate_and_shares_only_visible_details(clients, monkeypatch, phone, whatsapp_recipient):
     owner, advisor = clients
-    order = create_order(owner, create_vehicle(owner, "DELAY-SHARE"), "P0299")
+    order = create_order(owner, create_vehicle(owner, "DELAY-SHARE"), "P0299", customer_phone=phone)
+    assert "customer_phone" not in order
     other_order = create_order(advisor, create_vehicle(advisor, "OTHER"), "P0299")
     path = f"/api/work-orders/{order['id']}"
     share_path = f"{path}/delivery-share"
@@ -197,6 +202,7 @@ def test_delay_share_works_without_an_estimate_and_shares_only_visible_details(c
         share_response = advisor.get(share_path)
         assert share_response.headers["cache-control"] == "private, no-store"
         share = checked(share_response)
+        assert share["whatsapp_recipient"] == whatsapp_recipient
         assert (share["expected_delivery_on"], share["expected_delivery_time"], share["note"]) == (day, None, plan["customer_update_note"])
         assert plan["delivery_delay_reason"] not in share_response.text
         url = urlsplit(share["tracking_url"])
@@ -207,6 +213,9 @@ def test_delay_share_works_without_an_estimate_and_shares_only_visible_details(c
         response = customer.post(public, json={"token": token})
         assert response.headers["cache-control"] == "private, no-store"
         assert plan["delivery_delay_reason"] not in response.text
+        assert "whatsapp_recipient" not in response.text and "customer_phone" not in response.text
+        if whatsapp_recipient:
+            assert whatsapp_recipient not in response.text
         tracking = checked(response)["service_progress"]
         assert tracking["status"] == "received"
         assert (tracking["expected_delivery_on"], tracking["expected_delivery_time"], tracking["note"]) == (day, None, plan["customer_update_note"])

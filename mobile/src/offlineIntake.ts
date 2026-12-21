@@ -6,7 +6,7 @@ import type { AuthUser, IntakeAppointment, IntakeHistory, IntakeSchedule, Intake
 export type { IntakeVehicle };
 export type IntakePhoto = { id: string; uploaded?: true };
 export const emptyIntakeFields = {
-  complaint: "", mileage: "", symptoms: "", obd: "", diagnosis: "", actions: "", result: "",
+  complaint: "", customerPhone: "", mileage: "", symptoms: "", obd: "", diagnosis: "", actions: "", result: "",
 };
 
 export type IntakeDraft = {
@@ -75,7 +75,9 @@ export function intakeStore(user: Pick<AuthUser, "id" | "workshop_id">) {
         (b.savedAt ?? "").localeCompare(a.savedAt ?? "")),
       get(id: string) {
         const entries = allDrafts();
-        return Object.hasOwn(entries, id) ? entries[id] : undefined;
+        if (!Object.hasOwn(entries, id)) return undefined;
+        const saved = entries[id];
+        return { ...saved, values: { ...emptyIntakeFields, ...saved.values } };
       },
       save(id: string, value: IntakeDraft) {
         draft.write({ entries: { ...allDrafts(), [id]: { ...value, savedAt: new Date().toISOString() } } });

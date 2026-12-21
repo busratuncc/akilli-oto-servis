@@ -8,6 +8,7 @@ import { usePreventRemove } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
+import { normalizeCustomerPhone } from "../../../frontend/src/customerPhone";
 import { formatDate, WORK_ORDER_STATUSES } from "../../../frontend/src/utils";
 import { api, ApiError, errorText } from "../api";
 import type { WorkOrderDraft } from "../api";
@@ -149,6 +150,9 @@ export default function NewOrder() {
   </Screen>;
 
   const { vehicle, values, status, approved, photos, pending, appointment, existingOrderId } = draft;
+  const canRecordCustomerPhone = account?.user.role !== "mechanic";
+  const customerPhone = canRecordCustomerPhone ? normalizeCustomerPhone(values.customerPhone) : null;
+  const invalidCustomerPhone = canRecordCustomerPhone && Boolean(values.customerPhone.trim()) && customerPhone === null;
   const attached = photos.filter(Boolean).length;
   const uploaded = photos.filter((photo) => photo?.uploaded).length;
   const locked = busy || Boolean(pending || existingOrderId);
@@ -225,6 +229,7 @@ export default function NewOrder() {
 
   async function send() {
     if (!vehicle || existingOrderId || running.current) return;
+    if (!pending && invalidCustomerPhone) return;
     const complaint = values.complaint.trim();
     const mileage = values.mileage ? Number(values.mileage) : null;
     const codes = [...new Set(values.obd.toUpperCase().split(/[\s,;]+/).filter(Boolean))];
@@ -258,6 +263,7 @@ export default function NewOrder() {
       if (!submission) {
         const payload = {
           client_request_id: randomUUID(), vehicle_id: vehicle.id, customer_complaint: complaint, mileage,
+          ...(customerPhone && { customer_phone: customerPhone }),
           symptoms: values.symptoms.trim() || null, status, dtc_codes: codes.map((code) => ({ code })),
           ...(!advisor && {
             diagnosis: values.diagnosis.trim() || null, actions: values.actions.trim() || null,
@@ -345,7 +351,10 @@ export default function NewOrder() {
           value: row.id, label: `${row.anonymous_code} · ${row.brand} ${row.model}`,
         }))]} onChange={(value) => {
           const selected = choices.find(({ id }) => id === value) ?? null;
-          change({ ...draft, vehicle: selected, values: { ...values, mileage: selected?.mileage?.toString() ?? "" } });
+          change({ ...draft, vehicle: selected, values: {
+            ...values, mileage: selected?.mileage?.toString() ?? "",
+            customerPhone: vehicle && vehicle.id !== selected?.id ? "" : values.customerPhone,
+          } });
         }} />
       <ChoiceField label={t("orders.initialStatus")} value={status} disabled={locked}
         choices={WORK_ORDER_STATUSES.filter((value) => value !== "cancelled" && (!advisor || ["draft", "inspection"].includes(value)))
@@ -353,6 +362,11 @@ export default function NewOrder() {
         onChange={(value) => change({ ...draft, status: value as WorkOrderDraft["status"] })} />
       <Field label={t("orders.mileage")} value={values.mileage} maxLength={7} keyboardType="number-pad"
         onChangeText={(value) => edit("mileage", value)} editable={!locked} />
+      {canRecordCustomerPhone && <View style={{ gap: 5 }}>
+        <Field label={t("orders.customerPhoneOptional")} value={values.customerPhone} maxLength={40} keyboardType="phone-pad"
+          placeholder="+90 5XX XXX XX XX" onChangeText={(value) => edit("customerPhone", value)} editable={!locked} />
+        {invalidCustomerPhone ? <Notice message={t("orders.customerPhoneInvalid")} /> : <Copy small>{t("orders.customerPhoneHelp")}</Copy>}
+      </View>}
       <Field label={t("orders.complaint")} placeholder={t("orders.complaintPlaceholder")} value={values.complaint}
         onChangeText={(value) => edit("complaint", value)} multiline editable={!locked} />
       <Field label={t("orders.symptoms")} placeholder={t("orders.symptomsPlaceholder")} value={values.symptoms}
@@ -387,7 +401,7 @@ export default function NewOrder() {
         </View>)}
       </>}
       {!existingOrderId && <Button label={pending ? copy.retry : copy.send} busy={busy}
-        disabled={!vehicle || values.complaint.trim().length < 3} onPress={() => void send()} />}
+        disabled={!vehicle || values.complaint.trim().length < 3 || (!pending && invalidCustomerPhone)} onPress={() => void send()} />}
       <Notice message={error} />
     </Card>
   </Screen>;

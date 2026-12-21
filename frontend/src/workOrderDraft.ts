@@ -3,6 +3,7 @@ import type { WorkOrderReviewFields, WorkOrderStatus } from "./types";
 export const emptyWorkOrderForm = {
   vehicle_id: "",
   customer_complaint: "",
+  customer_phone: "",
   symptoms: "",
   diagnosis: "",
   actions: "",
@@ -38,9 +39,11 @@ export function readWorkOrderDraft(key: string): LocalWorkOrderDraft | null {
   const raw = localStorage.getItem(key);
   if (raw === null) return null;
   const draft: LocalWorkOrderDraft | null = JSON.parse(raw);
-  if (!draft?.id || !draft.form || Object.entries(emptyWorkOrderForm).some(([field, value]) =>
-    typeof draft.form[field as keyof WorkOrderForm] !== typeof value)) {
+  if (!draft?.id || !draft.form) throw new Error("Invalid work order draft");
+  const form = { ...draft.form, customer_phone: draft.form.customer_phone ?? "" };
+  if (Object.entries(emptyWorkOrderForm).some(([field, value]) =>
+    typeof form[field as keyof WorkOrderForm] !== typeof value)) {
     throw new Error("Invalid work order draft");
   }
-  return draft;
+  return { ...draft, form };
 }

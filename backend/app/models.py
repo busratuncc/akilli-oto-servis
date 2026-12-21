@@ -53,6 +53,7 @@ class WorkOrder(Base):
         UUID(as_uuid=True), ForeignKey("technicians.id", ondelete="SET NULL"), nullable=True, index=True
     )
     customer_complaint: Mapped[str] = mapped_column(Text)
+    customer_phone: Mapped[str | None] = mapped_column(String(16))
     mileage: Mapped[int | None] = mapped_column(Integer, nullable=True)
     symptoms: Mapped[str | None] = mapped_column(Text, nullable=True)
     diagnosis: Mapped[str | None] = mapped_column(Text, nullable=True)

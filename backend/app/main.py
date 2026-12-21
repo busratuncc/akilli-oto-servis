@@ -1576,6 +1576,9 @@ def replay_work_order_creation(
 
 def work_order_request_hash(payload: schemas.WorkOrderCreate, appointment_id: uuid.UUID | None = None) -> str:
     content = payload.model_dump(mode="json", exclude={"client_request_id"})
+    if payload.customer_phone is None:
+        # Keep hashes from before the optional phone field compatible with pending requests.
+        content.pop("customer_phone")
     if appointment_id is not None:
         content["appointment_id"] = str(appointment_id)
     return sha256(json.dumps(content, sort_keys=True).encode("utf-8")).hexdigest()
@@ -2197,6 +2200,7 @@ def get_delivery_delay_share(work_order_id: uuid.UUID, request: Request, respons
     response.headers["Cache-Control"] = "private, no-store"
     return schemas.DeliveryDelayShare(
         **customer_delivery_update(order).model_dump(), tracking_url=customer_tracking.create_url(order.id),
+        whatsapp_recipient=order.customer_phone[1:] if order.customer_phone else None,
     )
 
 
@@ -2222,6 +2226,8 @@ def enforce_work_order_role(request: Request, payload: schemas.WorkOrderCreate |
         return
     fields = payload.model_fields_set
     if role == "mechanic":
+        if isinstance(payload, schemas.WorkOrderCreate) and payload.customer_phone is not None:
+            raise HTTPException(status_code=403, detail="Müşteri telefonu için danışman veya işletme sahibi gerekir")
         if "technician_id" in fields or payload.status == "cancelled":
             raise HTTPException(status_code=403, detail="Usta ataması ve iptal için danışman veya işletme sahibi gerekir")
     elif isinstance(payload, schemas.WorkOrderUpdate) and fields & {"mileage", "symptoms", "dtc_codes", "voice_transcript"}:

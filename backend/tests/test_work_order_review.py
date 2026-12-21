@@ -1,7 +1,9 @@
 import csv
 import io
+import json
 from datetime import datetime, timezone
-from uuid import uuid4
+from hashlib import sha256
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -98,6 +100,11 @@ def test_work_order_create_replays_only_the_same_request_in_the_same_workshop(cl
         assert len(events) == 2
         assert db.query(models.AIExtraction).count() == 2
         assert db.query(models.WorkOrderCreationRequest).count() == 2
+        receipt = db.query(models.WorkOrderCreationRequest).filter_by(work_order_id=UUID(order["id"])).one()
+        normalized = main.schemas.WorkOrderCreate.model_validate(data).model_dump(
+            mode="json", exclude={"client_request_id", "customer_phone"},
+        )
+        assert receipt.payload_hash == sha256(json.dumps(normalized, sort_keys=True).encode("utf-8")).hexdigest()
 
     invalid = {**data, "client_request_id": str(uuid4()), "vehicle_id": str(uuid4())}
     assert owner.post(path, json=invalid).status_code == 404

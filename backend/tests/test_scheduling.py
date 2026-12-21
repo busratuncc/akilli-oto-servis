@@ -32,6 +32,7 @@ def test_appointment_intake_reuses_link_and_serves_owned_vehicle_history(clients
     payload = {
         "vehicle_id": vehicle, "customer_complaint": "Yağ değişimi ve fren kontrolü",
         "client_request_id": str(uuid4()), "status": "inspection", "mileage": 76_300,
+        "customer_phone": "0555 010 20 30",
     }
     context = checked(owner.get("/api/appointments/intake"))
     assert [item["id"] for item in context["appointments"]] == [appointment["id"]]
@@ -41,11 +42,13 @@ def test_appointment_intake_reuses_link_and_serves_owned_vehicle_history(clients
     assert checked(outsider.get("/api/appointments/intake"))["appointments"] == []
     assert outsider.post(endpoint, json=payload).status_code == 404
     assert owner.post(endpoint, json={**payload, "vehicle_id": wrong_vehicle}).status_code == 422
+    assert owner.post(endpoint, json={**payload, "customer_phone": "0555 010 a2 30"}).status_code == 422
     assert checked(owner.get("/api/work-orders")) == []
 
     result = checked(owner.post(endpoint, json=payload))
     assert result["already_linked"] is False and result["order"]["technician_id"] == technician["id"]
     assert checked(owner.post(endpoint, json=payload)) == result
+    assert checked(owner.post(endpoint, json={**payload, "customer_phone": "+90 555 010 20 30"})) == result
     assert owner.post(endpoint, json={**payload, "mileage": 76_400}).status_code == 409
     second_device = checked(owner.post(endpoint, json={
         **payload, "client_request_id": str(uuid4()), "customer_complaint": "İkinci cihaz",
@@ -68,6 +71,12 @@ def test_appointment_intake_reuses_link_and_serves_owned_vehicle_history(clients
     assert checked(owner.post(f"/api/appointments/{existing['id']}/intake", json={
         **payload, "client_request_id": str(uuid4()),
     })) == second_device
+    order_path = f"/api/work-orders/{result['order']['id']}"
+    checked(owner.put(f"{order_path}/customer-progress", json={
+        "expected_delivery_on": str(scheduling.workshop_today() + timedelta(days=2)), "expected_delivery_time": "16:00",
+        "delivery_delay_reason": "Parça bekleniyor", "customer_update_note": None, "version": None,
+    }))
+    assert checked(owner.get(f"{order_path}/delivery-share"))["whatsapp_recipient"] == "905550102030"
 
 
 def test_appointment_intake_uses_current_schedule_and_preserves_staff_roles(clients):
@@ -95,6 +104,9 @@ def test_appointment_intake_uses_current_schedule_and_preserves_staff_roles(clie
     checked(owner.patch(f"/api/team/members/{member['id']}", json={"role": "mechanic"}), 204)
     assert colleague.get("/api/appointments/intake").status_code == 403
     assert colleague.post(endpoint, json=payload).status_code == 403
+    assert colleague.post("/api/work-orders", json={
+        **payload, "client_request_id": str(uuid4()), "customer_phone": "05550102030",
+    }).status_code == 403
     assert checked(colleague.get(f"/api/vehicles/{vehicle}/intake-history"))["last_maintenance"] is None
 
 

@@ -31,7 +31,9 @@ export function DeliveryDelayWhatsApp({ orderId }: { orderId: string }) {
       }
       if (update.note) lines.push(update.note);
       lines.push(t("delay.shareLink"), update.tracking_url);
-      const url = `https://wa.me/?text=${encodeURIComponent(lines.join("\n"))}`;
+      const recipient = update.whatsapp_recipient;
+      const phonePath = recipient && /^[1-9][0-9]{7,14}$/.test(recipient) ? recipient : "";
+      const url = `https://wa.me/${phonePath}?text=${encodeURIComponent(lines.join("\n"))}`;
       if (tab && !tab.closed) tab.location.replace(url);
       else if (!tab) window.location.assign(url);
     } catch (requestError) {

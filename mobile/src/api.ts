@@ -9,6 +9,7 @@ export type WorkOrderDraft = {
   vehicle_id: string;
   client_request_id: string;
   customer_complaint: string;
+  customer_phone?: string;
   mileage: number | null;
   symptoms: string | null;
   diagnosis?: string | null;
