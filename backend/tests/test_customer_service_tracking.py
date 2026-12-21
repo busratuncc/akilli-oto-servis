@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -99,6 +99,76 @@ def test_tracking_link_visibility_and_role_concurrency(clients):
     assert cancelled["status"] == "cancelled"
     assert cancelled["next_action"] is None
     assert "refunded" in {item["event"] for item in cancelled["milestones"]}
+
+
+def test_delivery_delay_sharing_and_tracking_preview_fields(clients, monkeypatch):
+    owner, advisor = clients
+    order, _, public, customer, access = proposal(owner)
+    order_url = f"/api/work-orders/{order['id']}"
+    path = f"{order_url}/customer-progress"
+    now = datetime.now(timezone.utc)
+    day = str(scheduling.workshop_today() + timedelta(days=1))
+    next_day = str(scheduling.workshop_today() + timedelta(days=2))
+    reason = "Tedarikçiden beklenen özel parça"
+    note = "Parçanın gelmesi için ek süre gerekiyor."
+    plan = {
+        "expected_delivery_on": day, "expected_delivery_time": "16:20",
+        "delivery_delay_reason": f"  {reason}  ", "customer_update_note": note,
+        "customer_show_delivery_date": True, "customer_show_delivery_time": True, "customer_show_note": False,
+        "version": None,
+    }
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+    def public_update():
+        response = customer.post(f"{public}/details", json=access)
+        assert reason not in response.text
+        assert "delivery_delay_reason" not in response.text
+        return checked(response)["service_progress"]
+
+    monkeypatch.setattr(main, "datetime", Clock)
+    assert advisor.put(path, json=plan).status_code == 404
+    _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+    member = checked(advisor.post("/api/team/accept", json=invite))["user"]
+    assert advisor.put(path, json=plan).status_code == 403
+    assert owner.patch(f"/api/team/members/{member['id']}", json={"role": "advisor"}).status_code == 204
+    assert advisor.put(path, json={**plan, "expected_delivery_time": None}).status_code == 422
+    assert advisor.put(path, json={**plan, "expected_delivery_on": "2000-01-01"}).status_code == 422
+    saved = checked(advisor.put(path, json=plan))
+    assert saved["delivery_delay_reason"] == reason
+    queue = checked(advisor.get("/api/workshop-queue"))
+    [row] = queue["orders"]
+    assert (row["expected_delivery_on"], row["expected_delivery_time"], row["delivery_delay_reason"]) == (day, "16:20:00", reason)
+    shown = public_update()
+    assert (shown["expected_delivery_on"], shown["expected_delivery_time"], shown["note"]) == (day, "16:20:00", None)
+
+    now += timedelta(seconds=1)
+    edited = checked(advisor.put(path, json={**plan, "delivery_delay_reason": reason + " (güncel)",
+                                           "version": saved["customer_updated_at"]}))
+    assert edited["customer_updated_at"] != saved["customer_updated_at"]
+    assert public_update()["updated_at"] == shown["updated_at"]
+    assert owner.put(path, json={**plan, "expected_delivery_on": next_day, "version": saved["customer_updated_at"]}).status_code == 409
+
+    now += timedelta(seconds=1)
+    hidden = checked(advisor.put(path, json={**plan, "expected_delivery_on": next_day,
+                                            "customer_show_delivery_date": False, "customer_show_note": True,
+                                            "version": edited["customer_updated_at"]}))
+    assert hidden["customer_show_delivery_time"] is False
+    shown = public_update()
+    assert (shown["expected_delivery_on"], shown["expected_delivery_time"], shown["note"]) == (None, None, note)
+
+    now += timedelta(seconds=1)
+    checked(owner.put(path, json={
+        "expected_delivery_on": next_day, "customer_update_note": "Eski istemciden güncellendi.",
+        "version": hidden["customer_updated_at"],
+    }))
+    kept = checked(advisor.get(order_url))
+    assert kept["customer_show_delivery_date"] is False
+    assert kept["delivery_delay_reason"] == reason and kept["expected_delivery_time"] == "16:20:00"
+    assert public_update()["note"] == "Eski istemciden güncellendi."
 
 
 def test_production_disables_test_card_routes_and_keeps_cash_payments(clients, monkeypatch):

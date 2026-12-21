@@ -65,7 +65,11 @@ export type WorkOrder = {
   delivered_by_name: string | null;
   expected_delivery_on: string | null;
   expected_delivery_time: string | null;
+  delivery_delay_reason?: string | null;
   customer_update_note: string | null;
+  customer_show_delivery_date?: boolean;
+  customer_show_delivery_time?: boolean;
+  customer_show_note?: boolean;
   customer_updated_at: string | null;
   dtc_codes: DtcCode[];
 };
@@ -90,6 +94,10 @@ export type RepeatFault = {
 
 export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "customer_update_note"> & {
   expected_delivery_time?: string | null;
+  delivery_delay_reason?: string;
+  customer_show_delivery_date?: boolean;
+  customer_show_delivery_time?: boolean;
+  customer_show_note?: boolean;
   version: string | null;
 };
 
@@ -107,6 +115,7 @@ export type WorkshopQueueItem = {
   action: WorkshopAction;
   expected_delivery_on: string | null;
   expected_delivery_time: string | null;
+  delivery_delay_reason?: string | null;
   delivery_state: "unscheduled" | "planned" | "today" | "overdue";
   invoice_id: string | null;
   has_estimate: boolean;
@@ -770,6 +779,7 @@ export type CustomerProgress = {
   next_action: "approve_estimate" | "pay_deposit" | "request_deposit_extension" | "review_extra"
     | "await_workshop" | "await_invoice" | "pay_balance" | "collect_vehicle" | null;
   expected_delivery_on: string | null;
+  expected_delivery_time?: string | null;
   note: string | null;
   updated_at: string | null;
   milestones: {

@@ -200,6 +200,8 @@ export const api = {
     request<Vehicle>(`/vehicles/${id}/archive`, { method: "PATCH", body: JSON.stringify({ archived }) }),
   deleteVehicle: (id: string) => request<void>(`/vehicles/${id}`, { method: "DELETE" }),
   listWorkOrders: () => request<WorkOrder[]>("/work-orders"),
+  getWorkOrder: (id: string, signal?: AbortSignal) =>
+    request<WorkOrder>(`/work-orders/${encodeURIComponent(id)}`, { signal }),
   listWorkOrderReservedParts: (id: string, signal?: AbortSignal) =>
     request<ReservedWorkOrderPart[]>(`/work-orders/${id}/reserved-parts`, { signal }),
   listPartOrders: (id: string, signal?: AbortSignal) =>

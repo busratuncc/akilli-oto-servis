@@ -282,6 +282,21 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-vehicle .status-badge { margin-top: 4px; }
 .queue-field-label { display: flex; align-items: center; gap: 5px; }
 .queue-delivery time { font-weight: 750; }
+.queue-delay-reason { white-space: pre-wrap; }
+.queue-reschedule { margin-top: 4px; }
+.delivery-plan-form, .delivery-preview { display: grid; gap: 12px; }
+.delivery-plan-form > label { display: grid; gap: 6px; }
+.delivery-plan-datetime { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.delivery-plan-datetime label { display: grid; gap: 6px; min-width: 0; }
+.delivery-plan-datetime input { min-width: 0; width: 100%; }
+.delivery-sharing, .delivery-preview { margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.delivery-sharing { display: flex; flex-wrap: wrap; gap: 10px 18px; min-width: 0; }
+.delivery-sharing label { display: flex; align-items: center; gap: 6px; }
+.delivery-sharing input { width: auto; min-height: 0; }
+.delivery-preview h4, .delivery-preview p { margin: 0; }
+.delivery-preview .service-progress-update { color: #182430; }
+.delivery-plan-form > button { justify-self: start; }
+@media (max-width: 440px) { .delivery-plan-datetime { grid-template-columns: minmax(0, 1fr); } }
 .queue-handover-state { width: fit-content; border-radius: 8px; padding: 4px 9px; background: var(--border); font-weight: 750; }
 .queue-handover-state.ready_for_pickup { color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); }
 .queue-handover-state.delivered { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }

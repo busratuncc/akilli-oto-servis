@@ -3,7 +3,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, Text, Time, UniqueConstraint, func, select, text, true
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, Text, Time, UniqueConstraint, false, func, select, text, true
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
@@ -79,8 +79,13 @@ class WorkOrder(Base):
     delivered_by_name: Mapped[str | None] = mapped_column(String(120))
     expected_delivery_on: Mapped[date | None] = mapped_column(Date)
     expected_delivery_time: Mapped[time | None] = mapped_column(Time)
+    delivery_delay_reason: Mapped[str | None] = mapped_column(String(600))
     customer_update_note: Mapped[str | None] = mapped_column(String(600))
+    customer_show_delivery_date: Mapped[bool] = mapped_column(Boolean, server_default=true())
+    customer_show_delivery_time: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    customer_show_note: Mapped[bool] = mapped_column(Boolean, server_default=true())
     customer_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    customer_visible_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     vehicle: Mapped[Vehicle] = relationship(back_populates="work_orders")
     technician: Mapped["Technician | None"] = relationship(back_populates="work_orders")

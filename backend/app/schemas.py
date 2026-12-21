@@ -313,7 +313,11 @@ class WorkOrderRead(BaseModel):
     delivered_by_name: str | None = None
     expected_delivery_on: date | None
     expected_delivery_time: time | None = None
+    delivery_delay_reason: str | None = None
     customer_update_note: str | None
+    customer_show_delivery_date: bool = True
+    customer_show_delivery_time: bool = False
+    customer_show_note: bool = True
     customer_updated_at: UtcTimestamp | None
     dtc_codes: list[DtcCodeRead]
 
@@ -324,6 +328,10 @@ class CustomerProgressUpdate(BaseModel):
     expected_delivery_on: date | None
     expected_delivery_time: time | None = None
     customer_update_note: str | None = Field(max_length=600)
+    delivery_delay_reason: str | None = Field(default=None, max_length=600)
+    customer_show_delivery_date: bool = True
+    customer_show_delivery_time: bool = False
+    customer_show_note: bool = True
     version: UtcTimestamp | None
 
     @model_validator(mode="after")
@@ -333,6 +341,8 @@ class CustomerProgressUpdate(BaseModel):
                 raise ValueError("Teslim saati için teslim tarihi seçin")
             if self.expected_delivery_time.tzinfo is not None or self.expected_delivery_time.second or self.expected_delivery_time.microsecond:
                 raise ValueError("Teslim saatini saat ve dakika olarak girin")
+        if self.delivery_delay_reason and self.delivery_delay_reason.strip() and self.expected_delivery_time is None:
+            raise ValueError("Gecikme kaydı için yeni teslim tarihi ve saati girin")
         return self
 
 
@@ -353,6 +363,7 @@ class WorkshopQueueItem(BaseModel):
     action: WorkshopAction
     expected_delivery_on: date | None
     expected_delivery_time: time | None
+    delivery_delay_reason: str | None = None
     delivery_state: DeliveryState
     invoice_id: uuid.UUID | None
     has_estimate: bool
@@ -1168,6 +1179,7 @@ class CustomerProgressRead(BaseModel):
         "await_workshop", "await_invoice", "pay_balance", "collect_vehicle",
     ] | None
     expected_delivery_on: date | None
+    expected_delivery_time: time | None = None
     note: str | None
     updated_at: UtcTimestamp | None
     milestones: list[CustomerProgressMilestone]

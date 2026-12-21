@@ -2,7 +2,7 @@ import hmac
 import json
 import re
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
@@ -726,6 +726,14 @@ def customer_next_action(record: models.Estimate, payment: dict) -> str | None:
     return "collect_vehicle"
 
 
+def visible_customer_update(order: models.WorkOrder, *, closed: bool = False) -> tuple[date | None, time | None, str | None]:
+    show_date = not closed and not order.delivered_at and order.customer_show_delivery_date
+    expected_date = order.expected_delivery_on if show_date else None
+    expected_time = order.expected_delivery_time if expected_date and order.customer_show_delivery_time else None
+    note = order.customer_update_note if not closed and order.customer_show_note else None
+    return expected_date, expected_time, note
+
+
 def customer_progress(
     record: models.Estimate, status: str, payment: dict,
 ) -> schemas.CustomerProgressRead | None:
@@ -758,13 +766,14 @@ def customer_progress(
         for event, at in events if at is not None
     ]
     milestones.sort(key=lambda milestone: milestone.at)
-    show_update = not closed and (order.customer_update_note or (not order.delivered_at and order.expected_delivery_on))
+    expected_date, expected_time, note = visible_customer_update(order, closed=closed)
     return schemas.CustomerProgressRead(
         status=phase,
         next_action=customer_next_action(record, payment),
-        expected_delivery_on=None if closed or order.delivered_at else order.expected_delivery_on,
-        note=None if closed else order.customer_update_note,
-        updated_at=order.customer_updated_at if show_update else None,
+        expected_delivery_on=expected_date,
+        expected_delivery_time=expected_time,
+        note=note,
+        updated_at=order.customer_visible_updated_at if expected_date or note else None,
         milestones=milestones,
     )
 
@@ -1745,7 +1754,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
         .outerjoin(invoice, (invoice.work_order_id == order.id) & (invoice.owner_id == owner_id) & order.delivered_at.is_(None))
         .outerjoin(part_summary, part_summary.c.work_order_id == order.id)
         .options(
-            load_only(order.id, order.status, order.expected_delivery_on, order.expected_delivery_time,
+            load_only(order.id, order.status, order.expected_delivery_on, order.expected_delivery_time, order.delivery_delay_reason,
                       order.delivered_at, order.delivered_by_name),
             selectinload(invoice.payments),
         )
@@ -1774,6 +1783,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
             action=workshop_action(job, active_estimate, current_invoice, balance, ordered or 0, received or 0, pending_extra),
             expected_delivery_on=job.expected_delivery_on,
             expected_delivery_time=job.expected_delivery_time,
+            delivery_delay_reason=job.delivery_delay_reason,
             delivery_state=("unscheduled" if job.delivered_at else
                             scheduling.delivery_state(job.expected_delivery_on, job.expected_delivery_time, local_now)),
             invoice_id=current_invoice.id if current_invoice else None,
@@ -2129,6 +2139,13 @@ def update_customer_progress(
     }
     if "expected_delivery_time" in payload.model_fields_set or payload.expected_delivery_on != order.expected_delivery_on:
         changes["expected_delivery_time"] = payload.expected_delivery_time
+    if "delivery_delay_reason" in payload.model_fields_set:
+        changes["delivery_delay_reason"] = (payload.delivery_delay_reason or "").strip() or None
+    for field in ("customer_show_delivery_date", "customer_show_delivery_time", "customer_show_note"):
+        if field in payload.model_fields_set:
+            changes[field] = getattr(payload, field)
+    if not changes.get("customer_show_delivery_date", order.customer_show_delivery_date):
+        changes["customer_show_delivery_time"] = False
     changes = {field: value for field, value in changes.items() if getattr(order, field) != value}
     if not changes:
         return order
@@ -2138,14 +2155,17 @@ def update_customer_progress(
     delivery_date_changed = "expected_delivery_on" in changes and payload.expected_delivery_on is not None
     if delivery_date_changed and payload.expected_delivery_on < scheduling.workshop_today():
         raise HTTPException(status_code=422, detail="Tahmini teslim tarihi geçmişte olamaz")
-    if "expected_delivery_time" in changes and payload.expected_delivery_time is not None and scheduling.delivery_state(
+    if ("expected_delivery_time" in changes or delivery_date_changed) and payload.expected_delivery_time is not None and scheduling.delivery_state(
         payload.expected_delivery_on, payload.expected_delivery_time, datetime.now(scheduling.WORKSHOP_TIMEZONE),
     ) == "overdue":
         raise HTTPException(status_code=422, detail="Planlanan teslim saati geçmişte olamaz")
 
+    previous_update = visible_customer_update(order)
     for field, value in changes.items():
         setattr(order, field, value)
     order.customer_updated_at = datetime.now(timezone.utc)
+    if visible_customer_update(order) != previous_update:
+        order.customer_visible_updated_at = order.customer_updated_at
     auth.add_audit_event(
         db, owner_id, "work_order.customer_progress_updated",
         entity_type="work_order", entity_id=order.id, event_data={"fields": sorted(changes)},

@@ -106,7 +106,8 @@ export function WorkshopQueuePage() {
       if (overdue) overdueCount++;
       if ((group !== "all" && category !== group) || (overdueOnly && !overdue)) continue;
       if (technician && (order.technician_id ?? "unassigned") !== technician) continue;
-      const matches = [orderCode(order.work_order_id), order.vehicle_code, order.vehicle_description, order.technician_name, order.delivered_by_name, t(reasonKey(order))]
+      const matches = [orderCode(order.work_order_id), order.vehicle_code, order.vehicle_description, order.technician_name,
+        order.delivered_by_name, order.delivery_delay_reason, t(reasonKey(order))]
         .some((value) => value && vehicleSearchKey(value).includes(normalized));
       if (matches) rows.push({ order, next: nextLink(order) });
     }
@@ -195,6 +196,13 @@ export function WorkshopQueuePage() {
               {order.delivery_state === "today" && <small className="queue-today">{t("queue.today")}</small>}
               {order.delivery_state === "overdue" && <small className="queue-overdue">{t("queue.overdue")}</small>}
             </> : <strong>{t("queue.unscheduled")}</strong>}
+            {order.delivery_delay_reason && <small className="queue-delay-reason">
+              {t("delay.reason")} · {order.delivery_delay_reason}
+            </small>}
+            {order.action !== "delivered" && order.status !== "cancelled" &&
+              <Link className="ghost-button queue-reschedule" to={`/work-orders/${order.work_order_id}/delivery-plan`}>
+                {t("delay.open")}
+              </Link>}
           </div>
           <Link className="ghost-button" to={next.url} onClick={(event) => {
             if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && next.label === "handover.open" &&
