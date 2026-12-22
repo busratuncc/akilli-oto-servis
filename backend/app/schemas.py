@@ -408,6 +408,7 @@ class PartReadyNotificationRead(BaseModel):
 
 class PartNotificationReminderCreate(BaseModel):
     request_id: uuid.UUID
+    overdue_only: bool = False
 
 
 class PartNotificationReminderRead(BaseModel):

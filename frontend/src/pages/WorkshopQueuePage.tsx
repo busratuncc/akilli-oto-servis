@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, CalendarClock, ListTodo, PackageCheck, RefreshCw, TriangleAlert, UserRound } from "lucide-react";
+import { ArrowUpRight, Bell, CalendarClock, ListTodo, PackageCheck, RefreshCw, TriangleAlert, UserRound } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { AffectedPartOrders } from "../components/AffectedPartOrders";
 import { DeliveryDelayWhatsApp } from "../components/DeliveryDelayWhatsApp";
 import { PartNotificationReminderButton, UNREAD_REMINDER_WARNING_AGE_MS } from "../components/PartNotificationReminderButton";
@@ -11,6 +11,7 @@ import { useI18n } from "../i18n";
 import { sendToMobilePanel } from "../mobilePanel";
 import type { PendingPartOrder, WorkshopAction, WorkshopQueue, WorkshopQueueItem } from "../types";
 import { formatCurrency, formatDate, formatDateOnly, formatNumber, orderCode, vehicleSearchKey } from "../utils";
+import { newClientRequestId } from "../workOrderDraft";
 
 const groups = ["all", "estimate", "parts", "payment", "pickup", "delivered", "workshop"] as const;
 type Group = typeof groups[number];
@@ -18,6 +19,7 @@ const waitingNotificationStates = ["pending", "renotify"] as const;
 type NotificationFilter = "all" | typeof waitingNotificationStates[number];
 const partNotificationFilters = ["all", "read", "unread", "remindedUnread", "overdueReminder"] as const;
 type PartNotificationFilter = typeof partNotificationFilters[number];
+type ReminderBatchResult = { sent: number; skipped: number; failed: number };
 
 const actionGroup: Record<WorkshopAction, Exclude<Group, "all">> = {
   send_estimate: "estimate",
@@ -85,6 +87,10 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [receiving, setReceiving] = useState(false);
   const [receiptError, setReceiptError] = useState("");
+  const [selectedReminders, setSelectedReminders] = useState(new Set<string>());
+  const [sendingReminders, setSendingReminders] = useState(false);
+  const [reminderBatchResult, setReminderBatchResult] = useState<ReminderBatchResult | null>(null);
+  const reminderRequestIds = useRef(new Map<string, string>());
   const inFlight = useRef(false);
   const requestVersion = useRef(0);
 
@@ -148,6 +154,8 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
     setOverdueOnly(false);
     setAffectedOnly(false);
     setNotificationFilter("all");
+    setSelectedReminders(new Set());
+    setReminderBatchResult(null);
     setPartNotificationFilter("overdueReminder");
   }
 
@@ -221,7 +229,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
         if (overdueReminder) partNotificationCounts.overdueReminder++;
       }
       if (matchesCustomerNotification && matchesPartNotification) {
-        rows.push({ order, next: nextLink(order) });
+        rows.push({ order, next: nextLink(order), receiptId: order.part_notification?.receipt_id });
       }
     }
     if (partNotificationFilter === "remindedUnread" || partNotificationFilter === "overdueReminder") {
@@ -237,16 +245,67 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
     };
   }, [queue, query, group, overdueOnly, affectedOnly, language, technician, notificationFilter, partNotificationFilter, now, t]);
 
+  const overdueRemindersSelected = partNotificationFilter === "overdueReminder"
+    ? view.rows.flatMap(({ order, receiptId }) => {
+      return receiptId && selectedReminders.has(receiptId) ? [{ orderId: order.work_order_id, receiptId }] : [];
+    })
+    : [];
+
+  function toggleReminder(receiptId: string, checked: boolean) {
+    setSelectedReminders((current) => {
+      const next = new Set(current);
+      if (checked) next.add(receiptId);
+      else next.delete(receiptId);
+      return next;
+    });
+  }
+
+  async function sendSelectedReminders() {
+    if (inFlight.current || loading || !overdueRemindersSelected.length) return;
+    inFlight.current = true;
+    setSendingReminders(true);
+    setReminderBatchResult(null);
+    const result: ReminderBatchResult = { sent: 0, skipped: 0, failed: 0 };
+    const failedReceipts = new Set<string>();
+    try {
+      for (let offset = 0; offset < overdueRemindersSelected.length; offset += 4) {
+        await Promise.all(overdueRemindersSelected.slice(offset, offset + 4).map(async ({ orderId, receiptId }) => {
+          try {
+            const requestId = reminderRequestIds.current.get(receiptId) ?? newClientRequestId();
+            reminderRequestIds.current.set(receiptId, requestId);
+            await api.remindPartNotification(orderId, receiptId, requestId, true);
+            reminderRequestIds.current.delete(receiptId);
+            result.sent++;
+          } catch (error) {
+            if (error instanceof ApiError && [404, 409, 429].includes(error.status)) {
+              reminderRequestIds.current.delete(receiptId);
+              result.skipped++;
+            } else {
+              failedReceipts.add(receiptId);
+              result.failed++;
+            }
+          }
+        }));
+      }
+      setSelectedReminders(failedReceipts);
+      setReminderBatchResult(result);
+      await load();
+    } finally {
+      inFlight.current = false;
+      setSendingReminders(false);
+    }
+  }
+
   return <div className="page-stack">
     <section className="page-title-row">
       <div><h2>{t("queue.title")}</h2><p>{t("queue.help")}</p></div>
       <div className="queue-filters">
         {queue && <button type="button" className={reminderSummary.total ? "secondary-button queue-reminder-summary" : "ghost-button"}
-          onClick={showOverdueReminders}>
+          onClick={showOverdueReminders} disabled={sendingReminders}>
           <TriangleAlert size={17} aria-hidden="true" /> {t("queue.overdueReminderSummary")}
           <span aria-live="polite">{formatNumber(reminderSummary.total, language)}</span>
         </button>}
-        <button type="button" className="ghost-button" onClick={() => void load()} disabled={loading || receiving}>
+        <button type="button" className="ghost-button" onClick={() => void load()} disabled={loading || receiving || sendingReminders}>
           <RefreshCw size={17} className={loading ? "spin" : undefined} /> {t("common.refresh")}
         </button>
       </div>
@@ -302,15 +361,40 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
         <p className="queue-filter-title" id={partNotificationFilterId}>{t("queue.partNotificationFilters")}</p>
         <div className="queue-filters">
           {partNotificationFilters.map((item) => <button key={item} type="button" className="ghost-button"
-            aria-pressed={partNotificationFilter === item} onClick={() => setPartNotificationFilter(item)}>
+            aria-pressed={partNotificationFilter === item} disabled={sendingReminders} onClick={() => {
+              if (partNotificationFilter === item) return;
+              setSelectedReminders(new Set());
+              setReminderBatchResult(null);
+              setPartNotificationFilter(item);
+            }}>
             {t(`queue.partNotificationFilter.${item}`)}
             {item !== "all" && <span aria-live="polite">{formatNumber(view.partNotificationCounts[item], language)}</span>}
           </button>)}
         </div>
       </div>
+      {partNotificationFilter === "overdueReminder" && <>
+        {view.rows.length > 0 && <div className="queue-filters queue-bulk-reminders">
+          <button type="button" className="secondary-button" onClick={() => void sendSelectedReminders()}
+            disabled={loading || receiving || sendingReminders || overdueRemindersSelected.length === 0}>
+            <Bell size={16} aria-hidden="true" /> {t(sendingReminders ? "common.saving" : "queue.sendSelectedReminders")}
+            <span>{formatNumber(overdueRemindersSelected.length, language)}</span>
+          </button>
+        </div>}
+        {reminderBatchResult && <p className="queue-reminder-result" role="status">
+          {t("queue.remindersSentCount", { count: reminderBatchResult.sent })}
+          {reminderBatchResult.skipped > 0 && ` · ${t("queue.remindersSkippedCount", { count: reminderBatchResult.skipped })}`}
+          {reminderBatchResult.failed > 0 && ` · ${t("queue.remindersFailedCount", { count: reminderBatchResult.failed })}`}
+        </p>}
+      </>}
       {view.rows.length > 0 ? <ul className="queue-list">
-        {view.rows.map(({ order, next }) => <li className={`queue-row${order.delivery_state === "overdue" ? " queue-row-overdue" : ""}`} key={order.work_order_id}>
+        {view.rows.map(({ order, next, receiptId }) => <li className={`queue-row${order.delivery_state === "overdue" ? " queue-row-overdue" : ""}`} key={order.work_order_id}>
           <div className="queue-vehicle">
+            {partNotificationFilter === "overdueReminder" && receiptId && <label className="queue-reminder-select">
+              <input type="checkbox" checked={selectedReminders.has(receiptId)} disabled={sendingReminders}
+                aria-label={t("queue.selectReminderOrder", { code: orderCode(order.work_order_id) })}
+                onChange={(event) => toggleReminder(receiptId, event.target.checked)} />
+              {t("queue.selectReminder")}
+            </label>}
             <Link className="queue-order-link" to={`/work-orders?order=${order.work_order_id}`}>
               {order.vehicle_description}
             </Link>

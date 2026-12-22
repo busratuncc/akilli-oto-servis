@@ -41,6 +41,7 @@ MOBILE_WEB_SESSION_PATH = f"{settings.api_prefix}/auth/mobile-web"
 CUSTOMER_NOTIFICATION_EVENT = "work_order.customer_notified_whatsapp"
 PART_NOTIFICATION_REMINDER_EVENT = "work_order.part_notification_reminded"
 PART_NOTIFICATION_REMINDER_INTERVAL = timedelta(minutes=5)
+PART_NOTIFICATION_OVERDUE_AGE = timedelta(hours=1)
 MOBILE_WEB_PAGES = frozenset({
     "/", "/vehicles", "/work-orders", "/workshop-queue", "/appointments", "/technicians",
     "/analytics", "/inspections", "/estimates", "/inventory", "/finance", "/assistant", "/settings", "/team",
@@ -2256,6 +2257,8 @@ def remind_part_ready_notification(
                         "last_reminder": last_reminder.model_dump(mode="json")},
                 headers={"Retry-After": str(retry_after)},
             )
+    if payload.overdue_only and (latest is None or schemas.to_utc(latest.created_at) + PART_NOTIFICATION_OVERDUE_AGE > now):
+        raise HTTPException(status_code=409, detail="Son hatırlatmanın üzerinden henüz bir saat geçmedi")
     auth.add_audit_event(
         db, owner_id, PART_NOTIFICATION_REMINDER_EVENT, entity_type="work_order", entity_id=job.id,
         event_data={

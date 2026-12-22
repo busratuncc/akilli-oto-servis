@@ -295,9 +295,9 @@ export const api = {
   readPartReadyNotification: (id: string) => request<void>(`/part-ready-notifications/${id}/read`, { method: "PATCH" }),
   workOrderPartNotifications: (id: string, signal?: AbortSignal) =>
     request<PartNotificationStatus[]>(`/work-orders/${encodeURIComponent(id)}/part-notifications`, { signal, cache: "no-store" }),
-  remindPartNotification: (orderId: string, receiptId: string, requestId: string) =>
+  remindPartNotification: (orderId: string, receiptId: string, requestId: string, overdueOnly = false) =>
     request<WorkshopPartReminder>(`/work-orders/${orderId}/part-notifications/${receiptId}/reminders`, {
-      method: "POST", body: JSON.stringify({ request_id: requestId }),
+      method: "POST", body: JSON.stringify({ request_id: requestId, overdue_only: overdueOnly }),
     }),
   listInvoices: () => request<Invoice[]>("/invoices"),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),

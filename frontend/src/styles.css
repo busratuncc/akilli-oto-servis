@@ -316,6 +316,10 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-part-wait-warning svg { flex: none; }
 .queue-reminder-summary { color: #8a2e1d; background: #ffebe4; border-color: #edb8a7; }
 .queue-filters .queue-reminder-summary span { background: #f5cfc2; }
+.queue-bulk-reminders { padding-top: 8px; }
+.queue-reminder-result { margin: 0; color: var(--muted); font-size: .86rem; }
+.queue-reminder-select { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding-inline: 6px; border: 1px solid var(--border); border-radius: 8px; }
+.queue-reminder-select input { width: 16px; height: 16px; margin: 0; accent-color: var(--orange); }
 .delivery-plan-form, .delivery-preview { display: grid; gap: 12px; }
 .delivery-plan-form > label { display: grid; gap: 6px; }
 .delivery-plan-datetime { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
