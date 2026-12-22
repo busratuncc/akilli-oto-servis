@@ -18,7 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
-from sqlalchemy import JSON, String, and_, case, func, literal, or_, select, text, true, update
+from sqlalchemy import BigInteger, JSON, String, and_, case, extract, func, literal, or_, select, text, true, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased, load_only, selectinload
 from sqlalchemy.sql import ColumnElement
@@ -2390,13 +2390,11 @@ def part_reminder_result_filters(
         yield part_reminder_read_matches(db, batch_id, row, owner_id, read_state)
 
 
-def part_reminder_read_matches(db: Session, batch_id, row, owner_id: uuid.UUID, read_state: schemas.PartReminderReadFilter):
+def part_reminder_receipt_query(db: Session, row, owner_id: uuid.UUID):
     notice, job, vehicle = models.PartReadyNotification, models.WorkOrder, models.Vehicle
     receipt_id = part_reminder_result_field(db, row, "receipt_id")
     job_id = part_reminder_result_field(db, row, "work_order_id")
-    status = part_reminder_result_field(db, row, "status")
-    already_read = part_reminder_result_field(db, row, "reason") == "part_reminder_read"
-    receipt = (
+    return (
         select(1).select_from(notice).join(job, job.id == notice.work_order_id)
         .join(vehicle, vehicle.id == job.vehicle_id).where(
             vehicle.owner_id == owner_id,
@@ -2404,14 +2402,15 @@ def part_reminder_read_matches(db: Session, batch_id, row, owner_id: uuid.UUID, 
             func.replace(notice.receipt_id.cast(String), "-", "") == func.replace(receipt_id, "-", ""),
         ).correlate_except(notice, job, vehicle)
     )
-    if read_state == "unread":
-        return receipt.where(notice.read_at.is_(None), or_(status == "sent", already_read)).exists()
 
+
+def part_reminder_delivery_query(db: Session, batch_id, row, owner_id: uuid.UUID):
+    receipt_id = part_reminder_result_field(db, row, "receipt_id")
     reminder = aliased(models.AuditEvent)
     delivery = select(reminder.created_at).where(
         reminder.user_id == owner_id, reminder.entity_type == "work_order",
         reminder.event_type == PART_NOTIFICATION_REMINDER_EVENT,
-        reminder.entity_id == notice.work_order_id,
+        reminder.entity_id == models.PartReadyNotification.work_order_id,
         func.replace(reminder.event_data["request_id"].as_string(), "-", "") == func.replace(batch_id.cast(String), "-", ""),
         reminder.event_data["receipt_id"].as_string() == func.replace(receipt_id, "-", ""),
     ).order_by(reminder.created_at.desc(), reminder.id.desc()).limit(1).correlate_except(reminder)
@@ -2419,11 +2418,22 @@ def part_reminder_read_matches(db: Session, batch_id, row, owner_id: uuid.UUID, 
         part_reminder_result_field(db, row, "recipient_id"),
         delivery.with_only_columns(reminder.event_data["recipient_id"].as_string()).scalar_subquery(),
     )
-    read_by_recipient = (status == "sent") & (
-        func.replace(notice.read_by_id.cast(String), "-", "") == func.replace(recipient, "-", "")
+    read_by_recipient = (part_reminder_result_field(db, row, "status") == "sent") & (
+        func.replace(models.PartReadyNotification.read_by_id.cast(String), "-", "") == func.replace(recipient, "-", "")
     )
+    return delivery.scalar_subquery(), read_by_recipient
+
+
+def part_reminder_read_matches(db: Session, batch_id, row, owner_id: uuid.UUID, read_state: schemas.PartReminderReadFilter):
+    notice = models.PartReadyNotification
+    receipt = part_reminder_receipt_query(db, row, owner_id)
+    status = part_reminder_result_field(db, row, "status")
+    already_read = part_reminder_result_field(db, row, "reason") == "part_reminder_read"
+    if read_state == "unread":
+        return receipt.where(notice.read_at.is_(None), or_(status == "sent", already_read)).exists()
+
+    sent_at, read_by_recipient = part_reminder_delivery_query(db, batch_id, row, owner_id)
     if read_state == "read_late":
-        sent_at = delivery.scalar_subquery()
         threshold = part_reminder_report.LATE_READ_THRESHOLD
         if db.get_bind().dialect.name == "sqlite":
             # SQLite stores these timestamps as UTC strings. Preserve the fractional second when adding the interval.
@@ -2436,6 +2446,22 @@ def part_reminder_read_matches(db: Session, batch_id, row, owner_id: uuid.UUID, 
     return receipt.where(
         notice.read_at.is_not(None), or_(already_read, read_by_recipient),
     ).exists()
+
+
+def part_reminder_read_delay(db: Session, batch_id, row, owner_id: uuid.UUID):
+    sent_at, read_by_recipient = part_reminder_delivery_query(db, batch_id, row, owner_id)
+    read_at = models.PartReadyNotification.read_at
+    if db.get_bind().dialect.name == "sqlite":
+        # Match the whole-second durations used in the history rows, without floating-point date rounding.
+        read_second = func.strftime("%s", func.substr(read_at, 1, 19)).cast(BigInteger)
+        sent_second = func.strftime("%s", func.substr(sent_at, 1, 19)).cast(BigInteger)
+        borrow = case((func.substr(read_at, 20) < func.substr(sent_at, 20), 1), else_=0)
+        duration = read_second - sent_second - borrow
+    else:
+        duration = func.floor(extract("epoch", read_at - sent_at)).cast(BigInteger)
+    return part_reminder_receipt_query(db, row, owner_id).with_only_columns(duration).where(
+        read_by_recipient, read_at >= sent_at,
+    ).scalar_subquery()
 
 
 def part_reminder_history_summary(
@@ -2457,20 +2483,29 @@ def part_reminder_history_summary(
                 (part_reminder_read_matches(db, batches.c.id, results.c.value, owner_id, "unread"), "unread"),
                 (part_reminder_read_matches(db, batches.c.id, results.c.value, owner_id, "read"), "read"),
             )
-    totals = select(result_status, read_status, func.count()).select_from(
+    duration = (
+        literal(None).cast(BigInteger) if read_state == "unread"
+        else part_reminder_read_delay(db, batches.c.id, results.c.value, owner_id)
+    )
+    totals = select(result_status, read_status, func.count(), func.sum(duration), func.count(duration)).select_from(
         batches.join(results, true()),
     ).group_by(text("1, 2"))
     totals = totals.where(*part_reminder_result_filters(
         db, batches.c.id, results.c.value, owner_id, search, technician_id, read_state,
     ))
     counts: Counter[str] = Counter()
-    for status, read, count in db.execute(totals):
+    duration_total = duration_count = 0
+    for status, read, count, total, timed_count in db.execute(totals):
         counts[status] += count
         if read:
             counts[read] += count
         if read == "read_late":
             counts["read"] += count
-    return schemas.PartReminderSummary(**counts)
+        duration_total += int(total or 0)
+        duration_count += timed_count
+    return schemas.PartReminderSummary(
+        **counts, average_read_delay_seconds=part_reminder_report.average_read_delay(duration_total, duration_count),
+    )
 
 
 @app.get(f"{settings.api_prefix}/workshop-queue/part-reminder-batches", response_model=schemas.PartReminderBatchHistory)
@@ -2525,6 +2560,7 @@ def export_part_reminder_batches(
         writer = csv.writer(output)
         writer.writerow(part_reminder_report.HEADERS[language])
         counts: Counter[str] = Counter()
+        duration_total = duration_count = 0
         with SessionLocal() as db:
             query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome, search, technician_id, read_state)
             batches = db.scalars(query.execution_options(yield_per=100))
@@ -2538,10 +2574,13 @@ def export_part_reminder_batches(
                     counts[entry.status] += 1
                     counts[entry.read_state] += 1
                     counts["read_late"] += entry.read_late
+                    if entry.read_delay_seconds is not None:
+                        duration_total += entry.read_delay_seconds
+                        duration_count += 1
                     writer.writerow([
                         csv_cell(entry.actor), entry.sent_at, entry.order_code, part_reminder_report.result_label(entry.status, language),
                         csv_cell(entry.reason), csv_cell(entry.technician), part_reminder_report.read_state_label(entry.read_state, language),
-                        entry.read_at, entry.read_delay,
+                        entry.read_at, part_reminder_report.format_read_delay(entry.read_delay_seconds, language),
                     ])
                 yield output.getvalue()
         output.seek(0)
@@ -2549,8 +2588,8 @@ def export_part_reminder_batches(
         writer.writerow([])
         empty_cells = [""] * (len(part_reminder_report.HEADERS[language]) - 2)
         writer.writerow([part_reminder_report.SUMMARY_TITLE[language], "Adet" if language == "tr" else "Count", *empty_cells])
-        for label, count in part_reminder_report.summary_counts(counts, language):
-            writer.writerow([label, count, *empty_cells])
+        for label, value in part_reminder_report.summary_values(counts, duration_total, duration_count, language):
+            writer.writerow([label, value, *empty_cells])
         yield output.getvalue()
 
     return StreamingResponse(rows(), media_type="text/csv", headers={

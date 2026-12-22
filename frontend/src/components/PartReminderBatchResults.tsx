@@ -309,6 +309,12 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
           <span>{t(summaryLabels[status])}</span>
           <strong>{refreshing ? "—" : formatNumber(summary[status], language)}</strong>
         </button>)}
+        <div className="queue-reminder-summary-metric">
+          <span>{t("queue.reminderAverageReadDelay")}</span>
+          <strong>{refreshing || summary.average_read_delay_seconds == null
+            ? "—"
+            : formatReadDelay(summary.average_read_delay_seconds, language)}</strong>
+        </div>
       </div>
     </section>}
     {visibleBatches.map((batch, index) => <ReminderBatch key={batch.id} batch={batch} open={index === 0}

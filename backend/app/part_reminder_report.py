@@ -36,6 +36,7 @@ READ_STATES = {
     "not_sent": ("Hatırlatma gönderilmedi", "Reminder not sent"),
 }
 SUMMARY_TITLE = {"tr": "Gönderim özeti", "en": "Delivery summary"}
+AVERAGE_DELAY_LABEL = {"tr": "Ortalama okunma süresi", "en": "Average time to read"}
 SUMMARY_LABELS = {
     "sent": ("Gönderilen", "Sent"),
     "skipped": ("Atlanan", "Skipped"),
@@ -64,7 +65,7 @@ class ReportRow(NamedTuple):
     technician: str
     read_state: schemas.PartReminderReadState
     read_at: str
-    read_delay: str
+    read_delay_seconds: int | None
     read_late: bool
 
 
@@ -96,9 +97,20 @@ def format_read_delay(seconds: int | None, language: schemas.Language) -> str:
     return " ".join(parts) if parts else f"0 {units[-1]}"
 
 
-def summary_counts(counts: Mapping[str, int], language: schemas.Language) -> list[tuple[str, int]]:
+def average_read_delay(total_seconds: int, count: int) -> int | None:
+    return total_seconds // count if count else None
+
+
+def summary_values(
+    counts: Mapping[str, int], duration_total: int, duration_count: int, language: schemas.Language,
+) -> list[tuple[str, int | str]]:
     locale = 0 if language == "tr" else 1
-    return [(labels[locale], counts.get(status, 0)) for status, labels in SUMMARY_LABELS.items()]
+    average = average_read_delay(duration_total, duration_count)
+    values: list[tuple[str, int | str]] = [
+        (labels[locale], counts.get(status, 0)) for status, labels in SUMMARY_LABELS.items()
+    ]
+    values.append((AVERAGE_DELAY_LABEL[language], format_read_delay(average, language) or "—"))
+    return values
 
 
 def normalize_search(value: str) -> str:
@@ -221,7 +233,7 @@ def report_rows(
             yield ReportRow(
                 batch.event_data["actor_name"], sent_time, f"SE-{item['work_order_id'][:6].upper()}",
                 item["status"], reason, item.get("technician_name") or ("Belirtilmemiş" if language == "tr" else "Not recorded"),
-                read["read_state"], read_time, format_read_delay(read.get("read_delay_seconds"), language),
+                read["read_state"], read_time, read.get("read_delay_seconds"),
                 read.get("read_late", False),
             )
 
@@ -262,15 +274,19 @@ def render_pdf(
     counts = Counter(entry.status for entry in entries)
     counts.update(entry.read_state for entry in entries)
     counts["read_late"] = sum(entry.read_late for entry in entries)
-    narrow_column = (width - 172 - 158) / 4
+    durations = [entry.read_delay_seconds for entry in entries if entry.read_delay_seconds is not None]
+    short_column = (width - 164 - 148 - 150 - 83 - 80) / 2
     summary = Table(
-        [[paragraph(f"{label} {count}", summary_body) for label, count in summary_counts(counts, language)]],
-        colWidths=[narrow_column, narrow_column, 172, narrow_column, narrow_column, 158], hAlign="LEFT",
+        [[paragraph(f"{label} {value}", summary_body) for label, value in summary_values(
+            counts, sum(durations), len(durations), language,
+        )]],
+        colWidths=[83, short_column, 164, short_column, 80, 148, 150], hAlign="LEFT",
     )
     summary.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), PALE),
         ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
         ("LINEAFTER", (0, 0), (-2, 0), 0.5, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 8),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
     ]))
@@ -282,7 +298,7 @@ def render_pdf(
             values = (
                 entry.actor, report_timestamp(entry.sent_at), entry.order_code, result_label(entry.status, language),
                 entry.reason, entry.technician, read_state_label(entry.read_state, language),
-                report_timestamp(entry.read_at), entry.read_delay,
+                report_timestamp(entry.read_at), format_read_delay(entry.read_delay_seconds, language),
             )
             table_rows.append([paragraph(value, timestamp if index in (1, 7) else body) for index, value in enumerate(values)])
         table = LongTable(

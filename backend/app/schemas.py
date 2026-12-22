@@ -482,6 +482,7 @@ class PartReminderSummary(BaseModel):
     read: int = 0
     unread: int = 0
     read_late: int = 0
+    average_read_delay_seconds: int | None = None
 
 
 class PartReminderBatchHistory(BaseModel):
