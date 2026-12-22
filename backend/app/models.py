@@ -789,13 +789,23 @@ class PartReadyNotification(Base):
     __tablename__ = "part_ready_notifications"
 
     work_order_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="CASCADE"), primary_key=True,
+        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="CASCADE"), index=True,
     )
     receipt_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("part_orders.id", ondelete="CASCADE"), unique=True,
+        UUID(as_uuid=True), ForeignKey("part_orders.id", ondelete="CASCADE"), primary_key=True,
     )
+    is_current: Mapped[bool] = mapped_column(Boolean, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    read_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", name="fk_part_notice_reader", ondelete="SET NULL"), nullable=True,
+    )
+    read_by_name: Mapped[str | None] = mapped_column(String(120))
+
+    __table_args__ = (
+        Index("uq_part_notice_current_work_order", "work_order_id", unique=True,
+              postgresql_where=text("is_current"), sqlite_where=text("is_current")),
+    )
 
 
 class StockMovement(Base):

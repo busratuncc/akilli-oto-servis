@@ -307,6 +307,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-whatsapp { display: grid; justify-items: start; gap: 6px; }
 .queue-whatsapp .inline-warning { padding: 6px 8px; }
 .queue-customer-notification { display: grid; justify-items: start; gap: 4px; }
+.queue-part-notification { margin-top: 4px; overflow-wrap: anywhere; }
 .queue-notification-state { border-radius: 8px; padding: 4px 8px; font-size: .73rem; font-weight: 750; }
 .queue-notification-state.notified { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
 .queue-notification-state.pending, .queue-notification-state.renotify { color: #855500; background: #fff3cd; }

@@ -405,6 +405,14 @@ class PartReadyNotificationRead(BaseModel):
     created_at: UtcTimestamp
 
 
+class PartNotificationStatus(BaseModel):
+    receipt_id: uuid.UUID
+    created_at: UtcTimestamp
+    state: Literal["read", "unread", "unassigned", "closed", "superseded"]
+    read_at: UtcTimestamp | None
+    read_by_name: str | None
+
+
 class PartDeliveryImpact(BaseModel):
     affected_parts: list[AffectedPartOrder]
     latest_arrival: date | None
@@ -432,6 +440,7 @@ class WorkshopQueueItem(BaseModel):
     pending_parts: list[PendingPartOrder] = Field(default_factory=list)
     affected_parts: list[AffectedPartOrder] = Field(default_factory=list)
     parts_delivery_conflict: bool = False
+    part_notification: PartNotificationStatus | None = None
     delivered_at: UtcTimestamp | None = None
     delivered_by_name: str | None = None
 

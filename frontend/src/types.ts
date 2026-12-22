@@ -128,6 +128,7 @@ export type WorkshopQueueItem = {
   pending_parts?: PendingPartOrder[];
   affected_parts?: AffectedPartOrder[];
   parts_delivery_conflict?: boolean;
+  part_notification?: PartNotificationStatus | null;
   delivered_at: string | null;
   delivered_by_name: string | null;
 };
@@ -148,6 +149,14 @@ export type PartReadyNotification = {
   vehicle_code: string;
   vehicle_description: string;
   created_at: string;
+};
+
+export type PartNotificationStatus = {
+  receipt_id: string;
+  created_at: string;
+  state: "read" | "unread" | "unassigned" | "closed" | "superseded";
+  read_at: string | null;
+  read_by_name: string | null;
 };
 
 export type PartDeliveryImpact = { affected_parts: AffectedPartOrder[]; latest_arrival: string | null };

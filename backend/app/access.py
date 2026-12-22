@@ -14,7 +14,7 @@ SHARED = {
     "get_work_order_review", "inspection_template", "list_inspection_reports", "get_work_order_inspection",
     "preview_repeat_faults", "get_repeat_fault",
     "list_work_order_photos", "get_work_order_photo",
-    "list_part_orders", "list_part_ready_notifications", "read_part_ready_notification",
+    "list_part_orders", "list_part_ready_notifications", "read_part_ready_notification", "list_work_order_part_notifications",
 }
 MECHANIC = {
     "save_repeat_fault_review",

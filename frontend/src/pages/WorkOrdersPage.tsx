@@ -25,6 +25,7 @@ import { WorkOrderReviewPanel } from "../components/WorkOrderReviewPanel";
 import { WorkOrderReservedParts } from "../components/WorkOrderReservedParts";
 import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { WorkOrderPartOrders } from "../components/WorkOrderPartOrders";
+import { WorkOrderPartNotificationHistory } from "../components/WorkOrderPartNotificationHistory";
 import { WorkOrderCustomerPhoneEditor } from "../components/WorkOrderCustomerPhoneEditor";
 import { WorkOrderCustomerNotifications } from "../components/WorkOrderCustomerNotifications";
 import { normalizeCustomerPhone } from "../customerPhone";
@@ -442,6 +443,7 @@ export function WorkOrdersPage({
                   canManage={intake} canCreate={intake && !selectedOrder.delivered_at && !["completed", "cancelled"].includes(selectedOrder.status)}
                   onReceipt={onChanged}
                   onOpen={creation.separate ? () => creation.open("part-order", { record: selectedOrder.id }) : undefined} />
+                <WorkOrderPartNotificationHistory key={`${selectedOrder.id}:${selectedOrder.updated_at}`} orderId={selectedOrder.id} />
                 <RepeatFaultPanel key={`repeat-fault:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} orders={orders} readOnly={!technical} />
                 <WorkOrderPhotos key={`${selectedOrder.id}:${role}`} orderId={selectedOrder.id} role={role} />
                 <WorkOrderReviewPanel readOnly={!technical} key={`review:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} onSaved={async () => {

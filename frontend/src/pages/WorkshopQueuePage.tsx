@@ -75,24 +75,40 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
   const [receiving, setReceiving] = useState(false);
   const [receiptError, setReceiptError] = useState("");
   const inFlight = useRef(false);
+  const requestVersion = useRef(0);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    setFailed(false);
+  const load = useCallback(async (signal?: AbortSignal, silent = false) => {
+    const version = ++requestVersion.current;
+    if (!silent) {
+      setLoading(true);
+      setFailed(false);
+    }
     try {
       const result = await api.workshopQueue(signal);
-      if (!signal?.aborted) setQueue(result);
+      if (!signal?.aborted && version === requestVersion.current) {
+        setQueue(result);
+        setFailed(false);
+      }
     } catch {
-      if (!signal?.aborted) setFailed(true);
+      if (!silent && !signal?.aborted && version === requestVersion.current) setFailed(true);
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted && version === requestVersion.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
-    return () => controller.abort();
+    const refreshInBackground = () => {
+      if (!document.hidden && !inFlight.current) void load(controller.signal, true);
+    };
+    const timer = window.setInterval(refreshInBackground, 30_000);
+    document.addEventListener("visibilitychange", refreshInBackground);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshInBackground);
+    };
   }, [load]);
 
   async function receivePart(orderId: string, part: PendingPartOrder) {
@@ -265,6 +281,11 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
           <div className="queue-technical">
             <small className="queue-field-label"><UserRound size={15} aria-hidden="true" />{t("queue.technician")}</small>
             <strong>{order.technician_name ?? t("orders.noTechnician")}</strong>
+            {order.part_notification && <div className="queue-customer-notification queue-part-notification">
+              <span className={`queue-notification-state ${order.part_notification.state === "read" ? "notified" : order.part_notification.state === "unread" ? "pending" : ""}`}>
+                {t(`partsReady.readStatus.${order.part_notification.state}`)}
+              </span>
+            </div>}
           </div>
           <div className="queue-delivery">
             <small className="queue-field-label"><CalendarClock size={15} aria-hidden="true" />

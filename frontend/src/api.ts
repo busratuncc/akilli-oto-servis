@@ -48,6 +48,7 @@ import type {
   PartOrder,
   PartDeliveryImpact,
   PartReadyNotification,
+  PartNotificationStatus,
   CardPaymentStartResult,
   CardChallenge,
   CardChallengeVerifyResult,
@@ -291,6 +292,8 @@ export const api = {
   partReadyNotifications: (signal?: AbortSignal) =>
     request<PartReadyNotification[]>("/part-ready-notifications", { signal, cache: "no-store" }),
   readPartReadyNotification: (id: string) => request<void>(`/part-ready-notifications/${id}/read`, { method: "PATCH" }),
+  workOrderPartNotifications: (id: string, signal?: AbortSignal) =>
+    request<PartNotificationStatus[]>(`/work-orders/${encodeURIComponent(id)}/part-notifications`, { signal, cache: "no-store" }),
   listInvoices: () => request<Invoice[]>("/invoices"),
   getInvoice: (id: string) => request<Invoice>(`/invoices/${id}`),
   financialPdfPath: (resource: "estimates" | "invoices", id: string, language: "tr" | "en") =>

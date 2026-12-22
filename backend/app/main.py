@@ -1803,6 +1803,34 @@ def get_part_delivery_impact(
     )
 
 
+def part_notification_status(
+    notice: models.PartReadyNotification, job: models.WorkOrder, recipient_available: bool,
+) -> schemas.PartNotificationStatus:
+    if notice.read_at:
+        state = "read"
+    elif not notice.is_current:
+        state = "superseded"
+    elif job.delivered_at or job.status in {"completed", "cancelled"}:
+        state = "closed"
+    else:
+        state = "unread" if recipient_available else "unassigned"
+    return schemas.PartNotificationStatus(
+        receipt_id=notice.receipt_id, created_at=notice.created_at, state=state,
+        read_at=notice.read_at, read_by_name=notice.read_by_name,
+    )
+
+
+def part_notification_recipient(owner_id: uuid.UUID):
+    technician, member = models.Technician, models.TeamMembership
+    return technician.active.is_(True) & or_(
+        technician.notification_user_id == owner_id,
+        select(member.member_id).where(
+            member.member_id == technician.notification_user_id, member.owner_id == owner_id,
+            member.active.is_(True), member.role == "mechanic",
+        ).exists().correlate(technician),
+    )
+
+
 @app.get(f"{settings.api_prefix}/workshop-queue", response_model=schemas.WorkshopQueueRead)
 def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> schemas.WorkshopQueueRead:
     order, vehicle, technician = models.WorkOrder, models.Vehicle, models.Technician
@@ -1834,7 +1862,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
     query = (
         select(
             order, vehicle.anonymous_code, vehicle.brand, vehicle.model, technician.id, technician.full_name, record, invoice,
-            part_summary.c.received, part_notice.receipt_id.is_not(None) & part_notice.read_at.is_(None),
+            part_summary.c.received, part_notice, part_notification_recipient(owner_id),
             invoice_pending_extra(invoice.id),
             notifications.c.last_at, notifications.c.revision,
         )
@@ -1843,7 +1871,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
         .outerjoin(record, (record.id == current_estimate) & order.delivered_at.is_(None))
         .outerjoin(invoice, (invoice.work_order_id == order.id) & (invoice.owner_id == owner_id) & order.delivered_at.is_(None))
         .outerjoin(part_summary, part_summary.c.work_order_id == order.id)
-        .outerjoin(part_notice, part_notice.work_order_id == order.id)
+        .outerjoin(part_notice, (part_notice.work_order_id == order.id) & part_notice.is_current.is_(True))
         .outerjoin(notifications, (notifications.c.order_id == order.id) & order.delivered_at.is_(None))
         .options(
             load_only(order.id, order.status, order.expected_delivery_on, order.expected_delivery_time, order.delivery_delay_reason,
@@ -1860,7 +1888,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
     jobs = []
     delivered = []
     for (job, code, brand, model, technician_id, technician_name, active_estimate, current_invoice,
-         received, parts_ready, pending_extra, notified_at, notified_revision) in db.execute(query):
+         received, notice, recipient_available, pending_extra, notified_at, notified_revision) in db.execute(query):
         pending = pending_by_job.get(job.id, []) if not job.delivered_at else []
         affected = parts_affecting_delivery(pending, job.expected_delivery_on)
         balance = (
@@ -1884,7 +1912,10 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
             technician_id=technician_id,
             technician_name=technician_name,
             status=job.status,
-            action=workshop_action(job, active_estimate, current_invoice, balance, len(pending), received or 0, parts_ready, pending_extra),
+            action=workshop_action(
+                job, active_estimate, current_invoice, balance, len(pending), received or 0,
+                notice is not None and notice.read_at is None, pending_extra,
+            ),
             expected_delivery_on=job.expected_delivery_on,
             expected_delivery_time=job.expected_delivery_time,
             delivery_delay_reason=job.delivery_delay_reason,
@@ -1899,6 +1930,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
             pending_parts=pending,
             affected_parts=affected,
             parts_delivery_conflict=bool(pending and job.expected_delivery_on and pending[0].expected_on > job.expected_delivery_on),
+            part_notification=part_notification_status(notice, job, bool(recipient_available)) if notice and not pending else None,
             delivered_at=job.delivered_at,
             delivered_by_name=job.delivered_by_name,
         ))
@@ -1976,9 +2008,8 @@ def create_part_order(
         raise HTTPException(status_code=409, detail="Yalnızca aktif parçalar sipariş edilebilir")
     order = models.PartOrder(**payload.model_dump(), work_order_id=job.id, unit=part.unit)
     db.add(order)
-    notice = db.get(models.PartReadyNotification, job.id)
-    if notice is not None:
-        db.delete(notice)
+    notice = models.PartReadyNotification
+    db.execute(update(notice).where(notice.work_order_id == job.id, notice.is_current.is_(True)).values(is_current=False))
     db.flush()
     auth.add_audit_event(db, owner_id, "part_order.created", entity_type="part_order", entity_id=order.id)
     db.commit()
@@ -2026,15 +2057,8 @@ def update_part_order(
                 record.status in {"approved", "converted"} and deposit_state(record) in {"not_required", "paid"}
             )
             job.status = "repairing" if cleared else "inspection"
-        notice = db.get(models.PartReadyNotification, job.id)
-        if notice is None:
-            db.add(models.PartReadyNotification(
-                work_order_id=job.id, receipt_id=order.id, created_at=order.received_at,
-            ))
-        else:
-            notice.receipt_id = order.id
-            notice.created_at = order.received_at
-            notice.read_at = None
+        notice = models.PartReadyNotification
+        db.add(notice(work_order_id=job.id, receipt_id=order.id, created_at=order.received_at))
     auth.add_audit_event(db, owner_id, f"part_order.{payload.status}", entity_type="part_order", entity_id=order.id)
     db.commit()
     return part_order_read(order, part)
@@ -2062,7 +2086,8 @@ def list_part_ready_notifications(request: Request, response: Response, db: Sess
     rows = db.execute(
         select(notice, vehicle.anonymous_code, vehicle.brand, vehicle.model)
         .join(job, job.id == notice.work_order_id).join(vehicle, vehicle.id == job.vehicle_id)
-        .where(notice.read_at.is_(None), notice.work_order_id.in_(assigned_orders_for_part_notices(request)))
+        .where(notice.is_current.is_(True), notice.read_at.is_(None),
+               notice.work_order_id.in_(assigned_orders_for_part_notices(request)))
         .order_by(notice.created_at.desc(), notice.work_order_id)
     )
     return [
@@ -2081,13 +2106,42 @@ def read_part_ready_notification(receipt_id: uuid.UUID, request: Request, db: Se
         raise HTTPException(status_code=404, detail="Bildirim bulunamadı")
     matched = db.execute(
         update(notice).where(
-            notice.receipt_id == receipt_id, notice.work_order_id.in_(assigned_orders_for_part_notices(request)),
-        ).values(read_at=func.coalesce(notice.read_at, datetime.now(timezone.utc))).returning(notice.work_order_id)
+            notice.receipt_id == receipt_id, notice.is_current.is_(True), notice.read_at.is_(None),
+            notice.work_order_id.in_(assigned_orders_for_part_notices(request)),
+        ).values(
+            read_at=datetime.now(timezone.utc), read_by_id=request.state.user.id,
+            read_by_name=request.state.user.full_name,
+        ).returning(notice.work_order_id)
     ).scalar_one_or_none()
-    if matched is None:
+    if matched is None and db.scalar(select(notice.receipt_id).where(
+        notice.receipt_id == receipt_id, notice.is_current.is_(True), notice.read_at.is_not(None),
+        notice.work_order_id.in_(assigned_orders_for_part_notices(request)),
+    )) is None:
         raise HTTPException(status_code=404, detail="Bildirim bulunamadı")
     db.commit()
     return Response(status_code=204)
+
+
+@app.get(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/part-notifications",
+    response_model=list[schemas.PartNotificationStatus],
+)
+def list_work_order_part_notifications(
+    work_order_id: uuid.UUID, request: Request, response: Response, db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    job = get_work_order_or_404(work_order_id, owner_id, db)
+    response.headers["Cache-Control"] = "private, no-store"
+    notice = models.PartReadyNotification
+    rows = list(db.scalars(select(notice).where(notice.work_order_id == job.id)
+                           .order_by(notice.created_at.desc(), notice.receipt_id)))
+    if not rows:
+        return []
+    technician = models.Technician
+    recipient_available = db.scalar(select(part_notification_recipient(owner_id)).where(
+        technician.id == job.technician_id, technician.owner_id == owner_id,
+    ))
+    return [part_notification_status(row, job, bool(recipient_available)) for row in rows]
 
 
 @app.patch(

@@ -11,6 +11,7 @@ import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 
 import { canOpenPage } from "../../../../frontend/src/access";
+import type { PartNotificationStatus } from "../../../../frontend/src/types";
 import { formatDate, formatNumber, orderCode } from "../../../../frontend/src/utils";
 import { api, errorText, sessionHeaders } from "../../api";
 import type { PhotoStage, Vehicle, WorkOrder, WorkOrderPhoto } from "../../api";
@@ -34,6 +35,8 @@ export default function OrderDetails() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [partNotifications, setPartNotifications] = useState<PartNotificationStatus[]>([]);
+  const [partNotificationsError, setPartNotificationsError] = useState(false);
   const retry = useRef<(() => void) | null>(null);
   const running = useRef(false);
   const session = account?.session;
@@ -43,6 +46,13 @@ export default function OrderDetails() {
     let active = true;
     retry.current = () => {
       setLoading(true);
+      void api.workOrderPartNotifications(session, id).then((rows) => {
+        if (!active) return;
+        setPartNotifications(rows);
+        setPartNotificationsError(false);
+      }).catch(() => {
+        if (active) setPartNotificationsError(true);
+      });
       Promise.all([api.order(session, id), api.photos(session, id), api.vehicles(session)]).then(([order, photos, vehicles]) => {
         if (active) setData({ order, photos, vehicle: vehicles.find(({ id }) => id === order.vehicle_id) });
       }).catch((requestError) => {
@@ -148,6 +158,16 @@ export default function OrderDetails() {
             <Button label={t("handover.open")} secondary
               onPress={() => router.push({ pathname: "/vehicle-handover", params: { orderId: data.order.id } })} />}
         </Card>
+        {(partNotifications.length > 0 || partNotificationsError) && <Card>
+          <Title small>{t("partsReady.readHistory")}</Title>
+          {partNotificationsError && <Notice message={t("partsReady.historyError")} />}
+          {partNotifications.map((item) => <View key={item.receipt_id} style={{ gap: 4 }}>
+            <Title small>{t(`partsReady.readStatus.${item.state}`)}</Title>
+            <Copy small>{t("partsReady.createdAt")} · {formatDate(item.created_at, language, "Europe/Istanbul")}</Copy>
+            {item.read_at && <Copy small>{item.read_by_name ?? t("partsReady.unknownReader")} · {t("partsReady.readAt")} ·{" "}
+              {formatDate(item.read_at, language, "Europe/Istanbul")}</Copy>}
+          </View>)}
+        </Card>}
         {session && account?.user.role !== "mechanic" && <WorkOrderCustomerPhoneEditor key={data.order.id} orderId={data.order.id} session={session} />}
         {session && account?.user.role !== "mechanic" && data.order.delivery_delay_reason &&
           <WorkOrderCustomerNotifications key={`notifications:${data.order.id}:${data.order.delivery_plan_revision}`}
