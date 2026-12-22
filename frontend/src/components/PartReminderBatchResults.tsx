@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Download } from "lucide-react";
+import { Download, X } from "lucide-react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { PartReminderBatch, PartReminderBatchHistory, PartReminderHistoryFilters, PartReminderReadUnit, PartReminderSender, PartReminderSummary } from "../types";
-import { formatDate, formatNumber, orderCode } from "../utils";
+import { formatDate, formatDateOnly, formatNumber, orderCode } from "../utils";
 import { PdfDownloadButton } from "./PdfDownloadButton";
 
 const emptyFilters: PartReminderHistoryFilters = {
@@ -43,6 +43,11 @@ const durationFilters = [
   ["shortest", "shortest_read_delay_seconds", "queue.reminderShortestReadDelay"],
   ["longest", "longest_read_delay_seconds", "queue.reminderLongestReadDelay"],
 ] as const;
+const sortLabels = {
+  "": "queue.reminderSortNewest",
+  read_asc: "queue.reminderSortReadAsc",
+  read_desc: "queue.reminderSortReadDesc",
+} as const;
 
 function formatReadDelay(seconds: number, language: "tr" | "en") {
   const units = language === "tr" ? ["gün", "sa", "dk", "sn"] : ["d", "h", "min", "s"];
@@ -144,9 +149,7 @@ function HistoryFilters({ filters, readBounds, senders, technicians, busy, apply
         </select></label>
       <label>{t("queue.reminderSort")}<select value={draft.sort}
         onChange={(event) => setDraft({ ...draft, sort: event.target.value as PartReminderHistoryFilters["sort"] })}>
-        <option value="">{t("queue.reminderSortNewest")}</option>
-        <option value="read_asc">{t("queue.reminderSortReadAsc")}</option>
-        <option value="read_desc">{t("queue.reminderSortReadDesc")}</option>
+        {Object.entries(sortLabels).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
       </select></label>
       {readRangeFields.map(([field, , label, unitLabel]) => <div key={field} className="queue-reminder-read-bound">
         <label htmlFor={readFilterId + field}>{t(label)}</label>
@@ -173,6 +176,63 @@ function HistoryFilters({ filters, readBounds, senders, technicians, busy, apply
     {!invalidDuration && reversedDuration &&
       <p className="inline-warning" role="alert">{t("queue.reminderReadRangeReversed")}</p>}
   </form>;
+}
+
+function AppliedHistoryFilters({ filters, readBounds, senders, technicians, busy, remove }: {
+  filters: PartReminderHistoryFilters;
+  readBounds: ReadBounds;
+  senders: PartReminderSender[];
+  technicians: PartReminderSender[];
+  busy: boolean;
+  remove: (field: keyof PartReminderHistoryFilters) => void;
+}) {
+  const { language, t } = useI18n();
+  const headingId = useId();
+  const buttonRefs = useRef<Partial<Record<keyof PartReminderHistoryFilters, HTMLButtonElement | null>>>({});
+  const { start_date, end_date, sender_id, technician_id, outcome, read_state, read_duration, search, sort } = filters;
+  const durationLabel = durationFilters.find(([filter]) => filter === read_duration)?.[2];
+  const unknownName = t("queue.reminderFilterNameUnknown");
+  const items: [keyof PartReminderHistoryFilters, string, string][] = [
+    ["start_date", "vehicleHistory.startDate", start_date && (Number.isNaN(Date.parse(start_date)) ? start_date : formatDateOnly(start_date, language))],
+    ["end_date", "vehicleHistory.endDate", end_date && (Number.isNaN(Date.parse(end_date)) ? end_date : formatDateOnly(end_date, language))],
+    ["sender_id", "queue.reminderSender", sender_id && (senders.find(({ id }) => id === sender_id)?.name ?? unknownName)],
+    ["technician_id", "queue.reminderTechnician", technician_id && (technicians.find(({ id }) => id === technician_id)?.name ?? unknownName)],
+    ["outcome", "queue.reminderOutcome", outcome && t(`queue.reminderResult.${outcome}`)],
+    ["read_state", "queue.reminderReadFilter", read_state && t(summaryLabels[read_state])],
+    ["read_duration", "queue.reminderDurationSelection", durationLabel ? t(durationLabel) : ""],
+    ["search", "queue.reminderSearchFilter", search],
+    ["sort", "queue.reminderSort", sort && t(sortLabels[sort])],
+  ];
+  for (const [field, , label] of readRangeFields) {
+    const { value, unit } = readBounds[field];
+    if (!value) continue;
+    const unitLabel = t(`queue.reminderBoundUnit.${unit}${Number(value) === 1 ? ".one" : ""}`);
+    items.push([field, label, `${value} ${unitLabel}`]);
+  }
+  const active = items.filter(([, , value]) => value !== "");
+  if (!active.length) return null;
+
+  return <section className="queue-reminder-applied-filters" aria-labelledby={headingId}>
+    <h4 id={headingId} tabIndex={-1}>{t("queue.reminderAppliedFilters")}</h4>
+    <ul>
+      {active.map(([field, label, value], index) => <li key={field}>
+        <button type="button" className="ghost-button" disabled={busy}
+          ref={(button) => { buttonRefs.current[field] = button; }}
+          aria-label={t("queue.reminderRemoveFilter", { label: t(label), value })}
+          onClick={(event) => {
+            if (event.currentTarget === document.activeElement) {
+              const sibling = active[index + 1] ?? active[index - 1];
+              if (sibling) buttonRefs.current[sibling[0]]?.focus();
+              else event.currentTarget.closest(".queue-reminder-history")?.querySelector<HTMLElement>("h3")?.focus();
+            }
+            remove(field);
+          }}>
+          <span><strong>{t(label)}</strong> · {value}</span>
+          <X size={15} aria-hidden="true" />
+        </button>
+      </li>)}
+    </ul>
+  </section>;
 }
 
 function ReminderBatch({ batch, open, busy, retry }: {
@@ -395,14 +455,16 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
 
   return <section className="panel queue-reminder-history" aria-label={t("queue.reminderHistory")} aria-busy={busy || pending}>
     <div className="queue-reminder-result-heading">
-      <h3>{t("queue.reminderHistory")}</h3>
-      {!pending && !failed && visibleBatches.length > 0 && <div className="stock-history-export">
+      <h3 tabIndex={-1}>{t("queue.reminderHistory")}</h3>
+      {!pending && !failed && (visibleBatches.length > 0 || hasFilters) && <div className="stock-history-export">
         <a className="ghost-button" href={api.partReminderHistoryCsvUrl(filters, language, reportUnits)}>
           <Download size={16} aria-hidden="true" /> {t("inventory.exportMovements")}
         </a>
         <PdfDownloadButton pdfPath={(locale) => api.partReminderHistoryPdfPath(filters, locale, reportUnits)} />
       </div>}
     </div>
+    <AppliedHistoryFilters filters={filters} readBounds={readBounds} senders={senders} technicians={technicians} busy={busy}
+      remove={(field) => applyFilters({ ...filters, [field]: "" })} />
     <HistoryFilters key={JSON.stringify([filterKey, minReadUnit, maxReadUnit])} filters={filters} readBounds={readBounds}
       senders={senders} technicians={technicians}
       busy={busy || pending} apply={applyFilters} />

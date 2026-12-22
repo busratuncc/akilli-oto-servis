@@ -324,6 +324,14 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-history { display: grid; gap: 12px; }
 .queue-reminder-history > .queue-reminder-result-heading h3, .queue-reminder-history > p { margin: 0; }
 .queue-reminder-history > button, .queue-reminder-result-content > button { justify-self: start; }
+.queue-reminder-applied-filters { display: grid; gap: 7px; min-width: 0; }
+.queue-reminder-applied-filters h4 { margin: 0; }
+.queue-reminder-applied-filters ul { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0; list-style: none; }
+.queue-reminder-applied-filters li { min-width: 0; max-width: 100%; }
+.queue-reminder-applied-filters button.ghost-button { min-height: 36px; max-width: 100%; gap: 7px; padding: 5px 10px; border-radius: 999px; text-align: start; white-space: normal; font-size: .8rem; }
+.queue-reminder-applied-filters button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.queue-reminder-applied-filters button span { min-width: 0; overflow-wrap: anywhere; }
+.queue-reminder-applied-filters button svg { flex: none; }
 .queue-reminder-summary-panel h4 { margin: 0 0 8px; }
 .queue-reminder-summary-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; }
 .queue-reminder-duration-metrics { margin-top: 8px; }
