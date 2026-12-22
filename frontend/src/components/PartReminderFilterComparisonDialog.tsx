@@ -5,7 +5,7 @@ import { useI18n } from "../i18n";
 import type { PartReminderFilterComparison, PartReminderHistoryFilters, PartReminderSavedCriteria, PartReminderSavedFilter } from "../types";
 
 type FilterField = keyof PartReminderHistoryFilters;
-type ComparisonView = "all" | "different" | "selected";
+type ComparisonView = "all" | "different" | "unselected" | "selected";
 export type DescribeReminderFilters = (criteria: PartReminderSavedCriteria) => [FilterField, string, string][];
 
 export function PartReminderFilterComparisonDialog({ filterId, describe, onClose, onSaved, onUnavailable }: {
@@ -18,6 +18,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const selectedViewButton = useRef<HTMLButtonElement>(null);
+  const unselectedViewButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const [comparison, setComparison] = useState<PartReminderFilterComparison | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
@@ -90,9 +91,18 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     return { field, label, before, after, different };
   }).filter(({ field, before, after }) => before || after || field === "sort");
   const changedFields = differences.filter(({ different }) => different).map(({ field }) => field);
+  const unselectedCount = changedFields.filter((field) => !selected.has(field)).length;
   const hasDifferences = changedFields.length > 0;
-  const visibleRows = differences.filter(({ field, different }) =>
-    view === "all" || (view === "different" ? different : selected.has(field)));
+  const visibleRows = differences.filter(({ field, different }) => {
+    switch (view) {
+      case "different": return different;
+      case "unselected": return different && !selected.has(field);
+      case "selected": return selected.has(field);
+      case "all": return true;
+    }
+  });
+  const emptyViewMessage = view === "selected" ? "queue.reminderComparisonNoSelection"
+    : view === "unselected" ? "queue.reminderComparisonNoUnselected" : "queue.reminderComparisonNoDifferences";
   const selectionDisabled = saving || stale || unavailable;
   const canConfirm = !selectionDisabled && (!hasDifferences || selected.size > 0);
   const notSet = t("queue.reminderComparisonNotSet");
@@ -104,7 +114,9 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       {comparison && <>
         <p>{t("queue.reminderConfirmSourceRefresh")}</p>
         <p className="sr-only" role="status">
-          {t("queue.reminderComparisonCounts", { different: changedFields.length, selected: selected.size })}
+          {t("queue.reminderComparisonCounts", {
+            different: changedFields.length, unselected: unselectedCount, selected: selected.size,
+          })}
         </p>
         <div className="queue-reminder-comparison-actions queue-reminder-comparison-views" role="group"
           aria-label={t("queue.reminderComparisonView")}>
@@ -113,6 +125,10 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
           </button>
           <button type="button" className="ghost-button" aria-pressed={view === "different"} onClick={() => setView("different")}>
             {t("queue.reminderComparisonDifferentCount", { count: changedFields.length })}
+          </button>
+          <button ref={unselectedViewButton} type="button" className="ghost-button" aria-pressed={view === "unselected"}
+            onClick={() => setView("unselected")}>
+            {t("queue.reminderComparisonUnselectedCount", { count: unselectedCount })}
           </button>
           <button ref={selectedViewButton} type="button" className="ghost-button" aria-pressed={view === "selected"}
             onClick={() => setView("selected")}>
@@ -149,6 +165,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
                   onChange={(event) => {
                     const checked = event.currentTarget.checked;
                     if (!checked && view === "selected") selectedViewButton.current?.focus();
+                    if (checked && view === "unselected") unselectedViewButton.current?.focus();
                     setSelected((current) => {
                       const next = new Set(current);
                       if (checked) next.add(field);
@@ -161,9 +178,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
               <td>{before || (field === "sort" ? t("queue.reminderSortNewest") : notSet)}</td>
               <td>{after || (field === "sort" ? t("queue.reminderSortNewest") : notSet)}</td>
             </tr>)}
-            {visibleRows.length === 0 && <tr><td colSpan={4}>
-              {t(view === "selected" ? "queue.reminderComparisonNoSelection" : "queue.reminderComparisonNoDifferences")}
-            </td></tr>}
+            {visibleRows.length === 0 && <tr><td colSpan={4}>{t(emptyViewMessage)}</td></tr>}
           </tbody>
         </table>
         {!hasDifferences && view === "all" && <p>{t("queue.reminderComparisonNoDifferences")}</p>}
