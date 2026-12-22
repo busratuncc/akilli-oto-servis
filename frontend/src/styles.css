@@ -319,7 +319,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-bulk-reminders { padding-top: 8px; }
 .queue-reminder-result { margin: 0; color: var(--muted); font-size: .86rem; }
 .queue-reminder-history { display: grid; gap: 12px; }
-.queue-reminder-history > h3, .queue-reminder-history > p { margin: 0; }
+.queue-reminder-history > .queue-reminder-result-heading h3, .queue-reminder-history > p { margin: 0; }
 .queue-reminder-history > button, .queue-reminder-result-content > button { justify-self: start; }
 .queue-reminder-results { padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
 .queue-reminder-results > summary { cursor: pointer; }

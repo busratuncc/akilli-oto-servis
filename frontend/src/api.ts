@@ -148,6 +148,13 @@ function stockMovementQuery(filters: StockMovementFilters) {
   return query;
 }
 
+function partReminderHistoryQuery(filters: PartReminderHistoryFilters) {
+  const query = vehicleHistoryQuery(filters.start_date, filters.end_date);
+  if (filters.sender_id) query.set("sender_id", filters.sender_id);
+  if (filters.outcome) query.set("outcome", filters.outcome);
+  return query;
+}
+
 export const api = {
   register: (payload: RegistrationPayload) =>
     request<AuthResponse>("/auth/register", {
@@ -295,11 +302,14 @@ export const api = {
     }),
   workshopQueue: (signal?: AbortSignal) => request<WorkshopQueue>("/workshop-queue", { signal }),
   partReminderBatches: (filters: PartReminderHistoryFilters, before?: string, signal?: AbortSignal) => {
-    const query = vehicleHistoryQuery(filters.start_date, filters.end_date);
-    if (filters.sender_id) query.set("sender_id", filters.sender_id);
-    if (filters.outcome) query.set("outcome", filters.outcome);
+    const query = partReminderHistoryQuery(filters);
     if (before) query.set("before", before);
     return request<PartReminderBatchHistory>(`/workshop-queue/part-reminder-batches?${query}`, { signal, cache: "no-store" });
+  },
+  partReminderHistoryCsvUrl: (filters: PartReminderHistoryFilters, language: "tr" | "en") => {
+    const query = partReminderHistoryQuery(filters);
+    query.set("language", language);
+    return `${API_URL}/workshop-queue/part-reminder-batches/export.csv?${query}`;
   },
   sendPartReminderBatch: (requestId: string, selection: { targets: PartReminderBatchTarget[] } | { retry_of: string }) =>
     request<PartReminderBatch>("/workshop-queue/part-reminder-batches", {

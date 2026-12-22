@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Download } from "lucide-react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
@@ -97,7 +98,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   busy: boolean;
   retry: (id: string) => void;
 }) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const { state } = useLocation();
   const [search, setSearch] = useSearchParams();
   const start_date = search.get("start_date") ?? "";
@@ -164,7 +165,13 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const visibleBatches = refreshing ? (!hasFilters && initialBatch ? [initialBatch] : []) : batches;
 
   return <section className="panel queue-reminder-history" aria-label={t("queue.reminderHistory")} aria-busy={busy || pending}>
-    <h3>{t("queue.reminderHistory")}</h3>
+    <div className="queue-reminder-result-heading">
+      <h3>{t("queue.reminderHistory")}</h3>
+      {!pending && !failed && visibleBatches.length > 0 && <a className="ghost-button"
+        href={api.partReminderHistoryCsvUrl({ start_date, end_date, sender_id, outcome }, language)}>
+        <Download size={16} aria-hidden="true" /> {t("inventory.exportMovements")}
+      </a>}
+    </div>
     <HistoryFilters key={filterKey} filters={{ start_date, end_date, sender_id, outcome }} senders={senders}
       busy={busy || pending} apply={applyFilters} />
     {visibleBatches.map((batch, index) => <ReminderBatch key={batch.id} batch={batch} open={index === 0}

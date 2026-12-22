@@ -1,4 +1,6 @@
+from csv import DictReader
 from datetime import date, datetime, timedelta
+from io import StringIO
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -335,12 +337,15 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     sender = checked(owner.get("/api/auth/me"))["user"]
     colleague_id = checked(colleague.get("/api/auth/me"))["user"]["id"]
     history_url = "/api/workshop-queue/part-reminder-batches"
+    export_url = f"{history_url}/export.csv"
     assert checked(colleague.get(history_url)) == {"batches": [], "next_before": None, "senders": []}
     outsider_job = create_order(colleague, create_vehicle(colleague, "PRIVATE-JOB"), "P0299")
     outsider_target = {"work_order_id": outsider_job["id"], "receipt_id": str(uuid4())}
     _, invite = create_invite(owner, "shop2@example.com", "mechanic")
     checked(colleague.post("/api/team/accept", json=invite))
     assert colleague.get(history_url).status_code == 403
+    assert colleague.get(export_url).status_code == 403
+    assert TestClient(main.app).get(export_url).status_code == 401
     assert colleague.post(history_url, json={"request_id": str(uuid4()), "targets": [outsider_target]}).status_code == 403
     technician = checked(owner.post("/api/technicians", json={"full_name": "Atölye Ustası"}), 201)
     checked(owner.patch(f"/api/technicians/{technician['id']}", json={"notification_user_id": colleague_id}))
@@ -432,6 +437,20 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert filtered(sender_id=sender["id"], outcome="skipped", before=skipped_page["next_before"])["batches"] == [
         {**batch, "can_retry": False},
     ]
+    response = colleague.get(export_url, params={"sender_id": sender["id"], "outcome": "skipped"})
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/csv")
+    assert response.headers["content-disposition"] == 'attachment; filename="toplu-hatirlatma-gecmisi.csv"'
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.content.startswith(b"\xef\xbb\xbf")
+    reader = DictReader(StringIO(response.content.decode("utf-8-sig")))
+    assert reader.fieldnames == ["Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni"]
+    exported = list(reader)
+    assert len(exported) == 14  # Ten newer rows and all four jobs in the older matching batch.
+    assert [row["Sonuç"] for row in exported[-4:]] == ["Gönderildi", "Atlandı", "Atlandı", "Gönderim doğrulanamadı"]
+    assert [row["Atlanma nedeni"] for row in exported[-4:]] == [
+        "", "İş emrine artık erişilemiyor.", "Usta parça bildirimini okudu.", "",
+    ]
+    assert {row["Gönderen"] for row in exported} == {sender["full_name"]}
 
     day = date(2026, 6, 10)
     midnight = scheduling.local_day_start(day)
@@ -443,12 +462,24 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
             (retried, next_day - timedelta(seconds=1)), (latest, next_day),
         ]:
             db.get(models.AuditEvent, UUID(item["id"])).created_at = timestamp
+        saved_batch = db.get(models.AuditEvent, UUID(batch["id"]))
+        saved_batch.event_data = {**saved_batch.event_data, "actor_name": '=Atölye, "Bir"'}
         db.commit()
     assert [item["id"] for item in filtered(start_date=day, end_date=day)["batches"]] == [retried["id"], batch["id"]]
     assert [item["id"] for item in filtered(start_date=day, end_date=day, sender_id=sender["id"], outcome="skipped")["batches"]] == [batch["id"]]
     assert filtered(end_date=day - timedelta(days=1))["batches"][0]["id"] == earliest["id"]
     assert owner.get(history_url, params={"start_date": day, "end_date": day - timedelta(days=1)}).status_code == 422
     assert owner.get(history_url, params={"outcome": "invalid"}).status_code == 422
+    export_filters = {"start_date": day, "end_date": day, "sender_id": sender["id"], "outcome": "skipped"}
+    response = owner.get(export_url, params={**export_filters, "language": "en"})
+    exported = list(DictReader(StringIO(response.content.decode("utf-8-sig"))))
+    assert len(exported) == 4
+    assert exported[0] == {
+        "Sender": '\'=Atölye, "Bir"', "Sent at": "2026-06-10T00:00:00+03:00",
+        "Work order": f"SE-{sent['work_order_id'][:6].upper()}", "Result": "Sent", "Skip reason": "",
+    }
+    assert exported[2]["Skip reason"] == "The mechanic read the parts notification."
+    assert owner.get(export_url, params={**export_filters, "end_date": day - timedelta(days=1)}).status_code == 422
     checked(owner.delete(f"/api/team/members/{colleague_id}"), 204)
     assert filtered(sender_id=colleague_id)["batches"][0]["id"] == retried["id"]
     assert checked(colleague.get(history_url, params={"sender_id": sender["id"]})) == {
@@ -456,3 +487,6 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     }
     assert colleague.get(history_url, params={"before": batch["id"]}).status_code == 404
     assert colleague.post(history_url, json={"request_id": str(uuid4()), "retry_of": batch["id"]}).status_code == 404
+    empty_export = colleague.get(export_url, params=export_filters)
+    assert empty_export.status_code == 200
+    assert list(DictReader(StringIO(empty_export.content.decode("utf-8-sig")))) == []
