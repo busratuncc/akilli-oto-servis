@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 import re
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, field_validator, model_validator
 
 from app.scheduling import DeliveryState, ReminderOverdueReason
 
@@ -446,6 +446,33 @@ PartReminderReadFilter = Literal["read", "unread", "read_late"]
 PartReminderDurationFilter = Literal["shortest", "longest"]
 PartReminderReadUnit = Literal["seconds", "minutes", "hours"]
 PartReminderReadSort = Literal["read_asc", "read_desc"]
+
+
+class PartReminderSavedCriteria(BaseModel):
+    start_date: date | None = None
+    end_date: date | None = None
+    sender_id: uuid.UUID | None = None
+    technician_id: uuid.UUID | None = None
+    outcome: PartReminderResultStatus | None = None
+    read_state: PartReminderReadFilter | None = None
+    read_duration: PartReminderDurationFilter | None = None
+    min_read_seconds: int | None = Field(default=None, ge=0, le=315537897599)
+    max_read_seconds: int | None = Field(default=None, ge=0, le=315537897599)
+    min_read_unit: PartReminderReadUnit | None = None
+    max_read_unit: PartReminderReadUnit | None = None
+    sort: PartReminderReadSort | None = None
+    search: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
+
+
+class PartReminderSavedFilterCreate(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    filters: PartReminderSavedCriteria
+
+
+class PartReminderSavedFilterRead(PartReminderSavedFilterCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
 
 
 class PartReminderBatchResult(PartReminderBatchTarget):

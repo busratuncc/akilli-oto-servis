@@ -212,6 +212,15 @@ export type PartReminderHistoryFilters = {
 export type PartReminderReadUnit = "seconds" | "minutes" | "hours";
 export type PartReminderReportUnits = { minimum: PartReminderReadUnit; maximum: PartReminderReadUnit };
 
+export type PartReminderSavedCriteria = Partial<Omit<PartReminderHistoryFilters, "min_read_seconds" | "max_read_seconds"> & {
+  min_read_seconds: number;
+  max_read_seconds: number;
+  min_read_unit: PartReminderReadUnit;
+  max_read_unit: PartReminderReadUnit;
+}>;
+
+export type PartReminderSavedFilter = { id: string; name: string; filters: PartReminderSavedCriteria };
+
 export type PartReminderBatchHistory = {
   batches: PartReminderBatch[];
   next_before: string | null;

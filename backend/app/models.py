@@ -785,6 +785,19 @@ class PartOrder(Base):
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class PartReminderSavedFilter(Base):
+    __tablename__ = "part_reminder_saved_filters"
+    __table_args__ = (
+        UniqueConstraint("user_id", "owner_id", "name", name="uq_part_reminder_saved_filter_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"))
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    filters: Mapped[dict] = mapped_column(JSON)
+
+
 class PartReadyNotification(Base):
     __tablename__ = "part_ready_notifications"
 

@@ -4,8 +4,9 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { PartReminderBatch, PartReminderBatchHistory, PartReminderHistoryFilters, PartReminderReadUnit, PartReminderSender, PartReminderSummary } from "../types";
+import type { PartReminderBatch, PartReminderBatchHistory, PartReminderHistoryFilters, PartReminderReadUnit, PartReminderSavedCriteria, PartReminderSender, PartReminderSummary } from "../types";
 import { formatDate, formatDateOnly, formatNumber, orderCode } from "../utils";
+import { PartReminderSavedFilters } from "./PartReminderSavedFilters";
 import { PdfDownloadButton } from "./PdfDownloadButton";
 
 const emptyFilters: PartReminderHistoryFilters = {
@@ -343,6 +344,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const [loadedKey, setLoadedKey] = useState("");
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [formVersion, setFormVersion] = useState(0);
   const historyHeading = useRef<HTMLHeadingElement>(null);
   const activeRequest = useRef<AbortController | null>(null);
   const loadedCursors = useRef<(string | undefined)[]>([]);
@@ -456,6 +458,18 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     if (params.toString() !== search.toString()) setSearch(params, { replace: true, state });
   }
 
+  function applySavedFilter({
+    min_read_seconds, max_read_seconds, min_read_unit, max_read_unit, ...criteria
+  }: PartReminderSavedCriteria) {
+    setFormVersion((version) => version + 1);
+    const minimum = min_read_seconds?.toString() ?? "";
+    const maximum = max_read_seconds?.toString() ?? "";
+    applyFilters({ ...emptyFilters, ...criteria, min_read_seconds: minimum, max_read_seconds: maximum }, {
+      min_read_seconds: readBoundFromUrl(minimum, min_read_unit ?? null),
+      max_read_seconds: readBoundFromUrl(maximum, max_read_unit ?? null),
+    });
+  }
+
   const refreshing = loadedKey !== requestKey;
   const pending = loading || refreshing;
   const visibleBatches = refreshing ? (!hasFilters && initialBatch ? [initialBatch] : []) : batches;
@@ -470,13 +484,15 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
         <PdfDownloadButton pdfPath={(locale) => api.partReminderHistoryPdfPath(filters, locale, reportUnits)} />
       </div>}
     </div>
+    <PartReminderSavedFilters filters={filters} units={reportUnits} busy={busy}
+      canSave={hasFilters && !pending && !failed} apply={applySavedFilter} />
     <AppliedHistoryFilters filters={filters} readBounds={readBounds} senders={senders} technicians={technicians} busy={busy}
       clear={() => {
         historyHeading.current?.focus();
         applyFilters(emptyFilters, emptyReadBounds);
       }}
       remove={(field) => applyFilters({ ...filters, [field]: "" })} />
-    <HistoryFilters key={JSON.stringify([filterKey, minReadUnit, maxReadUnit])} filters={filters} readBounds={readBounds}
+    <HistoryFilters key={JSON.stringify([filterKey, minReadUnit, maxReadUnit, formVersion])} filters={filters} readBounds={readBounds}
       senders={senders} technicians={technicians}
       busy={busy || pending} apply={applyFilters} />
     {summary && <section className="queue-reminder-summary-panel" aria-label={t("queue.reminderSummary")}>

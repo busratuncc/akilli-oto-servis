@@ -18,7 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
-from sqlalchemy import BigInteger, JSON, String, and_, case, extract, func, literal, or_, select, text, true, update
+from sqlalchemy import BigInteger, JSON, String, and_, case, delete, extract, func, literal, or_, select, text, true, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased, load_only, selectinload
 from sqlalchemy.sql import ColumnElement
@@ -2715,6 +2715,69 @@ def list_part_reminder_batches(
         if before is None else None,
         duration_filter_options=duration_options if before is None else None,
     )
+
+
+PART_REMINDER_SAVED_FILTER_PATH = f"{settings.api_prefix}/workshop-queue/part-reminder-batches/saved-filters"
+
+
+@app.get(
+    PART_REMINDER_SAVED_FILTER_PATH, response_model=list[schemas.PartReminderSavedFilterRead],
+    response_model_exclude_none=True,
+)
+def list_part_reminder_saved_filters(request: Request, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    saved_filter = models.PartReminderSavedFilter
+    return db.scalars(select(saved_filter).where(
+        saved_filter.user_id == request.state.user.id, saved_filter.owner_id == request.state.owner_id,
+    ).order_by(saved_filter.name, saved_filter.id)).all()
+
+
+@app.post(
+    PART_REMINDER_SAVED_FILTER_PATH, status_code=201, response_model=schemas.PartReminderSavedFilterRead,
+    response_model_exclude_none=True,
+)
+def create_part_reminder_saved_filter(
+    payload: schemas.PartReminderSavedFilterCreate, request: Request, db: Session = Depends(get_db),
+):
+    criteria = payload.filters
+    read_date_range(criteria.start_date, criteria.end_date)
+    read_part_reminder_duration_range(
+        criteria.min_read_seconds, criteria.max_read_seconds,
+        criteria.min_read_unit or "seconds", criteria.max_read_unit or "seconds",
+    )
+    filters = criteria.model_dump(mode="json", exclude_none=True, exclude={"min_read_unit", "max_read_unit"})
+    if not criteria.search:
+        filters.pop("search", None)
+    if not filters:
+        raise HTTPException(status_code=422, detail="Önce bir filtre uygulayın")
+    if criteria.min_read_seconds is not None and criteria.min_read_unit:
+        filters["min_read_unit"] = criteria.min_read_unit
+    if criteria.max_read_seconds is not None and criteria.max_read_unit:
+        filters["max_read_unit"] = criteria.max_read_unit
+
+    saved_filter = models.PartReminderSavedFilter(
+        user_id=request.state.user.id, owner_id=request.state.owner_id, name=payload.name, filters=filters,
+    )
+    db.add(saved_filter)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Bu adla kayıtlı bir filtre var") from exc
+    return saved_filter
+
+
+@app.delete(PART_REMINDER_SAVED_FILTER_PATH + "/{filter_id}", status_code=204)
+def delete_part_reminder_saved_filter(filter_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    saved_filter = models.PartReminderSavedFilter
+    result = db.execute(delete(saved_filter).where(
+        saved_filter.id == filter_id,
+        saved_filter.user_id == request.state.user.id,
+        saved_filter.owner_id == request.state.owner_id,
+    ))
+    if result.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
+    db.commit()
 
 
 def part_reminder_export_filters(

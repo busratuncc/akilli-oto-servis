@@ -55,6 +55,7 @@ import type {
   PartReminderBatchTarget,
   PartReminderHistoryFilters,
   PartReminderReportUnits,
+  PartReminderSavedFilter,
   CardPaymentStartResult,
   CardChallenge,
   CardChallengeVerifyResult,
@@ -81,6 +82,7 @@ import type {
 } from "./types";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "/api";
+const PART_REMINDER_SAVED_FILTERS_PATH = "/workshop-queue/part-reminder-batches/saved-filters";
 
 export class ApiError extends Error {
   constructor(message: string, public status: number, public detail?: unknown) {
@@ -149,7 +151,7 @@ function stockMovementQuery(filters: StockMovementFilters) {
   return query;
 }
 
-function partReminderHistoryQuery(filters: PartReminderHistoryFilters) {
+function partReminderHistoryQuery(filters: PartReminderHistoryFilters, units?: PartReminderReportUnits) {
   const query = vehicleHistoryQuery(filters.start_date, filters.end_date);
   if (filters.sender_id) query.set("sender_id", filters.sender_id);
   if (filters.technician_id) query.set("technician_id", filters.technician_id);
@@ -158,6 +160,8 @@ function partReminderHistoryQuery(filters: PartReminderHistoryFilters) {
   if (filters.read_duration) query.set("read_duration", filters.read_duration);
   if (filters.min_read_seconds) query.set("min_read_seconds", filters.min_read_seconds);
   if (filters.max_read_seconds) query.set("max_read_seconds", filters.max_read_seconds);
+  if (filters.min_read_seconds && units && units.minimum !== "seconds") query.set("min_read_unit", units.minimum);
+  if (filters.max_read_seconds && units && units.maximum !== "seconds") query.set("max_read_unit", units.maximum);
   if (filters.sort) query.set("sort", filters.sort);
   if (filters.search) query.set("search", filters.search);
   return query;
@@ -166,9 +170,7 @@ function partReminderHistoryQuery(filters: PartReminderHistoryFilters) {
 function partReminderReportPath(
   filters: PartReminderHistoryFilters, language: "tr" | "en", format: "csv" | "pdf", units?: PartReminderReportUnits,
 ) {
-  const query = partReminderHistoryQuery(filters);
-  if (filters.min_read_seconds && units && units.minimum !== "seconds") query.set("min_read_unit", units.minimum);
-  if (filters.max_read_seconds && units && units.maximum !== "seconds") query.set("max_read_unit", units.maximum);
+  const query = partReminderHistoryQuery(filters, units);
   query.set("language", language);
   return `/workshop-queue/part-reminder-batches/export.${format}?${query}`;
 }
@@ -331,6 +333,15 @@ export const api = {
     `${API_URL}${partReminderReportPath(filters, language, "csv", units)}`,
   partReminderHistoryPdfPath: (filters: PartReminderHistoryFilters, language: "tr" | "en", units?: PartReminderReportUnits) =>
     partReminderReportPath(filters, language, "pdf", units),
+  partReminderSavedFilters: (signal: AbortSignal) =>
+    request<PartReminderSavedFilter[]>(PART_REMINDER_SAVED_FILTERS_PATH, { signal, cache: "no-store" }),
+  savePartReminderFilter: (name: string, filters: PartReminderHistoryFilters, units: PartReminderReportUnits) =>
+    request<PartReminderSavedFilter>(PART_REMINDER_SAVED_FILTERS_PATH, {
+      method: "POST",
+      body: JSON.stringify({ name, filters: Object.fromEntries(partReminderHistoryQuery(filters, units)) }),
+    }),
+  deletePartReminderSavedFilter: (id: string) =>
+    request<void>(`${PART_REMINDER_SAVED_FILTERS_PATH}/${id}`, { method: "DELETE" }),
   sendPartReminderBatch: (requestId: string, selection: { targets: PartReminderBatchTarget[] } | { retry_of: string }) =>
     request<PartReminderBatch>("/workshop-queue/part-reminder-batches", {
       method: "POST", body: JSON.stringify({ request_id: requestId, ...selection }),

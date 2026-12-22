@@ -1,0 +1,55 @@
+from test_team_and_photos import checked, create_invite
+from test_work_order_review import clients  # noqa: F401
+
+
+PATH = "/api/workshop-queue/part-reminder-batches/saved-filters"
+
+
+def test_saved_reminder_filters_are_personal_and_scoped_to_the_active_workshop(clients):
+    owner, advisor = clients
+    assert checked(owner.get(PATH)) == []
+    criteria = {
+        "start_date": "2026-12-19", "end_date": "2026-12-20",
+        "outcome": "sent", "read_state": "read_late", "read_duration": "shortest",
+        "min_read_seconds": 3600, "min_read_unit": "hours",
+        "max_read_seconds": 7200, "max_read_unit": "minutes",
+        "sort": "read_desc", "search": "  ARAÇ-01  ",
+    }
+    saved = checked(owner.post(PATH, json={"name": "  Geç okunanlar  ", "filters": criteria}), 201)
+    assert saved["name"] == "Geç okunanlar"
+    assert saved["filters"] == {**criteria, "search": "ARAÇ-01"}
+    assert checked(owner.get(PATH)) == [saved]
+    assert owner.post(PATH, json={"name": saved["name"], "filters": {"search": "ARAC-02"}}).status_code == 409
+
+    own = checked(advisor.post(PATH, json={"name": saved["name"], "filters": {"min_read_seconds": 0}}), 201)
+    assert own["filters"] == {"min_read_seconds": 0}
+    assert checked(advisor.get(PATH)) == [own]
+    assert advisor.delete(f"{PATH}/{saved['id']}").status_code == 404
+
+    _, invite = create_invite(owner, "shop2@example.com", "advisor")
+    checked(advisor.post("/api/team/accept", json=invite))
+    assert checked(advisor.get(PATH)) == []
+    assert advisor.delete(f"{PATH}/{own['id']}").status_code == 404
+    assert advisor.delete(f"{PATH}/{saved['id']}").status_code == 404
+    shared_workshop = checked(advisor.post(PATH, json={"name": saved["name"], "filters": {"outcome": "skipped"}}), 201)
+    assert checked(advisor.get(PATH)) == [shared_workshop]
+    assert checked(owner.get(PATH)) == [saved]
+    assert advisor.delete(f"{PATH}/{shared_workshop['id']}").status_code == 204
+    assert checked(advisor.get(PATH)) == []
+    assert owner.delete(f"{PATH}/{saved['id']}").status_code == 204
+    assert checked(owner.get(PATH)) == []
+
+
+def test_saved_reminder_filters_reject_invalid_names_and_criteria(clients):
+    owner, _ = clients
+    for criteria in (
+        {}, {"search": "  "}, {"max_read_unit": "hours"}, {"outcome": "other"},
+        {"start_date": "2026-12-20", "end_date": "2026-12-19"},
+        {"min_read_seconds": 2, "max_read_seconds": 1},
+        {"min_read_seconds": -1}, {"max_read_seconds": 315537897600},
+        {"technician_id": "invalid-id"},
+    ):
+        assert owner.post(PATH, json={"name": "Test", "filters": criteria}).status_code == 422
+    for name in (" ", "a" * 81):
+        assert owner.post(PATH, json={"name": name, "filters": {"search": "ARAC-01"}}).status_code == 422
+    assert checked(owner.get(PATH)) == []
