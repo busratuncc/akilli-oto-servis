@@ -15,6 +15,8 @@ const groups = ["all", "estimate", "parts", "payment", "pickup", "delivered", "w
 type Group = typeof groups[number];
 const waitingNotificationStates = ["pending", "renotify"] as const;
 type NotificationFilter = "all" | typeof waitingNotificationStates[number];
+const partNotificationFilters = ["all", "read", "unread"] as const;
+type PartNotificationFilter = typeof partNotificationFilters[number];
 
 const actionGroup: Record<WorkshopAction, Exclude<Group, "all">> = {
   send_estimate: "estimate",
@@ -68,7 +70,9 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
   const [affectedOnly, setAffectedOnly] = useState(false);
   const [technician, setTechnician] = useState("");
   const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>("all");
+  const [partNotificationFilter, setPartNotificationFilter] = useState<PartNotificationFilter>("all");
   const technicianFilterId = useId();
+  const partNotificationFilterId = useId();
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [confirmation, setConfirmation] = useState<string | null>(null);
@@ -132,6 +136,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
   const view = useMemo(() => {
     const counts: Record<Group, number> = { all: 0, estimate: 0, parts: 0, payment: 0, pickup: 0, delivered: 0, workshop: 0 };
     const notificationCounts = { pending: 0, renotify: 0 };
+    const partNotificationCounts = { read: 0, unread: 0 };
     const rows = [];
     let overdueCount = 0;
     let affectedCount = 0;
@@ -163,18 +168,24 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
       if (affectedParts.length > 0) affectedCount++;
       if (affectedOnly && affectedParts.length === 0) continue;
       const notificationState = order.customer_notification_state;
-      if (category !== "delivered" && (notificationState === "pending" || notificationState === "renotify")) {
+      const partNotificationState = order.part_notification?.state;
+      const matchesCustomerNotification = notificationFilter === "all" || notificationFilter === notificationState;
+      const matchesPartNotification = partNotificationFilter === "all" || partNotificationFilter === partNotificationState;
+      if (matchesPartNotification && category !== "delivered" && (notificationState === "pending" || notificationState === "renotify")) {
         notificationCounts[notificationState]++;
       }
-      if (notificationFilter === "all" || notificationFilter === notificationState) {
+      if (matchesCustomerNotification && (partNotificationState === "read" || partNotificationState === "unread")) {
+        partNotificationCounts[partNotificationState]++;
+      }
+      if (matchesCustomerNotification && matchesPartNotification) {
         rows.push({ order, next: nextLink(order) });
       }
     }
     return {
-      counts, rows, overdueCount, affectedCount, notificationCounts,
+      counts, rows, overdueCount, affectedCount, notificationCounts, partNotificationCounts,
       technicians: [...technicians].sort(([, a], [, b]) => a.localeCompare(b, locale)),
     };
-  }, [queue, query, group, overdueOnly, affectedOnly, language, technician, notificationFilter, t]);
+  }, [queue, query, group, overdueOnly, affectedOnly, language, technician, notificationFilter, partNotificationFilter, t]);
 
   return <div className="page-stack">
     <section className="page-title-row">
@@ -230,6 +241,16 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
           {t(`customerNotification.queue.${item}`)} <span>{view.notificationCounts[item]}</span>
         </button>)}
       </div>}
+      <div className="queue-notification-filters" role="group" aria-labelledby={partNotificationFilterId}>
+        <p className="queue-filter-title" id={partNotificationFilterId}>{t("queue.partNotificationFilters")}</p>
+        <div className="queue-filters">
+          {partNotificationFilters.map((item) => <button key={item} type="button" className="ghost-button"
+            aria-pressed={partNotificationFilter === item} onClick={() => setPartNotificationFilter(item)}>
+            {t(`queue.partNotificationFilter.${item}`)}
+            {item !== "all" && <span aria-live="polite">{formatNumber(view.partNotificationCounts[item], language)}</span>}
+          </button>)}
+        </div>
+      </div>
       {view.rows.length > 0 ? <ul className="queue-list">
         {view.rows.map(({ order, next }) => <li className={`queue-row${order.delivery_state === "overdue" ? " queue-row-overdue" : ""}`} key={order.work_order_id}>
           <div className="queue-vehicle">

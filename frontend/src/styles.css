@@ -288,6 +288,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-filters button span { padding: 2px 6px; border-radius: 6px; background: var(--border); }
 .queue-notification-filters { padding-top: 10px; border-top: 1px solid var(--border); }
 .queue-notification-filters button { max-width: 100%; }
+.queue-filter-title { margin: 0 0 8px; font-size: .82rem; font-weight: 700; }
 .queue-search { gap: 8px 18px; }
 .queue-search > label:first-child { flex: 1 1 240px; max-width: 415px; }
 .queue-technician-filter { display: grid; gap: 6px; flex: 0 1 200px; min-width: 0; }
