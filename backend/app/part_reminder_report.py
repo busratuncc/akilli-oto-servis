@@ -38,6 +38,8 @@ SUMMARY_LABELS = {
     "sent": ("Gönderilen", "Sent"),
     "skipped": ("Atlanan", "Skipped"),
     "failed": ("Gönderimi doğrulanamayan", "Delivery unconfirmed"),
+    "read": READ_STATES["read"],
+    "unread": READ_STATES["unread"],
 }
 SKIP_REASONS = {
     "part_reminder_cooldown": ("Son hatırlatmanın üzerinden 5 dakika geçmedi.", "The last reminder was sent less than 5 minutes ago."),
@@ -50,7 +52,7 @@ SKIP_REASONS = {
 }
 
 
-ReportRow = tuple[str, str, str, schemas.PartReminderResultStatus, str, str, str, str]
+ReportRow = tuple[str, str, str, schemas.PartReminderResultStatus, str, str, schemas.PartReminderReadState, str]
 ResultKey = tuple[UUID, UUID, UUID]
 
 
@@ -60,6 +62,10 @@ def report_timestamp(value: str) -> str:
 
 def result_label(status: schemas.PartReminderResultStatus, language: schemas.Language) -> str:
     return RESULTS[status][0 if language == "tr" else 1]
+
+
+def read_state_label(status: schemas.PartReminderReadState, language: schemas.Language) -> str:
+    return READ_STATES[status][0 if language == "tr" else 1]
 
 
 def summary_counts(counts: Mapping[str, int], language: schemas.Language) -> list[tuple[str, int]]:
@@ -177,7 +183,7 @@ def report_rows(
             yield (
                 batch.event_data["actor_name"], sent_at, f"SE-{item['work_order_id'][:6].upper()}",
                 item["status"], reason, item.get("technician_name") or ("Belirtilmemiş" if language == "tr" else "Not recorded"),
-                READ_STATES[read["read_state"]][locale], read_time,
+                read["read_state"], read_time,
             )
 
 
@@ -215,14 +221,15 @@ def render_pdf(
     if dates:
         story.append(paragraph(dates, meta))
     counts = Counter(entry[3] for entry in entries)
+    counts.update(entry[6] for entry in entries)
     summary = Table(
         [[paragraph(f"{label} {count}", summary_body) for label, count in summary_counts(counts, language)]],
-        colWidths=[width / 3] * 3, hAlign="LEFT",
+        colWidths=[(width - 172) / 4, (width - 172) / 4, 172, (width - 172) / 4, (width - 172) / 4], hAlign="LEFT",
     )
     summary.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), PALE),
         ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
-        ("LINEAFTER", (0, 0), (1, 0), 0.5, BORDER),
+        ("LINEAFTER", (0, 0), (-2, 0), 0.5, BORDER),
         ("TOPPADDING", (0, 0), (-1, -1), 8),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
     ]))
@@ -233,7 +240,8 @@ def render_pdf(
         for sender, sent_at, order_code, result, reason, technician, read_status, read_at in entries:
             display_time = report_timestamp(sent_at)
             read_time = report_timestamp(read_at)
-            values = (sender, display_time, order_code, result_label(result, language), reason, technician, read_status, read_time)
+            values = (sender, display_time, order_code, result_label(result, language), reason, technician,
+                      read_state_label(read_status, language), read_time)
             table_rows.append([paragraph(value, timestamp if index in (1, 7) else body) for index, value in enumerate(values)])
         table = LongTable(
             table_rows, colWidths=[97, 94, 76, 94, width - 606, 91, 63, 91], repeatRows=1, hAlign="LEFT",

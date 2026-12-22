@@ -478,6 +478,8 @@ class PartReminderSummary(BaseModel):
     sent: int = 0
     skipped: int = 0
     failed: int = 0
+    read: int = 0
+    unread: int = 0
 
 
 class PartReminderBatchHistory(BaseModel):

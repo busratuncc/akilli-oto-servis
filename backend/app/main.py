@@ -18,7 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
-from sqlalchemy import JSON, String, and_, func, literal, or_, select, text, true, update
+from sqlalchemy import JSON, String, and_, case, func, literal, or_, select, text, true, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased, load_only, selectinload
 from sqlalchemy.sql import ColumnElement
@@ -2433,12 +2433,23 @@ def part_reminder_history_summary(
     batches = query.with_only_columns(models.AuditEvent.id, models.AuditEvent.event_data).order_by(None).subquery()
     results = part_reminder_result_rows(db, batches.c.event_data)
     result_status = part_reminder_result_field(db, results.c.value, "status")
-    totals = select(result_status, func.count()).select_from(batches.join(results, true())).group_by(result_status)
+    # Count every matching work-order result once for delivery and once for its read state.
+    read_status = literal(read_state) if read_state else case(
+        (part_reminder_read_matches(db, batches.c.id, results.c.value, owner_id, "unread"), "unread"),
+        (part_reminder_read_matches(db, batches.c.id, results.c.value, owner_id, "read"), "read"),
+    )
+    totals = select(result_status, read_status, func.count()).select_from(
+        batches.join(results, true()),
+    ).group_by(text("1, 2"))
     totals = totals.where(*part_reminder_result_filters(
         db, batches.c.id, results.c.value, owner_id, search, technician_id, read_state,
     ))
-    counts = db.execute(totals)
-    return schemas.PartReminderSummary(**{status: count for status, count in counts})
+    counts: Counter[str] = Counter()
+    for status, read, count in db.execute(totals):
+        counts[status] += count
+        if read:
+            counts[read] += count
+    return schemas.PartReminderSummary(**counts)
 
 
 @app.get(f"{settings.api_prefix}/workshop-queue/part-reminder-batches", response_model=schemas.PartReminderBatchHistory)
@@ -2500,13 +2511,14 @@ def export_part_reminder_batches(
             for page in batches.partitions():
                 output.seek(0)
                 output.truncate(0)
-                for actor, sent_at, order_code, result, reason, technician, read_label, read_at in part_reminder_report.report_rows(
+                for actor, sent_at, order_code, result, reason, technician, receipt_state, read_at in part_reminder_report.report_rows(
                     db, owner_id, page, language, search, technician_id, read_state,
                 ):
                     counts[result] += 1
+                    counts[receipt_state] += 1
                     writer.writerow([
                         csv_cell(actor), sent_at, order_code, part_reminder_report.result_label(result, language),
-                        csv_cell(reason), csv_cell(technician), read_label, read_at,
+                        csv_cell(reason), csv_cell(technician), part_reminder_report.read_state_label(receipt_state, language), read_at,
                     ])
                 yield output.getvalue()
         output.seek(0)
