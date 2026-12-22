@@ -98,6 +98,9 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       <h3 id={titleId}>{t("queue.reminderComparisonTitle")}</h3>
       {comparison && <>
         <p>{t("queue.reminderConfirmSourceRefresh")}</p>
+        <p className="queue-reminder-comparison-counts" role="status">
+          {t("queue.reminderComparisonCounts", { different: changedFields.length, selected: selected.size })}
+        </p>
         {hasDifferences && <div className="queue-reminder-comparison-actions">
           <button type="button" className="ghost-button"
             disabled={selectionDisabled || changedFields.every((field) => selected.has(field))}
