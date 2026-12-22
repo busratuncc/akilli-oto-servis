@@ -164,6 +164,7 @@ export type WorkshopPartReminder = PartNotificationReminder & { can_remind_at: s
 export type PartReminderBatchTarget = { work_order_id: string; receipt_id: string };
 
 export type PartReminderResultStatus = "sent" | "skipped" | "failed";
+export type PartReminderSummary = Record<PartReminderResultStatus, number>;
 
 export type PartReminderBatchResult = PartReminderBatchTarget & {
   vehicle_code: string | null;
@@ -194,6 +195,7 @@ export type PartReminderBatchHistory = {
   batches: PartReminderBatch[];
   next_before: string | null;
   senders: PartReminderSender[];
+  summary: PartReminderSummary | null;
 };
 
 export type PartNotificationStatus = {

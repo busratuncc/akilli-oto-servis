@@ -1,4 +1,4 @@
-from csv import DictReader
+from csv import DictReader, reader as csv_reader
 from datetime import date, datetime, timedelta
 from io import StringIO
 from urllib.parse import parse_qs, urlsplit
@@ -339,7 +339,11 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     history_url = "/api/workshop-queue/part-reminder-batches"
     export_url = f"{history_url}/export.csv"
     pdf_url = f"{history_url}/export.pdf"
-    assert checked(colleague.get(history_url)) == {"batches": [], "next_before": None, "senders": []}
+    empty_summary = {"sent": 0, "skipped": 0, "failed": 0}
+    mixed_summary = {"sent": 1, "skipped": 2, "failed": 1}
+    assert checked(colleague.get(history_url)) == {
+        "batches": [], "next_before": None, "senders": [], "summary": empty_summary,
+    }
     outsider_job = create_order(colleague, create_vehicle(colleague, "PRIVATE-JOB"), "P0299")
     outsider_target = {"work_order_id": outsider_job["id"], "receipt_id": str(uuid4())}
     _, invite = create_invite(owner, "shop2@example.com", "mechanic")
@@ -394,6 +398,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert checked(owner.post(history_url, json=payload), 201) == batch
     assert checked(owner.get(history_url)) == {
         "batches": [batch], "next_before": None, "senders": [{"id": sender["id"], "name": sender["full_name"]}],
+        "summary": mixed_summary,
     }
 
     def reminder_history(target):
@@ -422,7 +427,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     page = checked(colleague.get(history_url))
     assert len(page["batches"]) == 10 and page["next_before"] == page["batches"][-1]["id"]
     assert checked(colleague.get(history_url, params={"before": page["next_before"]})) == {
-        "batches": [retried, {**batch, "can_retry": False}], "next_before": None, "senders": [],
+        "batches": [retried, {**batch, "can_retry": False}], "next_before": None, "senders": [], "summary": None,
     }
 
     def filtered(**params):
@@ -437,6 +442,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert filtered(sender_id=colleague_id, outcome="skipped")["batches"] == []
     skipped_page = filtered(sender_id=sender["id"], outcome="skipped")
     assert len(skipped_page["batches"]) == 10
+    assert skipped_page["summary"] == {"sent": 1, "skipped": 12, "failed": 1}
     assert filtered(sender_id=sender["id"], outcome="skipped", before=skipped_page["next_before"])["batches"] == [
         {**batch, "can_retry": False},
     ]
@@ -445,7 +451,8 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert response.headers["content-disposition"] == 'attachment; filename="toplu-hatirlatma-gecmisi.csv"'
     assert response.headers["cache-control"] == "private, no-store"
     assert response.content.startswith(b"\xef\xbb\xbf")
-    reader = DictReader(StringIO(response.content.decode("utf-8-sig")))
+    details, summary = response.content.decode("utf-8-sig").split("\r\n\r\n", 1)
+    reader = DictReader(StringIO(details))
     assert reader.fieldnames == ["Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni"]
     exported = list(reader)
     assert len(exported) == 14  # Ten newer rows and all four jobs in the older matching batch.
@@ -454,6 +461,12 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         "", "İş emrine artık erişilemiyor.", "Usta parça bildirimini okudu.", "",
     ]
     assert {row["Gönderen"] for row in exported} == {sender["full_name"]}
+    assert list(csv_reader(StringIO(summary))) == [
+        ["Gönderim özeti", "Adet", "", "", ""],
+        ["Gönderilen", "1", "", "", ""],
+        ["Atlanan", "12", "", "", ""],
+        ["Gönderimi doğrulanamayan", "1", "", "", ""],
+    ]
 
     day = date(2026, 6, 10)
     midnight = scheduling.local_day_start(day)
@@ -474,20 +487,30 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert owner.get(history_url, params={"start_date": day, "end_date": day - timedelta(days=1)}).status_code == 422
     assert owner.get(history_url, params={"outcome": "invalid"}).status_code == 422
     export_filters = {"start_date": day, "end_date": day, "sender_id": sender["id"], "outcome": "skipped"}
+    assert filtered(**export_filters)["summary"] == mixed_summary
+    assert filtered(start_date=day, end_date=day)["summary"] == {"sent": 2, "skipped": 2, "failed": 1}
     response = owner.get(export_url, params={**export_filters, "language": "en"})
-    exported = list(DictReader(StringIO(response.content.decode("utf-8-sig"))))
+    details, summary = response.content.decode("utf-8-sig").split("\r\n\r\n", 1)
+    exported = list(DictReader(StringIO(details)))
     assert len(exported) == 4
     assert exported[0] == {
         "Sender": '\'=Atölye, "Bir"', "Sent at": "2026-06-10T00:00:00+03:00",
         "Work order": f"SE-{sent['work_order_id'][:6].upper()}", "Result": "Sent", "Skip reason": "",
     }
     assert exported[2]["Skip reason"] == "The mechanic read the parts notification."
+    assert list(csv_reader(StringIO(summary))) == [
+        ["Delivery summary", "Count", "", "", ""],
+        ["Sent", "1", "", "", ""],
+        ["Skipped", "2", "", "", ""],
+        ["Delivery unconfirmed", "1", "", "", ""],
+    ]
     assert owner.get(export_url, params={**export_filters, "end_date": day - timedelta(days=1)}).status_code == 422
     report = "\n".join(pdf_pages(colleague.get(pdf_url, params={**export_filters, "language": "en"}), "toplu-hatirlatma-gecmisi"))
     for value in (
         "Bulk reminder history", "Sender", "Sent at", "Work order", "Result", "Skip reason",
         '=Atölye, "Bir"', "2026-06-10 00:00:00", "Sent", "Skipped", "Delivery unconfirmed",
         "The mechanic read the parts notification.", "The work order is no longer accessible.",
+        "Delivery summary", "Sent 1", "Skipped 2", "Delivery unconfirmed 1",
     ):
         assert value in report
     matching_orders = {f"SE-{target['work_order_id'][:6].upper()}" for target in targets}
@@ -497,15 +520,18 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     checked(owner.delete(f"/api/team/members/{colleague_id}"), 204)
     assert filtered(sender_id=colleague_id)["batches"][0]["id"] == retried["id"]
     assert checked(colleague.get(history_url, params={"sender_id": sender["id"]})) == {
-        "batches": [], "next_before": None, "senders": [],
+        "batches": [], "next_before": None, "senders": [], "summary": empty_summary,
     }
     assert colleague.get(history_url, params={"before": batch["id"]}).status_code == 404
     assert colleague.post(history_url, json={"request_id": str(uuid4()), "retry_of": batch["id"]}).status_code == 404
     empty_export = colleague.get(export_url, params=export_filters)
     assert empty_export.status_code == 200
-    assert list(DictReader(StringIO(empty_export.content.decode("utf-8-sig")))) == []
+    details, summary = empty_export.content.decode("utf-8-sig").split("\r\n\r\n", 1)
+    assert list(DictReader(StringIO(details))) == []
+    assert [row[1] for row in list(csv_reader(StringIO(summary)))[1:]] == ["0", "0", "0"]
     empty_pdf = "\n".join(pdf_pages(colleague.get(pdf_url, params=export_filters), "toplu-hatirlatma-gecmisi"))
     assert "Bu filtrelere uyan toplu hatırlatma yok." in empty_pdf
+    assert all(value in empty_pdf for value in ("Gönderilen 0", "Atlanan 0", "Gönderimi doğrulanamayan 0"))
     assert all(code not in empty_pdf for code in matching_orders)
 
 
@@ -540,6 +566,7 @@ def test_bulk_part_reminder_pdf_includes_all_pages_with_repeated_headers(clients
         assert f"Sayfa {page_number}" in page
     report = "\n".join(pages)
     assert "60 iş emri sonucu" in report
+    assert all(value in pages[0] for value in ("Gönderim özeti", "Gönderilen 0", "Atlanan 60", "Gönderimi doğrulanamayan 0"))
     assert "Ayşe Gül Öztürk & Çağrı Şahin" in report
     assert "Sorumlu ustanın aktif bildirim hesabı yok." in report
     assert all(report.count(code) == 1 for code in order_codes)

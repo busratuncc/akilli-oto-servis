@@ -4,12 +4,17 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { PartReminderBatch, PartReminderHistoryFilters, PartReminderSender } from "../types";
-import { formatDate, orderCode } from "../utils";
+import type { PartReminderBatch, PartReminderHistoryFilters, PartReminderSender, PartReminderSummary } from "../types";
+import { formatDate, formatNumber, orderCode } from "../utils";
 import { PdfDownloadButton } from "./PdfDownloadButton";
 
 const emptyFilters: PartReminderHistoryFilters = { start_date: "", end_date: "", sender_id: "", outcome: "" };
 const outcomes = ["sent", "skipped", "failed"] as const;
+const summaryLabels = {
+  sent: "queue.reminderSummary.sent",
+  skipped: "queue.reminderSummary.skipped",
+  failed: "queue.reminderSummary.failed",
+} as const;
 
 function HistoryFilters({ filters, senders, busy, apply }: {
   filters: PartReminderHistoryFilters;
@@ -112,6 +117,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const hasFilters = !!(start_date || end_date || sender_id || outcome);
   const [batches, setBatches] = useState<PartReminderBatch[]>([]);
   const [senders, setSenders] = useState<PartReminderSender[]>([]);
+  const [summary, setSummary] = useState<PartReminderSummary | null>(null);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
   const [loading, setLoading] = useState(true);
@@ -129,13 +135,17 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
       const page = await api.partReminderBatches({ start_date, end_date, sender_id, outcome }, before, signal);
       if (signal.aborted) return;
       setBatches((current) => before ? [...current, ...page.batches] : page.batches);
-      if (!before) setSenders(page.senders);
+      if (!before) {
+        setSenders(page.senders);
+        setSummary(page.summary);
+      }
       setNextBefore(page.next_before);
     } catch {
       if (!signal.aborted) {
         if (!before) {
           setBatches(!hasFilters && initialBatch ? [initialBatch] : []);
           setNextBefore(null);
+          setSummary(null);
         }
         setFailed(true);
       }
@@ -178,6 +188,15 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     </div>
     <HistoryFilters key={filterKey} filters={filters} senders={senders}
       busy={busy || pending} apply={applyFilters} />
+    {!refreshing && summary && <section className="queue-reminder-summary-panel" aria-label={t("queue.reminderSummary")}>
+      <h4>{t("queue.reminderSummary")}</h4>
+      <dl>
+        {outcomes.map((status) => <div key={status}>
+          <dt>{t(summaryLabels[status])}</dt>
+          <dd>{formatNumber(summary[status], language)}</dd>
+        </div>)}
+      </dl>
+    </section>}
     {visibleBatches.map((batch, index) => <ReminderBatch key={batch.id} batch={batch} open={index === 0}
       busy={busy || pending} retry={retry} />)}
     {pending && <p role="status">{t("common.loading")}</p>}

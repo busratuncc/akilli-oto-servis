@@ -464,10 +464,17 @@ class PartReminderSender(BaseModel):
     name: str
 
 
+class PartReminderSummary(BaseModel):
+    sent: int = 0
+    skipped: int = 0
+    failed: int = 0
+
+
 class PartReminderBatchHistory(BaseModel):
     batches: list[PartReminderBatchRead]
     next_before: uuid.UUID | None = None
     senders: list[PartReminderSender]
+    summary: PartReminderSummary | None = None
 
 
 class PartNotificationStatus(BaseModel):

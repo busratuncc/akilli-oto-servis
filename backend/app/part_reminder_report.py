@@ -1,10 +1,11 @@
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping
 from io import BytesIO
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.platypus import LongTable, SimpleDocTemplate, Spacer, TableStyle
+from reportlab.platypus import LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app import models, scheduling, schemas
 from app.date_range import DateRange
@@ -21,6 +22,12 @@ RESULTS = {
     "skipped": ("Atlandı", "Skipped"),
     "failed": ("Gönderim doğrulanamadı", "Delivery unconfirmed"),
 }
+SUMMARY_TITLE = {"tr": "Gönderim özeti", "en": "Delivery summary"}
+SUMMARY_LABELS = {
+    "sent": ("Gönderilen", "Sent"),
+    "skipped": ("Atlanan", "Skipped"),
+    "failed": ("Gönderimi doğrulanamayan", "Delivery unconfirmed"),
+}
 SKIP_REASONS = {
     "part_reminder_cooldown": ("Son hatırlatmanın üzerinden 5 dakika geçmedi.", "The last reminder was sent less than 5 minutes ago."),
     "part_reminder_read": ("Usta parça bildirimini okudu.", "The mechanic read the parts notification."),
@@ -32,7 +39,19 @@ SKIP_REASONS = {
 }
 
 
-def report_rows(batches: Iterable[models.AuditEvent], language: schemas.Language):
+ReportRow = tuple[str, str, str, schemas.PartReminderResultStatus, str]
+
+
+def result_label(status: schemas.PartReminderResultStatus, language: schemas.Language) -> str:
+    return RESULTS[status][0 if language == "tr" else 1]
+
+
+def summary_counts(counts: Mapping[str, int], language: schemas.Language) -> list[tuple[str, int]]:
+    locale = 0 if language == "tr" else 1
+    return [(labels[locale], counts.get(status, 0)) for status, labels in SUMMARY_LABELS.items()]
+
+
+def report_rows(batches: Iterable[models.AuditEvent], language: schemas.Language) -> Iterator[ReportRow]:
     locale = 0 if language == "tr" else 1
     for batch in batches:
         sent_at = schemas.to_utc(batch.created_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
@@ -41,12 +60,12 @@ def report_rows(batches: Iterable[models.AuditEvent], language: schemas.Language
             reason = SKIP_REASONS.get(code, (code, code))[locale] if item["status"] == "skipped" else ""
             yield (
                 batch.event_data["actor_name"], sent_at, f"SE-{item['work_order_id'][:6].upper()}",
-                RESULTS[item["status"]][locale], reason,
+                item["status"], reason,
             )
 
 
 def render_pdf(
-    entries: list[tuple[str, str, str, str, str]], workshop: str, date_range: DateRange, language: schemas.Language,
+    entries: list[ReportRow], workshop: str, date_range: DateRange, language: schemas.Language,
 ) -> bytes:
     prepare_fonts()
     tr = language == "tr"
@@ -62,6 +81,9 @@ def render_pdf(
     caption = ParagraphStyle("reminderCaption", parent=body, fontName=BOLD, textColor=ACCENT, spaceAfter=4)
     heading = ParagraphStyle("reminderTitle", parent=body, fontName=BOLD, fontSize=23, leading=29, spaceAfter=6)
     meta = ParagraphStyle("reminderMeta", parent=body, textColor=MUTED, spaceAfter=3)
+    summary_heading = ParagraphStyle("reminderSummaryHeading", parent=body, fontName=BOLD, spaceAfter=4, keepWithNext=True)
+    summary_body = ParagraphStyle("reminderSummaryBody", parent=body, fontName=BOLD)
+    width = page_size[0] - 2 * MARGIN - 12
     story = [
         paragraph(workshop, caption),
         paragraph(title, heading),
@@ -74,14 +96,25 @@ def render_pdf(
     )
     if dates:
         story.append(paragraph(dates, meta))
-    story.append(Spacer(1, 12))
+    counts = Counter(entry[3] for entry in entries)
+    summary = Table(
+        [[paragraph(f"{label} {count}", summary_body) for label, count in summary_counts(counts, language)]],
+        colWidths=[width / 3] * 3, hAlign="LEFT",
+    )
+    summary.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), PALE),
+        ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+        ("LINEAFTER", (0, 0), (1, 0), 0.5, BORDER),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+    ]))
+    story.extend([Spacer(1, 8), paragraph(SUMMARY_TITLE[language], summary_heading), summary, Spacer(1, 12)])
 
     if entries:
-        width = page_size[0] - 2 * MARGIN - 12
         table_rows = [[paragraph(label, header) for label in HEADERS[language]]]
         for sender, sent_at, order_code, result, reason in entries:
             display_time = f"{sent_at[:10]} {sent_at[11:19]}"
-            table_rows.append([paragraph(value, body) for value in (sender, display_time, order_code, result, reason)])
+            table_rows.append([paragraph(value, body) for value in (sender, display_time, order_code, result_label(result, language), reason)])
         table = LongTable(
             table_rows, colWidths=[192, 120, 76, 120, width - 508], repeatRows=1, hAlign="LEFT",
         )

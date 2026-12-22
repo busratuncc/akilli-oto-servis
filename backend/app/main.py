@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import uuid
+from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -17,7 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
-from sqlalchemy import JSON, String, and_, func, or_, select, text, update
+from sqlalchemy import JSON, String, and_, func, or_, select, text, true, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased, load_only, selectinload
 from sqlalchemy.sql import ColumnElement
@@ -2325,14 +2326,26 @@ def filtered_part_reminder_batches(
         query = query.where(event.actor_id == sender_id)
     if outcome is not None:
         # Inspect the stored result rows so batches recorded before the filters also match.
-        if db.get_bind().dialect.name == "sqlite":
-            results = func.json_each(event.event_data, "$.results").table_valued("value")
-            result_status = func.json_extract(results.c.value, "$.status")
-        else:
-            results = func.json_array_elements(event.event_data["results"]).table_valued("value")
-            result_status = results.c.value.cast(JSON)["status"].as_string()
+        results, result_status = part_reminder_result_rows(db, event.event_data)
         query = query.where(select(1).select_from(results).where(result_status == outcome).exists())
     return query
+
+
+def part_reminder_result_rows(db: Session, event_data):
+    if db.get_bind().dialect.name == "sqlite":
+        results = func.json_each(event_data, "$.results").table_valued("value")
+        return results, func.json_extract(results.c.value, "$.status")
+    results = func.json_array_elements(event_data["results"]).table_valued("value")
+    return results, results.c.value.cast(JSON)["status"].as_string()
+
+
+def part_reminder_history_summary(db: Session, query) -> schemas.PartReminderSummary:
+    batches = query.with_only_columns(models.AuditEvent.event_data).order_by(None).subquery()
+    results, result_status = part_reminder_result_rows(db, batches.c.event_data)
+    counts = db.execute(
+        select(result_status, func.count()).select_from(batches.join(results, true())).group_by(result_status),
+    )
+    return schemas.PartReminderSummary(**{status: count for status, count in counts})
 
 
 @app.get(f"{settings.api_prefix}/workshop-queue/part-reminder-batches", response_model=schemas.PartReminderBatchHistory)
@@ -2344,9 +2357,8 @@ def list_part_reminder_batches(
     response.headers["Cache-Control"] = "private, no-store"
     owner_id = request.state.owner_id
     event = models.AuditEvent
-    query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome).add_columns(
-        part_reminder_batch_has_retry(owner_id),
-    )
+    filtered = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome)
+    query = filtered.add_columns(part_reminder_batch_has_retry(owner_id))
     if before is not None:
         cursor = db.scalar(part_reminder_batch_events(owner_id).where(event.id == before))
         if cursor is None:
@@ -2361,6 +2373,7 @@ def list_part_reminder_batches(
         batches=[part_reminder_batch_read(batch, has_retry) for batch, has_retry in rows[:page_size]],
         next_before=rows[page_size - 1][0].id if len(rows) > page_size else None,
         senders=part_reminder_batch_senders(db, owner_id) if before is None else [],
+        summary=part_reminder_history_summary(db, filtered) if before is None else None,
     )
 
 
@@ -2375,6 +2388,7 @@ def export_part_reminder_batches(
         output = io.StringIO(newline="")
         writer = csv.writer(output)
         writer.writerow(part_reminder_report.HEADERS[language])
+        counts: Counter[str] = Counter()
         with SessionLocal() as db:
             query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome)
             batches = db.scalars(query.execution_options(yield_per=100))
@@ -2382,10 +2396,19 @@ def export_part_reminder_batches(
             for page in batches.partitions():
                 output.seek(0)
                 output.truncate(0)
-                writer.writerows(
-                    (csv_cell(value) for value in row) for row in part_reminder_report.report_rows(page, language)
-                )
+                for actor, sent_at, order_code, result, reason in part_reminder_report.report_rows(page, language):
+                    counts[result] += 1
+                    writer.writerow([
+                        csv_cell(actor), sent_at, order_code, part_reminder_report.result_label(result, language), csv_cell(reason),
+                    ])
                 yield output.getvalue()
+        output.seek(0)
+        output.truncate(0)
+        writer.writerow([])
+        writer.writerow([part_reminder_report.SUMMARY_TITLE[language], "Adet" if language == "tr" else "Count", "", "", ""])
+        for label, count in part_reminder_report.summary_counts(counts, language):
+            writer.writerow([label, count, "", "", ""])
+        yield output.getvalue()
 
     return StreamingResponse(rows(), media_type="text/csv", headers={
         "Content-Disposition": 'attachment; filename="toplu-hatirlatma-gecmisi.csv"',
