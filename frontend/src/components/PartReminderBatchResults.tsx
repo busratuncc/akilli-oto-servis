@@ -178,13 +178,14 @@ function HistoryFilters({ filters, readBounds, senders, technicians, busy, apply
   </form>;
 }
 
-function AppliedHistoryFilters({ filters, readBounds, senders, technicians, busy, remove }: {
+function AppliedHistoryFilters({ filters, readBounds, senders, technicians, busy, remove, clear }: {
   filters: PartReminderHistoryFilters;
   readBounds: ReadBounds;
   senders: PartReminderSender[];
   technicians: PartReminderSender[];
   busy: boolean;
   remove: (field: keyof PartReminderHistoryFilters) => void;
+  clear: () => void;
 }) {
   const { language, t } = useI18n();
   const headingId = useId();
@@ -213,7 +214,12 @@ function AppliedHistoryFilters({ filters, readBounds, senders, technicians, busy
   if (!active.length) return null;
 
   return <section className="queue-reminder-applied-filters" aria-labelledby={headingId}>
-    <h4 id={headingId} tabIndex={-1}>{t("queue.reminderAppliedFilters")}</h4>
+    <div className="queue-reminder-result-heading">
+      <h4 id={headingId} tabIndex={-1}>{t("queue.reminderAppliedFilters")}</h4>
+      <button type="button" className="ghost-button" disabled={busy} onClick={clear}>
+        {t("queue.reminderClearAllFilters")}
+      </button>
+    </div>
     <ul>
       {active.map(([field, label, value], index) => <li key={field}>
         <button type="button" className="ghost-button" disabled={busy}
@@ -337,6 +343,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const [loadedKey, setLoadedKey] = useState("");
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const historyHeading = useRef<HTMLHeadingElement>(null);
   const activeRequest = useRef<AbortController | null>(null);
   const loadedCursors = useRef<(string | undefined)[]>([]);
 
@@ -455,7 +462,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
 
   return <section className="panel queue-reminder-history" aria-label={t("queue.reminderHistory")} aria-busy={busy || pending}>
     <div className="queue-reminder-result-heading">
-      <h3 tabIndex={-1}>{t("queue.reminderHistory")}</h3>
+      <h3 ref={historyHeading} tabIndex={-1}>{t("queue.reminderHistory")}</h3>
       {!pending && !failed && (visibleBatches.length > 0 || hasFilters) && <div className="stock-history-export">
         <a className="ghost-button" href={api.partReminderHistoryCsvUrl(filters, language, reportUnits)}>
           <Download size={16} aria-hidden="true" /> {t("inventory.exportMovements")}
@@ -464,6 +471,10 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
       </div>}
     </div>
     <AppliedHistoryFilters filters={filters} readBounds={readBounds} senders={senders} technicians={technicians} busy={busy}
+      clear={() => {
+        historyHeading.current?.focus();
+        applyFilters(emptyFilters, emptyReadBounds);
+      }}
       remove={(field) => applyFilters({ ...filters, [field]: "" })} />
     <HistoryFilters key={JSON.stringify([filterKey, minReadUnit, maxReadUnit])} filters={filters} readBounds={readBounds}
       senders={senders} technicians={technicians}
