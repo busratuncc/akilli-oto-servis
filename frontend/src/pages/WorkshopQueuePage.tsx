@@ -6,6 +6,7 @@ import { api, ApiError } from "../api";
 import { AffectedPartOrders } from "../components/AffectedPartOrders";
 import { DeliveryDelayWhatsApp } from "../components/DeliveryDelayWhatsApp";
 import { PartNotificationReminderButton, UNREAD_REMINDER_WARNING_AGE_MS } from "../components/PartNotificationReminderButton";
+import { PartReminderBatchResults, type ReminderBatchResult, type ReminderBatchTarget } from "../components/PartReminderBatchResults";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 import { sendToMobilePanel } from "../mobilePanel";
@@ -19,7 +20,10 @@ const waitingNotificationStates = ["pending", "renotify"] as const;
 type NotificationFilter = "all" | typeof waitingNotificationStates[number];
 const partNotificationFilters = ["all", "read", "unread", "remindedUnread", "overdueReminder"] as const;
 type PartNotificationFilter = typeof partNotificationFilters[number];
-type ReminderBatchResult = { sent: number; skipped: number; failed: number };
+const reminderSkipReasons = new Set([
+  "part_reminder_closed", "part_reminder_changed", "part_reminder_read",
+  "part_reminder_no_recipient", "part_reminder_cooldown", "part_reminder_not_overdue",
+]);
 
 const actionGroup: Record<WorkshopAction, Exclude<Group, "all">> = {
   send_estimate: "estimate",
@@ -89,7 +93,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
   const [receiptError, setReceiptError] = useState("");
   const [selectedReminders, setSelectedReminders] = useState(new Set<string>());
   const [sendingReminders, setSendingReminders] = useState(false);
-  const [reminderBatchResult, setReminderBatchResult] = useState<ReminderBatchResult | null>(null);
+  const [reminderBatchResults, setReminderBatchResults] = useState<ReminderBatchResult[]>([]);
   const reminderRequestIds = useRef(new Map<string, string>());
   const inFlight = useRef(false);
   const requestVersion = useRef(0);
@@ -155,7 +159,6 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
     setAffectedOnly(false);
     setNotificationFilter("all");
     setSelectedReminders(new Set());
-    setReminderBatchResult(null);
     setPartNotificationFilter("overdueReminder");
   }
 
@@ -247,7 +250,9 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
 
   const overdueRemindersSelected = partNotificationFilter === "overdueReminder"
     ? view.rows.flatMap(({ order, receiptId }) => {
-      return receiptId && selectedReminders.has(receiptId) ? [{ orderId: order.work_order_id, receiptId }] : [];
+      return receiptId && selectedReminders.has(receiptId) ? [{
+        orderId: order.work_order_id, receiptId, vehicleCode: order.vehicle_code, vehicleDescription: order.vehicle_description,
+      }] : [];
     })
     : [];
 
@@ -260,35 +265,41 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
     });
   }
 
-  async function sendSelectedReminders() {
-    if (inFlight.current || loading || !overdueRemindersSelected.length) return;
+  async function sendSelectedReminders(targets: ReminderBatchTarget[], retry = false) {
+    if (inFlight.current || loading || !targets.length) return;
     inFlight.current = true;
     setSendingReminders(true);
-    setReminderBatchResult(null);
-    const result: ReminderBatchResult = { sent: 0, skipped: 0, failed: 0 };
-    const failedReceipts = new Set<string>();
+    if (!retry) setReminderBatchResults([]);
+    const results: ReminderBatchResult[] = [];
     try {
-      for (let offset = 0; offset < overdueRemindersSelected.length; offset += 4) {
-        await Promise.all(overdueRemindersSelected.slice(offset, offset + 4).map(async ({ orderId, receiptId }) => {
+      for (let offset = 0; offset < targets.length; offset += 4) {
+        const batch = await Promise.all(targets.slice(offset, offset + 4).map(async (target): Promise<ReminderBatchResult> => {
+          const { orderId, receiptId } = target;
           try {
             const requestId = reminderRequestIds.current.get(receiptId) ?? newClientRequestId();
             reminderRequestIds.current.set(receiptId, requestId);
             await api.remindPartNotification(orderId, receiptId, requestId, true);
             reminderRequestIds.current.delete(receiptId);
-            result.sent++;
+            return { ...target, status: "sent" };
           } catch (error) {
-            if (error instanceof ApiError && [404, 409, 429].includes(error.status)) {
+            if (error instanceof ApiError && [401, 403, 404, 409, 429].includes(error.status)) {
               reminderRequestIds.current.delete(receiptId);
-              result.skipped++;
-            } else {
-              failedReceipts.add(receiptId);
-              result.failed++;
+              const detail = error.detail;
+              if (detail && typeof detail === "object" && "code" in detail && typeof detail.code === "string"
+                && reminderSkipReasons.has(detail.code)) {
+                return { ...target, status: "skipped", reason: detail.code };
+              }
+              const reason = error.status === 404 ? "notFound" : [401, 403].includes(error.status) ? "access" : "changed";
+              return { ...target, status: "skipped", reason };
             }
+            return { ...target, status: "failed", reason: "unconfirmed" };
           }
         }));
+        results.push(...batch);
       }
-      setSelectedReminders(failedReceipts);
-      setReminderBatchResult(result);
+      setSelectedReminders(new Set());
+      const byReceipt = new Map(results.map((result) => [result.receiptId, result]));
+      setReminderBatchResults((previous) => retry ? previous.map((result) => byReceipt.get(result.receiptId) ?? result) : results);
       await load();
     } finally {
       inFlight.current = false;
@@ -364,7 +375,6 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
             aria-pressed={partNotificationFilter === item} disabled={sendingReminders} onClick={() => {
               if (partNotificationFilter === item) return;
               setSelectedReminders(new Set());
-              setReminderBatchResult(null);
               setPartNotificationFilter(item);
             }}>
             {t(`queue.partNotificationFilter.${item}`)}
@@ -374,17 +384,14 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
       </div>
       {partNotificationFilter === "overdueReminder" && <>
         {view.rows.length > 0 && <div className="queue-filters queue-bulk-reminders">
-          <button type="button" className="secondary-button" onClick={() => void sendSelectedReminders()}
+          <button type="button" className="secondary-button" onClick={() => void sendSelectedReminders(overdueRemindersSelected)}
             disabled={loading || receiving || sendingReminders || overdueRemindersSelected.length === 0}>
             <Bell size={16} aria-hidden="true" /> {t(sendingReminders ? "common.saving" : "queue.sendSelectedReminders")}
             <span>{formatNumber(overdueRemindersSelected.length, language)}</span>
           </button>
         </div>}
-        {reminderBatchResult && <p className="queue-reminder-result" role="status">
-          {t("queue.remindersSentCount", { count: reminderBatchResult.sent })}
-          {reminderBatchResult.skipped > 0 && ` · ${t("queue.remindersSkippedCount", { count: reminderBatchResult.skipped })}`}
-          {reminderBatchResult.failed > 0 && ` · ${t("queue.remindersFailedCount", { count: reminderBatchResult.failed })}`}
-        </p>}
+        {reminderBatchResults.length > 0 && <PartReminderBatchResults results={reminderBatchResults}
+          busy={sendingReminders || loading || receiving} retry={(targets) => void sendSelectedReminders(targets, true)} />}
       </>}
       {view.rows.length > 0 ? <ul className="queue-list">
         {view.rows.map(({ order, next, receiptId }) => <li className={`queue-row${order.delivery_state === "overdue" ? " queue-row-overdue" : ""}`} key={order.work_order_id}>

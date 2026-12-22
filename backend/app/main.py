@@ -2233,18 +2233,21 @@ def remind_part_ready_notification(
     if existing := db.scalar(match):
         return workshop_part_reminder(existing)
     notice = models.PartReadyNotification
-    unread = db.scalar(select(notice.receipt_id).where(
+    current_notice = db.execute(select(notice.is_current, notice.read_at).where(
         notice.work_order_id == job.id, notice.receipt_id == receipt_id,
-        notice.is_current.is_(True), notice.read_at.is_(None),
-    ).with_for_update())
-    if unread is None or job.delivered_at or job.status in {"completed", "cancelled"}:
-        raise HTTPException(status_code=409, detail="Bu iş emrinde hatırlatılabilecek okunmamış parça bildirimi kalmadı")
+    ).with_for_update()).one_or_none()
+    if job.delivered_at or job.status in {"completed", "cancelled"}:
+        raise HTTPException(status_code=409, detail={"code": "part_reminder_closed", "message": "İş emri kapandı"})
+    if current_notice is None or not current_notice.is_current:
+        raise HTTPException(status_code=409, detail={"code": "part_reminder_changed", "message": "Parça bildirimi artık güncel değil"})
+    if current_notice.read_at is not None:
+        raise HTTPException(status_code=409, detail={"code": "part_reminder_read", "message": "Parça bildirimi zaten okundu"})
     technician = models.Technician
     recipient_id = db.scalar(select(technician.notification_user_id).where(
         technician.id == job.technician_id, technician.owner_id == owner_id, part_notification_recipient(owner_id),
     ))
     if recipient_id is None:
-        raise HTTPException(status_code=409, detail="Sorumlu ustanın aktif bir bildirim hesabı yok")
+        raise HTTPException(status_code=409, detail={"code": "part_reminder_no_recipient", "message": "Sorumlu ustanın aktif bir bildirim hesabı yok"})
     now = datetime.now(timezone.utc)
     latest = db.scalar(reminders.order_by(event.created_at.desc(), event.id.desc()).limit(1))
     if latest is not None:
@@ -2258,7 +2261,9 @@ def remind_part_ready_notification(
                 headers={"Retry-After": str(retry_after)},
             )
     if payload.overdue_only and (latest is None or schemas.to_utc(latest.created_at) + PART_NOTIFICATION_OVERDUE_AGE > now):
-        raise HTTPException(status_code=409, detail="Son hatırlatmanın üzerinden henüz bir saat geçmedi")
+        raise HTTPException(status_code=409, detail={
+            "code": "part_reminder_not_overdue", "message": "Son hatırlatmanın üzerinden henüz bir saat geçmedi",
+        })
     auth.add_audit_event(
         db, owner_id, PART_NOTIFICATION_REMINDER_EVENT, entity_type="work_order", entity_id=job.id,
         event_data={

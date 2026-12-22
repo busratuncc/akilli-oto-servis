@@ -268,7 +268,7 @@ def test_part_notification_reminders_preserve_sender_and_do_not_duplicate_inbox(
     url = f"{history_url}/{purchase['id']}/reminders"
     request = {"request_id": str(uuid4())}
     assert colleague.post(url, json=request).status_code == 404
-    assert owner.post(url, json=request).status_code == 409
+    assert checked(owner.post(url, json=request), 409)["detail"]["code"] == "part_reminder_no_recipient"
 
     _, invite = create_invite(owner, "shop2@example.com", "mechanic")
     checked(colleague.post("/api/team/accept", json=invite))
@@ -277,7 +277,7 @@ def test_part_notification_reminders_preserve_sender_and_do_not_duplicate_inbox(
     assert checked(colleague.get(inbox))[0]["reminded_at"] is None
     assert colleague.post(url, json=request).status_code == 403
     overdue_request = {"request_id": str(uuid4()), "overdue_only": True}
-    assert owner.post(url, json=overdue_request).status_code == 409
+    assert checked(owner.post(url, json=overdue_request), 409)["detail"]["code"] == "part_reminder_not_overdue"
     first = checked(owner.post(url, json=request), 201)
     assert first["actor_name"] == owner_profile["full_name"]
     interval = main.PART_NOTIFICATION_REMINDER_INTERVAL
@@ -285,6 +285,7 @@ def test_part_notification_reminders_preserve_sender_and_do_not_duplicate_inbox(
     assert checked(owner.post(url, json=request), 201) == first
     blocked = owner.post(url, json={"request_id": str(uuid4())})
     assert blocked.status_code == 429 and 0 < int(blocked.headers["Retry-After"]) <= 300
+    assert blocked.json()["detail"]["code"] == "part_reminder_cooldown"
     assert blocked.json()["detail"]["last_reminder"] == first
     assert owner.post(url, json=overdue_request).status_code == 429
     assert checked(owner.get("/api/workshop-queue"))["orders"][0]["last_part_reminder"] == first
@@ -320,8 +321,9 @@ def test_part_notification_reminders_preserve_sender_and_do_not_duplicate_inbox(
     checked(owner.patch(f"{inbox}/{purchase['id']}/read"), 204)
     assert checked(owner.get("/api/workshop-queue"))["orders"][0]["last_part_reminder"] == advisor
     assert checked(owner.get(inbox)) == []
-    assert owner.post(url, json={"request_id": str(uuid4())}).status_code == 409
+    assert checked(owner.post(url, json={"request_id": str(uuid4())}), 409)["detail"]["code"] == "part_reminder_read"
     assert checked(owner.post(url, json=request), 201)["id"] == first["id"]
     checked(owner.post(f"{path}/part-orders", json=data), 201)
+    assert checked(owner.post(url, json={"request_id": str(uuid4())}), 409)["detail"]["code"] == "part_reminder_changed"
     [prior] = checked(colleague.get(history_url))
     assert prior["state"] == "read" and {row["id"] for row in prior["reminders"]} == {advisor["id"], second["id"], first["id"]}
