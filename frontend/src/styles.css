@@ -322,10 +322,13 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-history > .queue-reminder-result-heading h3, .queue-reminder-history > p { margin: 0; }
 .queue-reminder-history > button, .queue-reminder-result-content > button { justify-self: start; }
 .queue-reminder-summary-panel h4 { margin: 0 0 8px; }
-.queue-reminder-summary-panel dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; margin: 0; }
-.queue-reminder-summary-panel dl > div { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
-.queue-reminder-summary-panel dt { color: var(--muted); font-size: .85rem; }
-.queue-reminder-summary-panel dd { margin: 3px 0 0; font-size: 1.25rem; font-weight: 800; }
+.queue-reminder-summary-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; }
+.queue-reminder-summary-cards button { display: grid; align-content: space-between; gap: 3px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: inherit; text-align: start; }
+.queue-reminder-summary-cards button:hover:not(:disabled), .queue-reminder-summary-cards button[aria-pressed="true"] { border-color: var(--orange); }
+.queue-reminder-summary-cards button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--orange); }
+.queue-reminder-summary-cards button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.queue-reminder-summary-cards span { color: var(--muted); font-size: .85rem; }
+.queue-reminder-summary-cards strong { font-size: 1.25rem; font-weight: 800; }
 .queue-reminder-results { padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
 .queue-reminder-results > summary { cursor: pointer; }
 .queue-reminder-results > summary::before { content: "▸"; }

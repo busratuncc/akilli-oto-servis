@@ -188,14 +188,15 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     </div>
     <HistoryFilters key={filterKey} filters={filters} senders={senders}
       busy={busy || pending} apply={applyFilters} />
-    {!refreshing && summary && <section className="queue-reminder-summary-panel" aria-label={t("queue.reminderSummary")}>
+    {summary && <section className="queue-reminder-summary-panel" aria-label={t("queue.reminderSummary")}>
       <h4>{t("queue.reminderSummary")}</h4>
-      <dl>
-        {outcomes.map((status) => <div key={status}>
-          <dt>{t(summaryLabels[status])}</dt>
-          <dd>{formatNumber(summary[status], language)}</dd>
-        </div>)}
-      </dl>
+      <div className="queue-reminder-summary-cards">
+        {outcomes.map((status) => <button key={status} type="button" aria-pressed={outcome === status}
+          disabled={busy} onClick={() => applyFilters({ ...filters, outcome: outcome === status ? "" : status })}>
+          <span>{t(summaryLabels[status])}</span>
+          <strong>{refreshing ? "—" : formatNumber(summary[status], language)}</strong>
+        </button>)}
+      </div>
     </section>}
     {visibleBatches.map((batch, index) => <ReminderBatch key={batch.id} batch={batch} open={index === 0}
       busy={busy || pending} retry={retry} />)}
