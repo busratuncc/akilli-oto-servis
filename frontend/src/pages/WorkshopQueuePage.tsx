@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, CalendarClock, ListTodo, PackageCheck, RefreshCw, UserRound } from "lucide-react";
+import { ArrowUpRight, CalendarClock, ListTodo, PackageCheck, RefreshCw, TriangleAlert, UserRound } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 
 import { api } from "../api";
 import { AffectedPartOrders } from "../components/AffectedPartOrders";
 import { DeliveryDelayWhatsApp } from "../components/DeliveryDelayWhatsApp";
-import { PartNotificationReminderButton } from "../components/PartNotificationReminderButton";
+import { PartNotificationReminderButton, UNREAD_REMINDER_WARNING_AGE_MS } from "../components/PartNotificationReminderButton";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 import { sendToMobilePanel } from "../mobilePanel";
@@ -16,7 +16,7 @@ const groups = ["all", "estimate", "parts", "payment", "pickup", "delivered", "w
 type Group = typeof groups[number];
 const waitingNotificationStates = ["pending", "renotify"] as const;
 type NotificationFilter = "all" | typeof waitingNotificationStates[number];
-const partNotificationFilters = ["all", "read", "unread", "remindedUnread"] as const;
+const partNotificationFilters = ["all", "read", "unread", "remindedUnread", "overdueReminder"] as const;
 type PartNotificationFilter = typeof partNotificationFilters[number];
 
 const actionGroup: Record<WorkshopAction, Exclude<Group, "all">> = {
@@ -60,11 +60,17 @@ function reasonKey(order: WorkshopQueueItem) {
   return `queue.action.${order.action}`;
 }
 
+function unreadReminderDeadline(order: WorkshopQueueItem) {
+  if (order.part_notification?.state !== "unread" || !order.last_part_reminder) return undefined;
+  return Date.parse(order.last_part_reminder.reminded_at) + UNREAD_REMINDER_WARNING_AGE_MS;
+}
+
 export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Promise<void>; notify: (message: string) => void }) {
   const { language, t } = useI18n();
   const { state } = useLocation();
   const updatedOrderId = typeof state?.updatedDeliveryOrderId === "string" ? state.updatedDeliveryOrderId : "";
   const [queue, setQueue] = useState<WorkshopQueue | null>(null);
+  const [now, setNow] = useState(Date.now);
   const [group, setGroup] = useState<Group>("all");
   const [query, setQuery] = useState(() => updatedOrderId ? orderCode(updatedOrderId) : "");
   const [overdueOnly, setOverdueOnly] = useState(false);
@@ -92,6 +98,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
       const result = await api.workshopQueue(signal);
       if (!signal?.aborted && version === requestVersion.current) {
         setQueue(result);
+        setNow(Date.now());
         setFailed(false);
       }
     } catch {
@@ -116,6 +123,34 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
     };
   }, [load]);
 
+  const reminderSummary = useMemo(() => {
+    let total = 0;
+    let nextDeadline = Infinity;
+    for (const order of queue?.orders ?? []) {
+      const deadline = unreadReminderDeadline(order);
+      if (deadline === undefined) continue;
+      if (deadline <= now) total++;
+      else if (deadline < nextDeadline) nextDeadline = deadline;
+    }
+    return { total, nextDeadline };
+  }, [queue, now]);
+
+  useEffect(() => {
+    if (!Number.isFinite(reminderSummary.nextDeadline)) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, reminderSummary.nextDeadline - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [reminderSummary.nextDeadline, now]);
+
+  function showOverdueReminders() {
+    setGroup("all");
+    setQuery("");
+    setTechnician("");
+    setOverdueOnly(false);
+    setAffectedOnly(false);
+    setNotificationFilter("all");
+    setPartNotificationFilter("overdueReminder");
+  }
+
   async function receivePart(orderId: string, part: PendingPartOrder) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -137,7 +172,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
   const view = useMemo(() => {
     const counts: Record<Group, number> = { all: 0, estimate: 0, parts: 0, payment: 0, pickup: 0, delivered: 0, workshop: 0 };
     const notificationCounts = { pending: 0, renotify: 0 };
-    const partNotificationCounts = { read: 0, unread: 0, remindedUnread: 0 };
+    const partNotificationCounts = { read: 0, unread: 0, remindedUnread: 0, overdueReminder: 0 };
     const rows = [];
     let overdueCount = 0;
     let affectedCount = 0;
@@ -170,22 +205,26 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
       if (affectedOnly && affectedParts.length === 0) continue;
       const notificationState = order.customer_notification_state;
       const partNotificationState = order.part_notification?.state;
-      const remindedUnread = partNotificationState === "unread" && Boolean(order.last_part_reminder);
+      const reminderDeadline = unreadReminderDeadline(order);
+      const remindedUnread = reminderDeadline !== undefined;
+      const overdueReminder = remindedUnread && reminderDeadline <= now;
       const matchesCustomerNotification = notificationFilter === "all" || notificationFilter === notificationState;
       const matchesPartNotification = partNotificationFilter === "all" || partNotificationFilter === partNotificationState
-        || (partNotificationFilter === "remindedUnread" && remindedUnread);
+        || (partNotificationFilter === "remindedUnread" && remindedUnread)
+        || (partNotificationFilter === "overdueReminder" && overdueReminder);
       if (matchesPartNotification && category !== "delivered" && (notificationState === "pending" || notificationState === "renotify")) {
         notificationCounts[notificationState]++;
       }
       if (matchesCustomerNotification && (partNotificationState === "read" || partNotificationState === "unread")) {
         partNotificationCounts[partNotificationState]++;
         if (remindedUnread) partNotificationCounts.remindedUnread++;
+        if (overdueReminder) partNotificationCounts.overdueReminder++;
       }
       if (matchesCustomerNotification && matchesPartNotification) {
         rows.push({ order, next: nextLink(order) });
       }
     }
-    if (partNotificationFilter === "remindedUnread") {
+    if (partNotificationFilter === "remindedUnread" || partNotificationFilter === "overdueReminder") {
       rows.sort((a, b) => {
         const first = a.order.last_part_reminder;
         const second = b.order.last_part_reminder;
@@ -196,14 +235,21 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
       counts, rows, overdueCount, affectedCount, notificationCounts, partNotificationCounts,
       technicians: [...technicians].sort(([, a], [, b]) => a.localeCompare(b, locale)),
     };
-  }, [queue, query, group, overdueOnly, affectedOnly, language, technician, notificationFilter, partNotificationFilter, t]);
+  }, [queue, query, group, overdueOnly, affectedOnly, language, technician, notificationFilter, partNotificationFilter, now, t]);
 
   return <div className="page-stack">
     <section className="page-title-row">
       <div><h2>{t("queue.title")}</h2><p>{t("queue.help")}</p></div>
-      <button type="button" className="ghost-button" onClick={() => void load()} disabled={loading || receiving}>
-        <RefreshCw size={17} className={loading ? "spin" : undefined} /> {t("common.refresh")}
-      </button>
+      <div className="queue-filters">
+        {queue && <button type="button" className={reminderSummary.total ? "secondary-button queue-reminder-summary" : "ghost-button"}
+          onClick={showOverdueReminders}>
+          <TriangleAlert size={17} aria-hidden="true" /> {t("queue.overdueReminderSummary")}
+          <span aria-live="polite">{formatNumber(reminderSummary.total, language)}</span>
+        </button>}
+        <button type="button" className="ghost-button" onClick={() => void load()} disabled={loading || receiving}>
+          <RefreshCw size={17} className={loading ? "spin" : undefined} /> {t("common.refresh")}
+        </button>
+      </div>
     </section>
     {failed && <p className="inline-warning" role="alert">{t(queue ? "queue.stale" : "queue.loadError")}</p>}
     {receiptError && <p className="inline-warning" role="alert">{receiptError}</p>}
@@ -320,7 +366,8 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
               {(order.part_notification.state === "unread" || order.last_part_reminder) && <PartNotificationReminderButton
                 key={order.part_notification.receipt_id} orderId={order.work_order_id}
                 receiptId={order.part_notification.receipt_id} lastReminder={order.last_part_reminder}
-                canSend={order.part_notification.state === "unread"} showWaitWarning={partNotificationFilter === "remindedUnread"}
+                canSend={order.part_notification.state === "unread"}
+                showWaitWarning={partNotificationFilter === "remindedUnread" || partNotificationFilter === "overdueReminder"}
                 onChanged={load} notify={notify} />}
             </div>}
           </div>

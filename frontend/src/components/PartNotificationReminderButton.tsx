@@ -7,6 +7,8 @@ import type { WorkshopPartReminder } from "../types";
 import { formatDate } from "../utils";
 import { newClientRequestId } from "../workOrderDraft";
 
+export const UNREAD_REMINDER_WARNING_AGE_MS = 60 * 60_000;
+
 function formatReminderAge(minutes: number, language: "tr" | "en") {
   const formatter = new Intl.RelativeTimeFormat(language, { numeric: "always" });
   if (minutes >= 1440) return formatter.format(-Math.floor(minutes / 1440), "day");
@@ -82,7 +84,7 @@ export function PartNotificationReminderButton({ orderId, receiptId, lastReminde
       <time dateTime={latest.reminded_at}>{formatDate(latest.reminded_at, language, "Europe/Istanbul")}</time>
       {" · "}<span>{elapsedMinutes === 0 ? t("partsReady.justNow") : formatReminderAge(elapsedMinutes, language)}</span>
     </small>}
-    {showWaitWarning && canSend && latest && elapsedMinutes >= 60 && <span className="queue-notification-state queue-part-wait-warning">
+    {showWaitWarning && canSend && latest && now - remindedAt >= UNREAD_REMINDER_WARNING_AGE_MS && <span className="queue-notification-state queue-part-wait-warning">
       <TriangleAlert size={14} aria-hidden="true" /> {t("partsReady.unreadHourWarning")}
     </span>}
     {waiting && latest && <small>{t("partsReady.nextReminderAt")} ·{" "}
