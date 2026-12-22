@@ -155,6 +155,12 @@ function partReminderHistoryQuery(filters: PartReminderHistoryFilters) {
   return query;
 }
 
+function partReminderReportPath(filters: PartReminderHistoryFilters, language: "tr" | "en", format: "csv" | "pdf") {
+  const query = partReminderHistoryQuery(filters);
+  query.set("language", language);
+  return `/workshop-queue/part-reminder-batches/export.${format}?${query}`;
+}
+
 export const api = {
   register: (payload: RegistrationPayload) =>
     request<AuthResponse>("/auth/register", {
@@ -306,11 +312,10 @@ export const api = {
     if (before) query.set("before", before);
     return request<PartReminderBatchHistory>(`/workshop-queue/part-reminder-batches?${query}`, { signal, cache: "no-store" });
   },
-  partReminderHistoryCsvUrl: (filters: PartReminderHistoryFilters, language: "tr" | "en") => {
-    const query = partReminderHistoryQuery(filters);
-    query.set("language", language);
-    return `${API_URL}/workshop-queue/part-reminder-batches/export.csv?${query}`;
-  },
+  partReminderHistoryCsvUrl: (filters: PartReminderHistoryFilters, language: "tr" | "en") =>
+    `${API_URL}${partReminderReportPath(filters, language, "csv")}`,
+  partReminderHistoryPdfPath: (filters: PartReminderHistoryFilters, language: "tr" | "en") =>
+    partReminderReportPath(filters, language, "pdf"),
   sendPartReminderBatch: (requestId: string, selection: { targets: PartReminderBatchTarget[] } | { retry_of: string }) =>
     request<PartReminderBatch>("/workshop-queue/part-reminder-batches", {
       method: "POST", body: JSON.stringify({ request_id: requestId, ...selection }),

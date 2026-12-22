@@ -1,0 +1,102 @@
+from collections.abc import Iterable
+from io import BytesIO
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.platypus import LongTable, SimpleDocTemplate, Spacer, TableStyle
+
+from app import models, scheduling, schemas
+from app.date_range import DateRange
+from app.pdf_documents import (
+    ACCENT, BOLD, BORDER, INK, MARGIN, MUTED, PALE, REGULAR, build_document, display_date, paragraph, prepare_fonts,
+)
+
+HEADERS = {
+    "tr": ("Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni"),
+    "en": ("Sender", "Sent at", "Work order", "Result", "Skip reason"),
+}
+RESULTS = {
+    "sent": ("Gönderildi", "Sent"),
+    "skipped": ("Atlandı", "Skipped"),
+    "failed": ("Gönderim doğrulanamadı", "Delivery unconfirmed"),
+}
+SKIP_REASONS = {
+    "part_reminder_cooldown": ("Son hatırlatmanın üzerinden 5 dakika geçmedi.", "The last reminder was sent less than 5 minutes ago."),
+    "part_reminder_read": ("Usta parça bildirimini okudu.", "The mechanic read the parts notification."),
+    "part_reminder_closed": ("İş emri kapandı.", "The work order was closed."),
+    "part_reminder_changed": ("Parça bildirimi artık güncel değil.", "The parts notification is no longer current."),
+    "part_reminder_no_recipient": ("Sorumlu ustanın aktif bildirim hesabı yok.", "The assigned mechanic has no active notification account."),
+    "part_reminder_not_overdue": ("Son hatırlatmanın üzerinden bir saat geçmedi.", "The last reminder was sent less than an hour ago."),
+    "notFound": ("İş emrine artık erişilemiyor.", "The work order is no longer accessible."),
+}
+
+
+def report_rows(batches: Iterable[models.AuditEvent], language: schemas.Language):
+    locale = 0 if language == "tr" else 1
+    for batch in batches:
+        sent_at = schemas.to_utc(batch.created_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
+        for item in batch.event_data["results"]:
+            code = item.get("reason") or ""
+            reason = SKIP_REASONS.get(code, (code, code))[locale] if item["status"] == "skipped" else ""
+            yield (
+                batch.event_data["actor_name"], sent_at, f"SE-{item['work_order_id'][:6].upper()}",
+                RESULTS[item["status"]][locale], reason,
+            )
+
+
+def render_pdf(
+    entries: list[tuple[str, str, str, str, str]], workshop: str, date_range: DateRange, language: schemas.Language,
+) -> bytes:
+    prepare_fonts()
+    tr = language == "tr"
+    title = "Toplu hatırlatma geçmişi" if tr else "Bulk reminder history"
+    page_size = landscape(A4)
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=page_size, leftMargin=MARGIN, rightMargin=MARGIN,
+        topMargin=48, bottomMargin=48, title=title, author=workshop,
+    )
+    body = ParagraphStyle("reminderBody", fontName=REGULAR, fontSize=9, leading=13, textColor=INK)
+    header = ParagraphStyle("reminderHeader", parent=body, fontName=BOLD, textColor=colors.white)
+    caption = ParagraphStyle("reminderCaption", parent=body, fontName=BOLD, textColor=ACCENT, spaceAfter=4)
+    heading = ParagraphStyle("reminderTitle", parent=body, fontName=BOLD, fontSize=23, leading=29, spaceAfter=6)
+    meta = ParagraphStyle("reminderMeta", parent=body, textColor=MUTED, spaceAfter=3)
+    story = [
+        paragraph(workshop, caption),
+        paragraph(title, heading),
+        paragraph(f"{len(entries)} iş emri sonucu · İstanbul saati" if tr else f"{len(entries)} work-order results · Istanbul time", meta),
+    ]
+    date_labels = ("Başlangıç", "Bitiş") if tr else ("From", "Through")
+    dates = " · ".join(
+        f"{label} {display_date(day, language)}"
+        for label, day in zip(date_labels, (date_range.start_date, date_range.end_date)) if day is not None
+    )
+    if dates:
+        story.append(paragraph(dates, meta))
+    story.append(Spacer(1, 12))
+
+    if entries:
+        width = page_size[0] - 2 * MARGIN - 12
+        table_rows = [[paragraph(label, header) for label in HEADERS[language]]]
+        for sender, sent_at, order_code, result, reason in entries:
+            display_time = f"{sent_at[:10]} {sent_at[11:19]}"
+            table_rows.append([paragraph(value, body) for value in (sender, display_time, order_code, result, reason)])
+        table = LongTable(
+            table_rows, colWidths=[192, 120, 76, 120, width - 508], repeatRows=1, hAlign="LEFT",
+        )
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), INK),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, PALE]),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ("LINEBELOW", (0, 1), (-1, -1), 0.35, BORDER),
+        ]))
+        story.append(table)
+    else:
+        message = "Bu filtrelere uyan toplu hatırlatma yok." if tr else "No bulk reminders match these filters."
+        story.append(paragraph(message, body))
+
+    build_document(doc, story, reference=title, language=language)
+    return buffer.getvalue()

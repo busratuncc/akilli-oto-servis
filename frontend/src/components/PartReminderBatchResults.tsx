@@ -6,6 +6,7 @@ import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { PartReminderBatch, PartReminderHistoryFilters, PartReminderSender } from "../types";
 import { formatDate, orderCode } from "../utils";
+import { PdfDownloadButton } from "./PdfDownloadButton";
 
 const emptyFilters: PartReminderHistoryFilters = { start_date: "", end_date: "", sender_id: "", outcome: "" };
 const outcomes = ["sent", "skipped", "failed"] as const;
@@ -163,16 +164,19 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const refreshing = loadedKey !== requestKey;
   const pending = loading || refreshing;
   const visibleBatches = refreshing ? (!hasFilters && initialBatch ? [initialBatch] : []) : batches;
+  const filters: PartReminderHistoryFilters = { start_date, end_date, sender_id, outcome };
 
   return <section className="panel queue-reminder-history" aria-label={t("queue.reminderHistory")} aria-busy={busy || pending}>
     <div className="queue-reminder-result-heading">
       <h3>{t("queue.reminderHistory")}</h3>
-      {!pending && !failed && visibleBatches.length > 0 && <a className="ghost-button"
-        href={api.partReminderHistoryCsvUrl({ start_date, end_date, sender_id, outcome }, language)}>
-        <Download size={16} aria-hidden="true" /> {t("inventory.exportMovements")}
-      </a>}
+      {!pending && !failed && visibleBatches.length > 0 && <div className="stock-history-export">
+        <a className="ghost-button" href={api.partReminderHistoryCsvUrl(filters, language)}>
+          <Download size={16} aria-hidden="true" /> {t("inventory.exportMovements")}
+        </a>
+        <PdfDownloadButton pdfPath={(locale) => api.partReminderHistoryPdfPath(filters, locale)} />
+      </div>}
     </div>
-    <HistoryFilters key={filterKey} filters={{ start_date, end_date, sender_id, outcome }} senders={senders}
+    <HistoryFilters key={filterKey} filters={filters} senders={senders}
       busy={busy || pending} apply={applyFilters} />
     {visibleBatches.map((batch, index) => <ReminderBatch key={batch.id} batch={batch} open={index === 0}
       busy={busy || pending} retry={retry} />)}

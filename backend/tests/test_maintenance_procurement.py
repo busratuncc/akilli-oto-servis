@@ -338,6 +338,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     colleague_id = checked(colleague.get("/api/auth/me"))["user"]["id"]
     history_url = "/api/workshop-queue/part-reminder-batches"
     export_url = f"{history_url}/export.csv"
+    pdf_url = f"{history_url}/export.pdf"
     assert checked(colleague.get(history_url)) == {"batches": [], "next_before": None, "senders": []}
     outsider_job = create_order(colleague, create_vehicle(colleague, "PRIVATE-JOB"), "P0299")
     outsider_target = {"work_order_id": outsider_job["id"], "receipt_id": str(uuid4())}
@@ -345,7 +346,9 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     checked(colleague.post("/api/team/accept", json=invite))
     assert colleague.get(history_url).status_code == 403
     assert colleague.get(export_url).status_code == 403
+    assert colleague.get(pdf_url).status_code == 403
     assert TestClient(main.app).get(export_url).status_code == 401
+    assert TestClient(main.app).get(pdf_url).status_code == 401
     assert colleague.post(history_url, json={"request_id": str(uuid4()), "targets": [outsider_target]}).status_code == 403
     technician = checked(owner.post("/api/technicians", json={"full_name": "Atölye Ustası"}), 201)
     checked(owner.patch(f"/api/technicians/{technician['id']}", json={"notification_user_id": colleague_id}))
@@ -480,6 +483,17 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     }
     assert exported[2]["Skip reason"] == "The mechanic read the parts notification."
     assert owner.get(export_url, params={**export_filters, "end_date": day - timedelta(days=1)}).status_code == 422
+    report = "\n".join(pdf_pages(colleague.get(pdf_url, params={**export_filters, "language": "en"}), "toplu-hatirlatma-gecmisi"))
+    for value in (
+        "Bulk reminder history", "Sender", "Sent at", "Work order", "Result", "Skip reason",
+        '=Atölye, "Bir"', "2026-06-10 00:00:00", "Sent", "Skipped", "Delivery unconfirmed",
+        "The mechanic read the parts notification.", "The work order is no longer accessible.",
+    ):
+        assert value in report
+    matching_orders = {f"SE-{target['work_order_id'][:6].upper()}" for target in targets}
+    assert all(code in report for code in matching_orders)
+    assert retried["actor_name"] not in report
+    assert owner.get(pdf_url, params={**export_filters, "end_date": day - timedelta(days=1)}).status_code == 422
     checked(owner.delete(f"/api/team/members/{colleague_id}"), 204)
     assert filtered(sender_id=colleague_id)["batches"][0]["id"] == retried["id"]
     assert checked(colleague.get(history_url, params={"sender_id": sender["id"]})) == {
@@ -490,3 +504,42 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     empty_export = colleague.get(export_url, params=export_filters)
     assert empty_export.status_code == 200
     assert list(DictReader(StringIO(empty_export.content.decode("utf-8-sig")))) == []
+    empty_pdf = "\n".join(pdf_pages(colleague.get(pdf_url, params=export_filters), "toplu-hatirlatma-gecmisi"))
+    assert "Bu filtrelere uyan toplu hatırlatma yok." in empty_pdf
+    assert all(code not in empty_pdf for code in matching_orders)
+
+
+def test_bulk_part_reminder_pdf_includes_all_pages_with_repeated_headers(clients):
+    owner, _ = clients
+    sender = checked(owner.get("/api/auth/me"))["user"]
+    sent_at = scheduling.local_day_start(date(2026, 6, 10))
+    long_sender = "Ayşe Gül Öztürk & Çağrı Şahin " * 4
+    with main.SessionLocal() as db:
+        order_codes = []
+        for index in range(60):
+            work_order_id = uuid4()
+            order_codes.append(f"SE-{work_order_id.hex[:6].upper()}")
+            db.add(models.AuditEvent(
+                user_id=UUID(sender["id"]), actor_id=UUID(sender["id"]),
+                event_type=main.PART_REMINDER_BATCH_EVENT, entity_type="part_reminder_batch",
+                created_at=sent_at + timedelta(seconds=index),
+                event_data={"actor_name": long_sender, "results": [{
+                    "work_order_id": str(work_order_id), "receipt_id": str(uuid4()),
+                    "status": "skipped", "reason": "part_reminder_no_recipient",
+                }]},
+            ))
+        db.commit()
+    response = owner.get("/api/workshop-queue/part-reminder-batches/export.pdf", params={
+        "start_date": "2026-06-10", "end_date": "2026-06-10", "sender_id": sender["id"], "outcome": "skipped",
+    })
+    pages = pdf_pages(response, "toplu-hatirlatma-gecmisi")
+    assert len(pages) >= 3
+    for page_number, page in enumerate(pages, start=1):
+        for title in ("Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni"):
+            assert title in page
+        assert f"Sayfa {page_number}" in page
+    report = "\n".join(pages)
+    assert "60 iş emri sonucu" in report
+    assert "Ayşe Gül Öztürk & Çağrı Şahin" in report
+    assert "Sorumlu ustanın aktif bildirim hesabı yok." in report
+    assert all(report.count(code) == 1 for code in order_codes)

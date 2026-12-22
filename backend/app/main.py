@@ -25,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
 from app import access, customer_tracking, financial_pdf, handover_pdf, obd, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
+from app import part_reminder_report
 from app.config import settings
 from app.csv_export import csv_cell
 from app.database import SessionLocal, get_db
@@ -2363,37 +2364,17 @@ def list_part_reminder_batches(
     )
 
 
-PART_REMINDER_EXPORT_REASONS = {
-    "part_reminder_cooldown": ("Son hatırlatmanın üzerinden 5 dakika geçmedi.", "The last reminder was sent less than 5 minutes ago."),
-    "part_reminder_read": ("Usta parça bildirimini okudu.", "The mechanic read the parts notification."),
-    "part_reminder_closed": ("İş emri kapandı.", "The work order was closed."),
-    "part_reminder_changed": ("Parça bildirimi artık güncel değil.", "The parts notification is no longer current."),
-    "part_reminder_no_recipient": ("Sorumlu ustanın aktif bildirim hesabı yok.", "The assigned mechanic has no active notification account."),
-    "part_reminder_not_overdue": ("Son hatırlatmanın üzerinden bir saat geçmedi.", "The last reminder was sent less than an hour ago."),
-    "notFound": ("İş emrine artık erişilemiyor.", "The work order is no longer accessible."),
-}
-
-
 @app.get(f"{settings.api_prefix}/workshop-queue/part-reminder-batches/export.csv")
 def export_part_reminder_batches(
     request: Request, date_range: DateRange = Depends(read_date_range), sender_id: uuid.UUID | None = None,
-    outcome: schemas.PartReminderResultStatus | None = None, language: Literal["tr", "en"] = "tr",
+    outcome: schemas.PartReminderResultStatus | None = None, language: schemas.Language = "tr",
 ) -> StreamingResponse:
     owner_id = request.state.owner_id
-    labels = (
-        {"sent": "Gönderildi", "skipped": "Atlandı", "failed": "Gönderim doğrulanamadı"}
-        if language == "tr" else {"sent": "Sent", "skipped": "Skipped", "failed": "Delivery unconfirmed"}
-    )
-    header = (
-        ["Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni"]
-        if language == "tr" else ["Sender", "Sent at", "Work order", "Result", "Skip reason"]
-    )
-    locale = 0 if language == "tr" else 1
 
     def rows():
         output = io.StringIO(newline="")
         writer = csv.writer(output)
-        writer.writerow(header)
+        writer.writerow(part_reminder_report.HEADERS[language])
         with SessionLocal() as db:
             query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome)
             batches = db.scalars(query.execution_options(yield_per=100))
@@ -2401,24 +2382,30 @@ def export_part_reminder_batches(
             for page in batches.partitions():
                 output.seek(0)
                 output.truncate(0)
-                for batch in page:
-                    sent_at = schemas.to_utc(batch.created_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
-                    for item in batch.event_data["results"]:
-                        order_code = f"SE-{item['work_order_id'][:6].upper()}"
-                        reason = ""
-                        if item["status"] == "skipped" and item.get("reason"):
-                            code = item["reason"]
-                            reason = PART_REMINDER_EXPORT_REASONS.get(code, (code, code))[locale]
-                        writer.writerow([
-                            csv_cell(batch.event_data["actor_name"]), sent_at, order_code,
-                            labels[item["status"]], csv_cell(reason),
-                        ])
+                writer.writerows(
+                    (csv_cell(value) for value in row) for row in part_reminder_report.report_rows(page, language)
+                )
                 yield output.getvalue()
 
     return StreamingResponse(rows(), media_type="text/csv", headers={
         "Content-Disposition": 'attachment; filename="toplu-hatirlatma-gecmisi.csv"',
         "Cache-Control": "private, no-store",
     })
+
+
+@app.get(f"{settings.api_prefix}/workshop-queue/part-reminder-batches/export.pdf")
+def download_part_reminder_batches_pdf(
+    request: Request, date_range: DateRange = Depends(read_date_range), sender_id: uuid.UUID | None = None,
+    outcome: schemas.PartReminderResultStatus | None = None, language: schemas.Language = "tr",
+    db: Session = Depends(get_db),
+) -> Response:
+    owner_id = request.state.owner_id
+    workshop = workshop_name(db, owner_id)
+    query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome)
+    batches = db.scalars(query.execution_options(yield_per=100))
+    entries = list(part_reminder_report.report_rows(batches, language))
+    db.rollback()
+    return pdf_response(part_reminder_report.render_pdf(entries, workshop, date_range, language), "toplu-hatirlatma-gecmisi")
 
 
 def part_reminder_batch_senders(db: Session, owner_id: uuid.UUID) -> list[schemas.PartReminderSender]:
