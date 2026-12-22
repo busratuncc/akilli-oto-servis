@@ -31,6 +31,9 @@ def test_saved_reminder_filters_are_personal_and_scoped_to_the_active_workshop(c
     assert checked(advisor.get(PATH)) == []
     assert advisor.delete(f"{PATH}/{own['id']}").status_code == 404
     assert advisor.delete(f"{PATH}/{saved['id']}").status_code == 404
+    update = {"name": "Başka ad", "filters": {"outcome": "sent"}}
+    assert advisor.put(f"{PATH}/{own['id']}", json=update).status_code == 404
+    assert advisor.put(f"{PATH}/{saved['id']}", json=update).status_code == 404
     shared_workshop = checked(advisor.post(PATH, json={"name": saved["name"], "filters": {"outcome": "skipped"}}), 201)
     assert checked(advisor.get(PATH)) == [shared_workshop]
     assert checked(owner.get(PATH)) == [saved]
@@ -38,6 +41,27 @@ def test_saved_reminder_filters_are_personal_and_scoped_to_the_active_workshop(c
     assert checked(advisor.get(PATH)) == []
     assert owner.delete(f"{PATH}/{saved['id']}").status_code == 204
     assert checked(owner.get(PATH)) == []
+
+
+def test_update_saved_reminder_filter_preserves_id_and_replaces_criteria(clients):
+    owner, other = clients
+    first = checked(owner.post(PATH, json={
+        "name": "Eski filtre", "filters": {"search": "ARAC-01", "read_duration": "shortest",
+                                         "min_read_seconds": 3600, "min_read_unit": "hours"},
+    }), 201)
+    second = checked(owner.post(PATH, json={"name": "Diğer filtre", "filters": {"outcome": "skipped"}}), 201)
+    url = f"{PATH}/{first['id']}"
+    edited = {"name": "Yeni filtre", "filters": {"search": "ARAC-02", "max_read_seconds": 0}}
+    assert other.put(url, json=edited).status_code == 404
+    assert owner.put(url, json={**edited, "name": second["name"]}).status_code == 409
+    assert owner.put(url, json={**edited, "filters": {"min_read_seconds": 120, "max_read_seconds": 60}}).status_code == 422
+    assert owner.put(url, json={**edited, "filters": {}}).status_code == 422
+    assert checked(owner.get(PATH)) == [second, first]
+
+    updated = checked(owner.put(url, json=edited))
+    assert updated == {**edited, "id": first["id"]}
+    assert checked(owner.put(url, json=edited)) == updated
+    assert checked(owner.get(PATH)) == [second, updated]
 
 
 def test_saved_reminder_filters_reject_invalid_names_and_criteria(clients):

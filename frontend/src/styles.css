@@ -329,9 +329,10 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-saved-filters ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .queue-reminder-saved-filters li { display: flex; gap: 2px; min-width: 0; max-width: 100%; }
 .queue-reminder-saved-filters li button { min-height: 40px; min-width: 0; padding: 6px 10px; text-align: start; overflow-wrap: anywhere; }
-.queue-reminder-saved-filters li button:last-child { flex: none; }
-.queue-reminder-saved-filters form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
-.queue-reminder-saved-filters form label { flex: 1 1 180px; min-width: 0; max-width: 330px; }
+.queue-reminder-saved-filters li button:not(:first-child) { flex: none; }
+.queue-reminder-save-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.queue-reminder-save-form label { flex: 1 1 180px; min-width: 0; max-width: 330px; }
+.queue-reminder-filter-fields { margin: 0; }
 .queue-reminder-saved-filters .ghost-button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .queue-reminder-saved-filters > button { justify-self: start; }
 .queue-reminder-applied-filters { display: grid; gap: 7px; min-width: 0; }

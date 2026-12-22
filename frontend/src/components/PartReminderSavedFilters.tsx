@@ -1,22 +1,31 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Pencil, Trash2 } from "lucide-react";
 
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
 import type { PartReminderHistoryFilters, PartReminderReportUnits, PartReminderSavedCriteria, PartReminderSavedFilter } from "../types";
 
-export function PartReminderSavedFilters({ filters, units, canSave, busy, apply }: {
+export type SavedFilterEditor = {
+  name: string;
+  busy: boolean;
+  cancel: () => void;
+  save: (name: string, filters: PartReminderHistoryFilters, units: PartReminderReportUnits) => void;
+};
+
+export function PartReminderSavedFilters({ filters, units, canSave, busy, apply, renderEditor }: {
   filters: PartReminderHistoryFilters;
   units: PartReminderReportUnits;
   canSave: boolean;
   busy: boolean;
   apply: (criteria: PartReminderSavedCriteria) => void;
+  renderEditor: (filter: PartReminderSavedFilter, editor: SavedFilterEditor) => ReactNode;
 }) {
   const { t } = useI18n();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [saved, setSaved] = useState<PartReminderSavedFilter[]>([]);
   const [name, setName] = useState("");
+  const [editing, setEditing] = useState<PartReminderSavedFilter | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadVersion, setLoadVersion] = useState(0);
@@ -33,15 +42,33 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply 
     return () => controller.abort();
   }, [loadVersion]);
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!name.trim() || !canSave || busy || updating || loading || loadFailed) return;
+    if (canSave) void save(name, filters, units);
+  }
+
+  function closeEditor() {
+    setEditing(null);
+    setError("");
+    heading.current?.focus();
+  }
+
+  async function save(
+    name: string, criteria: PartReminderHistoryFilters, reportUnits: PartReminderReportUnits, id?: string,
+  ) {
+    if (!name.trim() || busy || updating || loading || loadFailed) return;
     setUpdating(true);
     setError("");
     try {
-      const filter = await api.savePartReminderFilter(name.trim(), filters, units);
-      setSaved((current) => [...current, filter]);
-      setName("");
+      const filter = await api.savePartReminderFilter(name.trim(), criteria, reportUnits, id);
+      if (id) {
+        setSaved((current) => current.map((item) => item.id === filter.id ? filter : item));
+        closeEditor();
+        apply(filter.filters);
+      } else {
+        setSaved((current) => [...current, filter]);
+        setName("");
+      }
     } catch (err) {
       setError(err instanceof ApiError && err.status === 409 ? "queue.reminderFilterNameTaken" : "queue.reminderSaveFilterError");
     } finally {
@@ -76,14 +103,23 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply 
     </>}
     {saved.length > 0 && <ul>
       {saved.map((filter) => <li key={filter.id}>
-        <button type="button" className="ghost-button" disabled={busy}
+        <button type="button" className="ghost-button" disabled={busy || updating || !!editing}
           onClick={() => { setError(""); apply(filter.filters); }}>{filter.name}</button>
-        <button type="button" className="ghost-button" disabled={busy || updating}
+        <button type="button" className="ghost-button" disabled={busy || updating || !!editing}
+          aria-label={t("queue.reminderEditSavedFilter", { name: filter.name })}
+          onClick={() => { setError(""); setEditing(filter); }}><Pencil size={15} aria-hidden="true" /></button>
+        <button type="button" className="ghost-button" disabled={busy || updating || !!editing}
           aria-label={t("queue.reminderDeleteSavedFilter", { name: filter.name })}
           onClick={() => void remove(filter.id)}><Trash2 size={15} aria-hidden="true" /></button>
       </li>)}
     </ul>}
-    {canSave && !loading && !loadFailed && <form onSubmit={(event) => void save(event)}>
+    {editing && renderEditor(editing, {
+      name: editing.name,
+      busy: busy || updating,
+      cancel: closeEditor,
+      save: (name, criteria, reportUnits) => void save(name, criteria, reportUnits, editing.id),
+    })}
+    {!editing && canSave && !loading && !loadFailed && <form className="queue-reminder-save-form" onSubmit={create}>
       <label>{t("queue.reminderSavedFilterName")}
         <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80}
           autoComplete="off" required disabled={busy || updating} />

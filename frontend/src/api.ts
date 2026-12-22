@@ -335,9 +335,9 @@ export const api = {
     partReminderReportPath(filters, language, "pdf", units),
   partReminderSavedFilters: (signal: AbortSignal) =>
     request<PartReminderSavedFilter[]>(PART_REMINDER_SAVED_FILTERS_PATH, { signal, cache: "no-store" }),
-  savePartReminderFilter: (name: string, filters: PartReminderHistoryFilters, units: PartReminderReportUnits) =>
-    request<PartReminderSavedFilter>(PART_REMINDER_SAVED_FILTERS_PATH, {
-      method: "POST",
+  savePartReminderFilter: (name: string, filters: PartReminderHistoryFilters, units: PartReminderReportUnits, id?: string) =>
+    request<PartReminderSavedFilter>(id ? `${PART_REMINDER_SAVED_FILTERS_PATH}/${id}` : PART_REMINDER_SAVED_FILTERS_PATH, {
+      method: id ? "PUT" : "POST",
       body: JSON.stringify({ name, filters: Object.fromEntries(partReminderHistoryQuery(filters, units)) }),
     }),
   deletePartReminderSavedFilter: (id: string) =>

@@ -2732,14 +2732,7 @@ def list_part_reminder_saved_filters(request: Request, response: Response, db: S
     ).order_by(saved_filter.name, saved_filter.id)).all()
 
 
-@app.post(
-    PART_REMINDER_SAVED_FILTER_PATH, status_code=201, response_model=schemas.PartReminderSavedFilterRead,
-    response_model_exclude_none=True,
-)
-def create_part_reminder_saved_filter(
-    payload: schemas.PartReminderSavedFilterCreate, request: Request, db: Session = Depends(get_db),
-):
-    criteria = payload.filters
+def normalize_part_reminder_saved_criteria(criteria: schemas.PartReminderSavedCriteria) -> dict:
     read_date_range(criteria.start_date, criteria.end_date)
     read_part_reminder_duration_range(
         criteria.min_read_seconds, criteria.max_read_seconds,
@@ -2754,16 +2747,49 @@ def create_part_reminder_saved_filter(
         filters["min_read_unit"] = criteria.min_read_unit
     if criteria.max_read_seconds is not None and criteria.max_read_unit:
         filters["max_read_unit"] = criteria.max_read_unit
+    return filters
 
-    saved_filter = models.PartReminderSavedFilter(
-        user_id=request.state.user.id, owner_id=request.state.owner_id, name=payload.name, filters=filters,
-    )
-    db.add(saved_filter)
+
+def commit_part_reminder_saved_filter(db: Session) -> None:
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Bu adla kayıtlı bir filtre var") from exc
+
+
+@app.post(
+    PART_REMINDER_SAVED_FILTER_PATH, status_code=201, response_model=schemas.PartReminderSavedFilterRead,
+    response_model_exclude_none=True,
+)
+def create_part_reminder_saved_filter(
+    payload: schemas.PartReminderSavedFilterCreate, request: Request, db: Session = Depends(get_db),
+):
+    saved_filter = models.PartReminderSavedFilter(
+        user_id=request.state.user.id, owner_id=request.state.owner_id, name=payload.name,
+        filters=normalize_part_reminder_saved_criteria(payload.filters),
+    )
+    db.add(saved_filter)
+    commit_part_reminder_saved_filter(db)
+    return saved_filter
+
+
+@app.put(
+    PART_REMINDER_SAVED_FILTER_PATH + "/{filter_id}", response_model=schemas.PartReminderSavedFilterRead,
+    response_model_exclude_none=True,
+)
+def update_part_reminder_saved_filter(
+    filter_id: uuid.UUID, payload: schemas.PartReminderSavedFilterCreate, request: Request, db: Session = Depends(get_db),
+):
+    model = models.PartReminderSavedFilter
+    saved_filter = db.scalar(select(model).where(
+        model.id == filter_id, model.user_id == request.state.user.id, model.owner_id == request.state.owner_id,
+    ).with_for_update())
+    if saved_filter is None:
+        raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
+    saved_filter.filters = normalize_part_reminder_saved_criteria(payload.filters)
+    saved_filter.name = payload.name
+    commit_part_reminder_saved_filter(db)
     return saved_filter
 
 

@@ -6,7 +6,7 @@ import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { PartReminderBatch, PartReminderBatchHistory, PartReminderHistoryFilters, PartReminderReadUnit, PartReminderSavedCriteria, PartReminderSender, PartReminderSummary } from "../types";
 import { formatDate, formatDateOnly, formatNumber, orderCode } from "../utils";
-import { PartReminderSavedFilters } from "./PartReminderSavedFilters";
+import { PartReminderSavedFilters, type SavedFilterEditor } from "./PartReminderSavedFilters";
 import { PdfDownloadButton } from "./PdfDownloadButton";
 
 const emptyFilters: PartReminderHistoryFilters = {
@@ -82,19 +82,36 @@ function readBoundInSeconds({ value, unit }: ReadBound): number | null {
   return Number(value) * multiplier;
 }
 
-function HistoryFilters({ filters, readBounds, senders, technicians, busy, apply }: {
+function savedFilterValues({
+  min_read_seconds, max_read_seconds, min_read_unit, max_read_unit, ...criteria
+}: PartReminderSavedCriteria) {
+  const minimum = min_read_seconds?.toString() ?? "";
+  const maximum = max_read_seconds?.toString() ?? "";
+  return {
+    filters: { ...emptyFilters, ...criteria, min_read_seconds: minimum, max_read_seconds: maximum },
+    readBounds: {
+      min_read_seconds: readBoundFromUrl(minimum, min_read_unit ?? null),
+      max_read_seconds: readBoundFromUrl(maximum, max_read_unit ?? null),
+    },
+  };
+}
+
+type HistoryFilterAction = { apply: (filters: PartReminderHistoryFilters, bounds: ReadBounds) => void; editor?: never }
+  | { editor: SavedFilterEditor; apply?: never };
+
+function HistoryFilters({ filters, readBounds, senders, technicians, busy, apply, editor }: {
   filters: PartReminderHistoryFilters;
   readBounds: ReadBounds;
   senders: PartReminderSender[];
   technicians: PartReminderSender[];
   busy: boolean;
-  apply: (filters: PartReminderHistoryFilters, bounds: ReadBounds) => void;
-}) {
+} & HistoryFilterAction) {
   const { t } = useI18n();
   const technicianFilterId = useId();
   const readFilterId = useId();
   const [draft, setDraft] = useState(filters);
   const [bounds, setBounds] = useState(readBounds);
+  const [name, setName] = useState(editor?.name ?? "");
   const reversed = !!draft.start_date && !!draft.end_date && new Date(draft.start_date) > new Date(draft.end_date);
   const minimum = readBoundInSeconds(bounds.min_read_seconds);
   const maximum = readBoundInSeconds(bounds.max_read_seconds);
@@ -102,76 +119,92 @@ function HistoryFilters({ filters, readBounds, senders, technicians, busy, apply
     seconds !== null && (!Number.isSafeInteger(seconds) || seconds > maxReadSeconds),
   );
   const reversedDuration = minimum !== null && maximum !== null && minimum > maximum;
+  const criteria = {
+    ...draft, search: draft.search.trim(), min_read_seconds: minimum === null ? "" : String(minimum),
+    max_read_seconds: maximum === null ? "" : String(maximum),
+  };
+  const cannotSubmit = busy || reversed || invalidDuration || reversedDuration ||
+    Boolean(editor && (!name.trim() || !Object.values(criteria).some(Boolean)));
   const dirty = Object.values(draft).some(Boolean) || Object.values(filters).some(Boolean) ||
     Object.values(bounds).some(({ value, unit }) => value !== "" || unit !== "seconds");
 
-  return <form aria-label={t("queue.reminderFilters")} onSubmit={(event) => {
+  return <form aria-label={t(editor ? "queue.reminderEditFilter" : "queue.reminderFilters")} onSubmit={(event) => {
     event.preventDefault();
-    if (!reversed && !invalidDuration && !reversedDuration) {
-      apply({
-        ...draft, min_read_seconds: minimum === null ? "" : String(minimum),
-        max_read_seconds: maximum === null ? "" : String(maximum),
-      }, bounds);
-    }
+    if (cannotSubmit) return;
+    if (editor) editor.save(name, criteria, { minimum: bounds.min_read_seconds.unit, maximum: bounds.max_read_seconds.unit });
+    else apply(criteria, bounds);
   }}>
-    <div className="vehicle-history-filter-controls">
-      <label>{t("queue.reminderOrderSearch")}<input type="search" maxLength={120} value={draft.search}
-        placeholder={t("queue.reminderOrderSearchPlaceholder")}
-        onChange={(event) => setDraft({ ...draft, search: event.target.value })} /></label>
-      <label>{t("vehicleHistory.startDate")}<input type="date" value={draft.start_date}
-        onChange={(event) => setDraft({ ...draft, start_date: event.target.value })} /></label>
-      <label>{t("vehicleHistory.endDate")}<input type="date" value={draft.end_date}
-        onChange={(event) => setDraft({ ...draft, end_date: event.target.value })} /></label>
-      <label>{t("queue.reminderSender")}<select value={draft.sender_id}
-        onChange={(event) => setDraft({ ...draft, sender_id: event.target.value })}>
-        <option value="">{t("queue.allReminderSenders")}</option>
-        {draft.sender_id && !senders.some(({ id }) => id === draft.sender_id) &&
-          <option value={draft.sender_id}>{t("queue.reminderSender")}</option>}
-        {senders.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-      </select></label>
-      <label><span id={technicianFilterId}>{t("queue.reminderTechnician")}</span>
-        <select aria-labelledby={technicianFilterId} value={draft.technician_id}
-          onChange={(event) => setDraft({ ...draft, technician_id: event.target.value })}>
-          <option value="">{t("queue.allReminderTechnicians")}</option>
-          {draft.technician_id && !technicians.some(({ id }) => id === draft.technician_id) &&
-            <option value={draft.technician_id}>{t("queue.reminderTechnician")}</option>}
-          {technicians.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-      </select></label>
-      <label>{t("queue.reminderOutcome")}<select value={draft.outcome}
-        onChange={(event) => setDraft({ ...draft, outcome: event.target.value as PartReminderHistoryFilters["outcome"] })}>
-        <option value="">{t("queue.allReminderOutcomes")}</option>
-        {outcomes.map((status) => <option key={status} value={status}>{t(`queue.reminderResult.${status}`)}</option>)}
-      </select></label>
-      <label><span id={readFilterId}>{t("queue.reminderReadFilter")}</span>
-        <select aria-labelledby={readFilterId} value={draft.read_state}
-          onChange={(event) => setDraft({ ...draft, read_state: event.target.value as PartReminderHistoryFilters["read_state"] })}>
-          <option value="">{t("queue.allReminderReadStates")}</option>
-          {readFilters.map((status) => <option key={status} value={status}>{t(summaryLabels[status])}</option>)}
+    <fieldset className="clean-fieldset queue-reminder-filter-fields" disabled={!!editor && busy}>
+      <div className="vehicle-history-filter-controls">
+        {editor && <label>{t("queue.reminderSavedFilterName")}
+          <input autoFocus value={name} onChange={(event) => setName(event.target.value)}
+            maxLength={80} autoComplete="off" required />
+        </label>}
+        <label>{t("queue.reminderOrderSearch")}<input type="search" maxLength={120} value={draft.search}
+          placeholder={t("queue.reminderOrderSearchPlaceholder")}
+          onChange={(event) => setDraft({ ...draft, search: event.target.value })} /></label>
+        <label>{t("vehicleHistory.startDate")}<input type="date" value={draft.start_date}
+          onChange={(event) => setDraft({ ...draft, start_date: event.target.value })} /></label>
+        <label>{t("vehicleHistory.endDate")}<input type="date" value={draft.end_date}
+          onChange={(event) => setDraft({ ...draft, end_date: event.target.value })} /></label>
+        <label>{t("queue.reminderSender")}<select value={draft.sender_id}
+          onChange={(event) => setDraft({ ...draft, sender_id: event.target.value })}>
+          <option value="">{t("queue.allReminderSenders")}</option>
+          {draft.sender_id && !senders.some(({ id }) => id === draft.sender_id) &&
+            <option value={draft.sender_id}>{t("queue.reminderSender")}</option>}
+          {senders.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
         </select></label>
-      <label>{t("queue.reminderSort")}<select value={draft.sort}
-        onChange={(event) => setDraft({ ...draft, sort: event.target.value as PartReminderHistoryFilters["sort"] })}>
-        {Object.entries(sortLabels).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
-      </select></label>
-      {readRangeFields.map(([field, , label, unitLabel]) => <div key={field} className="queue-reminder-read-bound">
-        <label htmlFor={readFilterId + field}>{t(label)}</label>
-        <input id={readFilterId + field} type="number" min={0} step={1} inputMode="numeric" value={bounds[field].value}
-          aria-invalid={invalidDuration || reversedDuration}
-          onChange={(event) => setBounds({ ...bounds, [field]: { ...bounds[field], value: event.target.value } })} />
-        <select aria-label={t(unitLabel)} value={bounds[field].unit}
-          onChange={(event) => setBounds({ ...bounds, [field]: { ...bounds[field], unit: event.target.value as PartReminderReadUnit } })}>
-          {readUnits.map(([unit, , unitName]) => <option key={unit} value={unit}>{t(unitName)}</option>)}
-        </select>
-      </div>)}
-      <div className="vehicle-history-filter-actions">
-        <button type="submit" className="secondary-button"
-          disabled={busy || reversed || invalidDuration || reversedDuration}>{t("vehicleHistory.applyDates")}</button>
-        <button type="button" className="ghost-button" disabled={busy || !dirty} onClick={() => {
-          setDraft(emptyFilters);
-          setBounds(emptyReadBounds);
-          apply(emptyFilters, emptyReadBounds);
-        }}>{t("vehicleHistory.clearDates")}</button>
+        <label><span id={technicianFilterId}>{t("queue.reminderTechnician")}</span>
+          <select aria-labelledby={technicianFilterId} value={draft.technician_id}
+            onChange={(event) => setDraft({ ...draft, technician_id: event.target.value })}>
+            <option value="">{t("queue.allReminderTechnicians")}</option>
+            {draft.technician_id && !technicians.some(({ id }) => id === draft.technician_id) &&
+              <option value={draft.technician_id}>{t("queue.reminderTechnician")}</option>}
+            {technicians.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select></label>
+        <label>{t("queue.reminderOutcome")}<select value={draft.outcome}
+          onChange={(event) => setDraft({ ...draft, outcome: event.target.value as PartReminderHistoryFilters["outcome"] })}>
+          <option value="">{t("queue.allReminderOutcomes")}</option>
+          {outcomes.map((status) => <option key={status} value={status}>{t(`queue.reminderResult.${status}`)}</option>)}
+        </select></label>
+        <label><span id={readFilterId}>{t("queue.reminderReadFilter")}</span>
+          <select aria-labelledby={readFilterId} value={draft.read_state}
+            onChange={(event) => setDraft({ ...draft, read_state: event.target.value as PartReminderHistoryFilters["read_state"] })}>
+            <option value="">{t("queue.allReminderReadStates")}</option>
+            {readFilters.map((status) => <option key={status} value={status}>{t(summaryLabels[status])}</option>)}
+          </select></label>
+        <label>{t("queue.reminderSort")}<select value={draft.sort}
+          onChange={(event) => setDraft({ ...draft, sort: event.target.value as PartReminderHistoryFilters["sort"] })}>
+          {Object.entries(sortLabels).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
+        </select></label>
+        {editor && <label>{t("queue.reminderDurationSelection")}<select value={draft.read_duration}
+          onChange={(event) => setDraft({ ...draft, read_duration: event.target.value as PartReminderHistoryFilters["read_duration"] })}>
+          <option value="">{t("common.all")}</option>
+          {durationFilters.map(([value, , label]) => <option key={value} value={value}>{t(label)}</option>)}
+        </select></label>}
+        {readRangeFields.map(([field, , label, unitLabel]) => <div key={field} className="queue-reminder-read-bound">
+          <label htmlFor={readFilterId + field}>{t(label)}</label>
+          <input id={readFilterId + field} type="number" min={0} step={1} inputMode="numeric" value={bounds[field].value}
+            aria-invalid={invalidDuration || reversedDuration}
+            onChange={(event) => setBounds({ ...bounds, [field]: { ...bounds[field], value: event.target.value } })} />
+          <select aria-label={t(unitLabel)} value={bounds[field].unit}
+            onChange={(event) => setBounds({ ...bounds, [field]: { ...bounds[field], unit: event.target.value as PartReminderReadUnit } })}>
+            {readUnits.map(([unit, , unitName]) => <option key={unit} value={unit}>{t(unitName)}</option>)}
+          </select>
+        </div>)}
+        <div className="vehicle-history-filter-actions">
+          <button type="submit" className="secondary-button" disabled={cannotSubmit}>
+            {t(editor ? "common.save" : "vehicleHistory.applyDates")}
+          </button>
+          {editor ? <button type="button" className="ghost-button" onClick={editor.cancel}>{t("common.cancel")}</button>
+            : <button type="button" className="ghost-button" disabled={busy || !dirty} onClick={() => {
+              setDraft(emptyFilters);
+              setBounds(emptyReadBounds);
+              apply(emptyFilters, emptyReadBounds);
+            }}>{t("vehicleHistory.clearDates")}</button>}
+        </div>
       </div>
-    </div>
+    </fieldset>
     {reversed && <p className="inline-warning" role="alert">{t("vehicleHistory.reversedDates")}</p>}
     {invalidDuration && <p className="inline-warning" role="alert">{t("queue.reminderReadRangeInvalid")}</p>}
     {!invalidDuration && reversedDuration &&
@@ -458,16 +491,10 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     if (params.toString() !== search.toString()) setSearch(params, { replace: true, state });
   }
 
-  function applySavedFilter({
-    min_read_seconds, max_read_seconds, min_read_unit, max_read_unit, ...criteria
-  }: PartReminderSavedCriteria) {
+  function applySavedFilter(criteria: PartReminderSavedCriteria) {
     setFormVersion((version) => version + 1);
-    const minimum = min_read_seconds?.toString() ?? "";
-    const maximum = max_read_seconds?.toString() ?? "";
-    applyFilters({ ...emptyFilters, ...criteria, min_read_seconds: minimum, max_read_seconds: maximum }, {
-      min_read_seconds: readBoundFromUrl(minimum, min_read_unit ?? null),
-      max_read_seconds: readBoundFromUrl(maximum, max_read_unit ?? null),
-    });
+    const values = savedFilterValues(criteria);
+    applyFilters(values.filters, values.readBounds);
   }
 
   const refreshing = loadedKey !== requestKey;
@@ -485,7 +512,9 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
       </div>}
     </div>
     <PartReminderSavedFilters filters={filters} units={reportUnits} busy={busy}
-      canSave={hasFilters && !pending && !failed} apply={applySavedFilter} />
+      canSave={hasFilters && !pending && !failed} apply={applySavedFilter}
+      renderEditor={(filter, editor) => <HistoryFilters key={filter.id} {...savedFilterValues(filter.filters)}
+        senders={senders} technicians={technicians} busy={editor.busy} editor={editor} />} />
     <AppliedHistoryFilters filters={filters} readBounds={readBounds} senders={senders} technicians={technicians} busy={busy}
       clear={() => {
         historyHeading.current?.focus();
