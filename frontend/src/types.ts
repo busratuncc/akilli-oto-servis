@@ -129,6 +129,7 @@ export type WorkshopQueueItem = {
   affected_parts?: AffectedPartOrder[];
   parts_delivery_conflict?: boolean;
   part_notification?: PartNotificationStatus | null;
+  last_part_reminder?: WorkshopPartReminder | null;
   delivered_at: string | null;
   delivered_by_name: string | null;
 };
@@ -157,6 +158,8 @@ export type PartNotificationReminder = {
   actor_name: string | null;
   reminded_at: string;
 };
+
+export type WorkshopPartReminder = PartNotificationReminder & { can_remind_at: string };
 
 export type PartNotificationStatus = {
   receipt_id: string;

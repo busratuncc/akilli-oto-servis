@@ -307,9 +307,10 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
               <span className={`queue-notification-state ${order.part_notification.state === "read" ? "notified" : order.part_notification.state === "unread" ? "pending" : ""}`}>
                 {t(`partsReady.readStatus.${order.part_notification.state}`)}
               </span>
-              {order.part_notification.state === "unread" && <PartNotificationReminderButton
+              {(order.part_notification.state === "unread" || order.last_part_reminder) && <PartNotificationReminderButton
                 key={order.part_notification.receipt_id} orderId={order.work_order_id}
-                receiptId={order.part_notification.receipt_id} onChanged={load} notify={notify} />}
+                receiptId={order.part_notification.receipt_id} lastReminder={order.last_part_reminder}
+                canSend={order.part_notification.state === "unread"} onChanged={load} notify={notify} />}
             </div>}
           </div>
           <div className="queue-delivery">

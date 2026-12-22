@@ -49,7 +49,7 @@ import type {
   PartDeliveryImpact,
   PartReadyNotification,
   PartNotificationStatus,
-  PartNotificationReminder,
+  WorkshopPartReminder,
   CardPaymentStartResult,
   CardChallenge,
   CardChallengeVerifyResult,
@@ -296,7 +296,7 @@ export const api = {
   workOrderPartNotifications: (id: string, signal?: AbortSignal) =>
     request<PartNotificationStatus[]>(`/work-orders/${encodeURIComponent(id)}/part-notifications`, { signal, cache: "no-store" }),
   remindPartNotification: (orderId: string, receiptId: string, requestId: string) =>
-    request<PartNotificationReminder>(`/work-orders/${orderId}/part-notifications/${receiptId}/reminders`, {
+    request<WorkshopPartReminder>(`/work-orders/${orderId}/part-notifications/${receiptId}/reminders`, {
       method: "POST", body: JSON.stringify({ request_id: requestId }),
     }),
   listInvoices: () => request<Invoice[]>("/invoices"),

@@ -1,10 +1,10 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 
-from app import main, scheduling
+from app import main, models, scheduling
 from test_financial_pdf import pdf_pages
 from test_team_and_photos import checked, create_invite
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
@@ -278,24 +278,43 @@ def test_part_notification_reminders_preserve_sender_and_do_not_duplicate_inbox(
     assert colleague.post(url, json=request).status_code == 403
     first = checked(owner.post(url, json=request), 201)
     assert first["actor_name"] == owner_profile["full_name"]
+    interval = main.PART_NOTIFICATION_REMINDER_INTERVAL
+    assert datetime.fromisoformat(first["can_remind_at"]) - datetime.fromisoformat(first["reminded_at"]) == interval
     assert checked(owner.post(url, json=request), 201) == first
+    blocked = owner.post(url, json={"request_id": str(uuid4())})
+    assert blocked.status_code == 429 and 0 < int(blocked.headers["Retry-After"]) <= 300
+    assert blocked.json()["detail"]["last_reminder"] == first
+    assert checked(owner.get("/api/workshop-queue"))["orders"][0]["last_part_reminder"] == first
+
+    def age_reminder(reminder):
+        with main.SessionLocal() as db:
+            record = db.get(models.AuditEvent, UUID(reminder["id"]))
+            record.created_at -= interval
+            db.commit()
+
+    age_reminder(first)
+    first = checked(owner.post(url, json=request), 201)
     second = checked(owner.post(url, json={"request_id": str(uuid4())}), 201)
     assert second["id"] != first["id"]
     [notice] = checked(colleague.get(inbox))
     assert notice["reminded_at"] == second["reminded_at"] and notice["receipt_id"] == purchase["id"]
     assert checked(owner.get(inbox)) == []
     [saved] = checked(owner.get(history_url))
-    assert saved["state"] == "unread" and saved["reminders"] == [second, first]
+    assert saved["state"] == "unread" and [row["id"] for row in saved["reminders"]] == [second["id"], first["id"]]
 
     checked(owner.patch(f"/api/team/members/{colleague_id}", json={"role": "advisor"}), 204)
     checked(owner.patch(technician_url, json={"notification_user_id": owner_profile["id"]}))
     assert checked(owner.get(inbox))[0]["reminded_at"] is None
+    assert colleague.post(url, json={"request_id": str(uuid4())}).status_code == 429
+    age_reminder(second)
     advisor = checked(colleague.post(url, json={"request_id": str(uuid4())}), 201)
     assert checked(owner.get(inbox))[0]["reminded_at"] == advisor["reminded_at"]
+    assert checked(owner.get("/api/workshop-queue"))["orders"][0]["last_part_reminder"] == advisor
     checked(owner.patch(f"{inbox}/{purchase['id']}/read"), 204)
+    assert checked(owner.get("/api/workshop-queue"))["orders"][0]["last_part_reminder"] == advisor
     assert checked(owner.get(inbox)) == []
     assert owner.post(url, json={"request_id": str(uuid4())}).status_code == 409
     assert checked(owner.post(url, json=request), 201) == first
     checked(owner.post(f"{path}/part-orders", json=data), 201)
     [prior] = checked(colleague.get(history_url))
-    assert prior["state"] == "read" and prior["reminders"] == [advisor, second, first]
+    assert prior["state"] == "read" and {row["id"] for row in prior["reminders"]} == {advisor["id"], second["id"], first["id"]}

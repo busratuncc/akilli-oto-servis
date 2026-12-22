@@ -5,6 +5,7 @@ import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
+from math import ceil
 from pathlib import Path
 from typing import Literal
 
@@ -39,6 +40,7 @@ PUBLIC_API_PREFIXES = (f"{settings.api_prefix}/public/estimates/", f"{settings.a
 MOBILE_WEB_SESSION_PATH = f"{settings.api_prefix}/auth/mobile-web"
 CUSTOMER_NOTIFICATION_EVENT = "work_order.customer_notified_whatsapp"
 PART_NOTIFICATION_REMINDER_EVENT = "work_order.part_notification_reminded"
+PART_NOTIFICATION_REMINDER_INTERVAL = timedelta(minutes=5)
 MOBILE_WEB_PAGES = frozenset({
     "/", "/vehicles", "/work-orders", "/workshop-queue", "/appointments", "/technicians",
     "/analytics", "/inspections", "/estimates", "/inventory", "/finance", "/assistant", "/settings", "/team",
@@ -1860,12 +1862,26 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
     ).where(
         event.user_id == owner_id, event.entity_type == "work_order", event.event_type == CUSTOMER_NOTIFICATION_EVENT,
     ).group_by(event.entity_id).subquery()
+    reminder_receipt = event.event_data["receipt_id"].as_string()
+    ranked_reminders = select(
+        event.id, event.entity_id.label("work_order_id"), event.created_at,
+        event.event_data["actor_name"].as_string().label("actor_name"),
+        func.row_number().over(
+            partition_by=event.entity_id, order_by=(event.created_at.desc(), event.id.desc()),
+        ).label("position"),
+    ).join(part_notice, (part_notice.work_order_id == event.entity_id) & (
+        reminder_receipt == func.replace(part_notice.receipt_id.cast(String), "-", "")
+    )).where(
+        event.user_id == owner_id, event.entity_type == "work_order",
+        event.event_type == PART_NOTIFICATION_REMINDER_EVENT, part_notice.is_current.is_(True),
+    ).subquery()
     query = (
         select(
             order, vehicle.anonymous_code, vehicle.brand, vehicle.model, technician.id, technician.full_name, record, invoice,
             part_summary.c.received, part_notice, part_notification_recipient(owner_id),
             invoice_pending_extra(invoice.id),
             notifications.c.last_at, notifications.c.revision,
+            ranked_reminders.c.id, ranked_reminders.c.actor_name, ranked_reminders.c.created_at,
         )
         .join(vehicle, vehicle.id == order.vehicle_id)
         .outerjoin(technician, (technician.id == order.technician_id) & (technician.owner_id == owner_id))
@@ -1874,6 +1890,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
         .outerjoin(part_summary, part_summary.c.work_order_id == order.id)
         .outerjoin(part_notice, (part_notice.work_order_id == order.id) & part_notice.is_current.is_(True))
         .outerjoin(notifications, (notifications.c.order_id == order.id) & order.delivered_at.is_(None))
+        .outerjoin(ranked_reminders, (ranked_reminders.c.work_order_id == order.id) & (ranked_reminders.c.position == 1))
         .options(
             load_only(order.id, order.status, order.expected_delivery_on, order.expected_delivery_time, order.delivery_delay_reason,
                       order.delivery_plan_revision, order.delivered_at, order.delivered_by_name),
@@ -1889,7 +1906,8 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
     jobs = []
     delivered = []
     for (job, code, brand, model, technician_id, technician_name, active_estimate, current_invoice,
-         received, notice, recipient_available, pending_extra, notified_at, notified_revision) in db.execute(query):
+         received, notice, recipient_available, pending_extra, notified_at, notified_revision,
+         reminder_id, reminder_actor, reminded_at) in db.execute(query):
         pending = pending_by_job.get(job.id, []) if not job.delivered_at else []
         affected = parts_affecting_delivery(pending, job.expected_delivery_on)
         balance = (
@@ -1932,6 +1950,10 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
             affected_parts=affected,
             parts_delivery_conflict=bool(pending and job.expected_delivery_on and pending[0].expected_on > job.expected_delivery_on),
             part_notification=part_notification_status(notice, job, bool(recipient_available)) if notice and not pending else None,
+            last_part_reminder=schemas.WorkshopPartReminder(
+                id=reminder_id, actor_name=reminder_actor, reminded_at=reminded_at,
+                can_remind_at=reminded_at + PART_NOTIFICATION_REMINDER_INTERVAL,
+            ) if reminded_at and not pending else None,
             delivered_at=job.delivered_at,
             delivered_by_name=job.delivered_by_name,
         ))
@@ -2092,6 +2114,13 @@ def part_notification_reminder_read(event: models.AuditEvent) -> schemas.PartNot
     )
 
 
+def workshop_part_reminder(event: models.AuditEvent) -> schemas.WorkshopPartReminder:
+    return schemas.WorkshopPartReminder(
+        id=event.id, actor_name=event.event_data["actor_name"], reminded_at=event.created_at,
+        can_remind_at=event.created_at + PART_NOTIFICATION_REMINDER_INTERVAL,
+    )
+
+
 @app.get(f"{settings.api_prefix}/part-ready-notifications", response_model=list[schemas.PartReadyNotificationRead])
 def list_part_ready_notifications(request: Request, response: Response, db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
@@ -2183,7 +2212,7 @@ def list_work_order_part_notifications(
 
 @app.post(
     f"{settings.api_prefix}/work-orders/{{work_order_id}}/part-notifications/{{receipt_id}}/reminders",
-    response_model=schemas.PartNotificationReminderRead, status_code=201,
+    response_model=schemas.WorkshopPartReminder, status_code=201,
 )
 def remind_part_ready_notification(
     work_order_id: uuid.UUID, receipt_id: uuid.UUID, payload: schemas.PartNotificationReminderCreate,
@@ -2194,12 +2223,14 @@ def remind_part_ready_notification(
     job = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
     response.headers["Cache-Control"] = "private, no-store"
     event = models.AuditEvent
-    match = part_notification_reminder_events(owner_id, job.id).where(
+    reminders = part_notification_reminder_events(owner_id, job.id).where(
         event.event_data["receipt_id"].as_string() == receipt_id.hex,
+    )
+    match = reminders.where(
         event.event_data["request_id"].as_string() == str(payload.request_id), event.actor_id == actor.id,
     )
     if existing := db.scalar(match):
-        return part_notification_reminder_read(existing)
+        return workshop_part_reminder(existing)
     notice = models.PartReadyNotification
     unread = db.scalar(select(notice.receipt_id).where(
         notice.work_order_id == job.id, notice.receipt_id == receipt_id,
@@ -2213,16 +2244,28 @@ def remind_part_ready_notification(
     ))
     if recipient_id is None:
         raise HTTPException(status_code=409, detail="Sorumlu ustanın aktif bir bildirim hesabı yok")
+    now = datetime.now(timezone.utc)
+    latest = db.scalar(reminders.order_by(event.created_at.desc(), event.id.desc()).limit(1))
+    if latest is not None:
+        last_reminder = workshop_part_reminder(latest)
+        if last_reminder.can_remind_at > now:
+            retry_after = ceil((last_reminder.can_remind_at - now).total_seconds())
+            raise HTTPException(
+                status_code=429,
+                detail={"code": "part_reminder_cooldown", "message": "Yeni hatırlatma için bekleyin",
+                        "last_reminder": last_reminder.model_dump(mode="json")},
+                headers={"Retry-After": str(retry_after)},
+            )
     auth.add_audit_event(
         db, owner_id, PART_NOTIFICATION_REMINDER_EVENT, entity_type="work_order", entity_id=job.id,
         event_data={
             "receipt_id": receipt_id.hex, "recipient_id": str(recipient_id),
             "request_id": str(payload.request_id), "actor_name": actor.full_name,
         },
-        created_at=datetime.now(timezone.utc),
+        created_at=now,
     )
     db.commit()
-    return part_notification_reminder_read(db.scalars(match).one())
+    return workshop_part_reminder(db.scalars(match).one())
 
 
 @app.patch(

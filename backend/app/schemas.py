@@ -416,6 +416,10 @@ class PartNotificationReminderRead(BaseModel):
     reminded_at: UtcTimestamp
 
 
+class WorkshopPartReminder(PartNotificationReminderRead):
+    can_remind_at: UtcTimestamp
+
+
 class PartNotificationStatus(BaseModel):
     receipt_id: uuid.UUID
     created_at: UtcTimestamp
@@ -453,6 +457,7 @@ class WorkshopQueueItem(BaseModel):
     affected_parts: list[AffectedPartOrder] = Field(default_factory=list)
     parts_delivery_conflict: bool = False
     part_notification: PartNotificationStatus | None = None
+    last_part_reminder: WorkshopPartReminder | None = None
     delivered_at: UtcTimestamp | None = None
     delivered_by_name: str | None = None
 
