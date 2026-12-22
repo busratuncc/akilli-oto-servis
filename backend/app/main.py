@@ -2314,9 +2314,12 @@ def part_reminder_batch_has_retry(owner_id: uuid.UUID):
 
 def part_reminder_batch_read(
     event: models.AuditEvent, has_retry: bool = False, search: str = "", technician_id: uuid.UUID | None = None,
+    read_receipts=None,
 ) -> schemas.PartReminderBatchRead:
     results = [
-        schemas.PartReminderBatchResult.model_validate(row)
+        schemas.PartReminderBatchResultRead.model_validate({
+            **row, **part_reminder_report.notification_read_details(event, row, read_receipts or {}),
+        })
         for row in part_reminder_report.matching_results(event, search, technician_id)
     ]
     return schemas.PartReminderBatchRead(
@@ -2413,8 +2416,10 @@ def list_part_reminder_batches(
         ))
     page_size = 10
     rows = db.execute(query.limit(page_size + 1)).all()
+    page = rows[:page_size]
+    receipts = part_reminder_report.read_receipts(db, owner_id, [batch for batch, _ in page], search, technician_id)
     return schemas.PartReminderBatchHistory(
-        batches=[part_reminder_batch_read(batch, has_retry, search, technician_id) for batch, has_retry in rows[:page_size]],
+        batches=[part_reminder_batch_read(batch, has_retry, search, technician_id, receipts) for batch, has_retry in page],
         next_before=rows[page_size - 1][0].id if len(rows) > page_size else None,
         senders=part_reminder_batch_senders(db, owner_id) if before is None else [],
         technicians=part_reminder_batch_technicians(db, owner_id) if before is None else [],
@@ -2444,21 +2449,22 @@ def export_part_reminder_batches(
             for page in batches.partitions():
                 output.seek(0)
                 output.truncate(0)
-                for actor, sent_at, order_code, result, reason, technician in part_reminder_report.report_rows(
-                    page, language, search, technician_id,
+                for actor, sent_at, order_code, result, reason, technician, read_state, read_at in part_reminder_report.report_rows(
+                    db, owner_id, page, language, search, technician_id,
                 ):
                     counts[result] += 1
                     writer.writerow([
                         csv_cell(actor), sent_at, order_code, part_reminder_report.result_label(result, language),
-                        csv_cell(reason), csv_cell(technician),
+                        csv_cell(reason), csv_cell(technician), read_state, read_at,
                     ])
                 yield output.getvalue()
         output.seek(0)
         output.truncate(0)
         writer.writerow([])
-        writer.writerow([part_reminder_report.SUMMARY_TITLE[language], "Adet" if language == "tr" else "Count", "", "", "", ""])
+        empty_cells = [""] * (len(part_reminder_report.HEADERS[language]) - 2)
+        writer.writerow([part_reminder_report.SUMMARY_TITLE[language], "Adet" if language == "tr" else "Count", *empty_cells])
         for label, count in part_reminder_report.summary_counts(counts, language):
-            writer.writerow([label, count, "", "", "", ""])
+            writer.writerow([label, count, *empty_cells])
         yield output.getvalue()
 
     return StreamingResponse(rows(), media_type="text/csv", headers={
@@ -2480,7 +2486,10 @@ def download_part_reminder_batches_pdf(
     search = part_reminder_report.normalize_search(search)
     query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome, search, technician_id)
     batches = db.scalars(query.execution_options(yield_per=100))
-    entries = list(part_reminder_report.report_rows(batches, language, search, technician_id))
+    entries = [
+        row for page in batches.partitions()
+        for row in part_reminder_report.report_rows(db, owner_id, page, language, search, technician_id)
+    ]
     db.rollback()
     return pdf_response(part_reminder_report.render_pdf(entries, workshop, date_range, language), "toplu-hatirlatma-gecmisi")
 
@@ -2533,8 +2542,13 @@ def send_part_reminder_batch(
     replay = events.where(
         event.id == payload.request_id, event.actor_id == actor.id, event.entity_id == payload.retry_of,
     ).add_columns(has_retry)
+
+    def batch_response(batch: models.AuditEvent, retried: bool = False):
+        receipts = part_reminder_report.read_receipts(db, owner_id, [batch], "", None)
+        return part_reminder_batch_read(batch, retried, read_receipts=receipts)
+
     if existing := db.execute(replay).one_or_none():
-        return part_reminder_batch_read(*existing)
+        return batch_response(*existing)
 
     targets = payload.targets or []
     previous_results = {}
@@ -2543,7 +2557,7 @@ def send_part_reminder_batch(
         if previous is None:
             raise HTTPException(status_code=404, detail="Toplu hatırlatma bulunamadı")
         if existing := db.execute(replay).one_or_none():
-            return part_reminder_batch_read(*existing)
+            return batch_response(*existing)
         if db.scalar(events.where(event.entity_id == previous.id).with_only_columns(event.id).limit(1)):
             raise HTTPException(status_code=409, detail="Bu toplu hatırlatma zaten tekrar denendi")
         for result in part_reminder_batch_read(previous).results:
@@ -2564,10 +2578,11 @@ def send_part_reminder_batch(
     except IntegrityError:
         db.rollback()
         if existing := db.execute(replay).one_or_none():
-            return part_reminder_batch_read(*existing)
+            return batch_response(*existing)
         raise HTTPException(status_code=409, detail="Toplu hatırlatma isteği zaten kullanıldı") from None
 
     results = {}
+    recipients = {}
     # Lock work orders in the same order in concurrent batches.
     for target in sorted(targets, key=lambda item: item.work_order_id):
         prior = previous_results.get(target.work_order_id)
@@ -2588,6 +2603,7 @@ def send_part_reminder_batch(
                 if recipient_technician := recorded.event_data.get("technician_id"):
                     result.technician_id = uuid.UUID(recipient_technician)
                     result.technician_name = recorded.event_data["technician_name"]
+                recipients[target.work_order_id] = recorded.event_data.get("recipient_id")
         except HTTPException as exc:
             result.status = "skipped"
             result.reason = exc.detail["code"] if isinstance(exc.detail, dict) else "notFound"
@@ -2599,9 +2615,12 @@ def send_part_reminder_batch(
 
     batch.event_data = {
         "actor_name": actor.full_name,
-        "results": [results[target.work_order_id].model_dump(mode="json") for target in targets],
+        "results": [
+            {**results[target.work_order_id].model_dump(mode="json"), "recipient_id": recipients.get(target.work_order_id)}
+            for target in targets
+        ],
     }
-    result = part_reminder_batch_read(batch)
+    result = batch_response(batch)
     db.commit()
     return result
 

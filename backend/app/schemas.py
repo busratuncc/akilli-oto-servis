@@ -441,6 +441,7 @@ class PartReminderBatchCreate(BaseModel):
 
 
 PartReminderResultStatus = Literal["sent", "skipped", "failed"]
+PartReminderReadState = Literal["read", "unread", "unavailable", "reader_unknown", "other_reader", "not_sent"]
 
 
 class PartReminderBatchResult(PartReminderBatchTarget):
@@ -452,13 +453,19 @@ class PartReminderBatchResult(PartReminderBatchTarget):
     reason: str | None = None
 
 
+class PartReminderBatchResultRead(PartReminderBatchResult):
+    read_state: PartReminderReadState
+    read_at: UtcTimestamp | None = None
+    read_by_name: str | None = None
+
+
 class PartReminderBatchRead(BaseModel):
     id: uuid.UUID
     actor_name: str
     created_at: UtcTimestamp
     retry_of: uuid.UUID | None
     can_retry: bool
-    results: list[PartReminderBatchResult]
+    results: list[PartReminderBatchResultRead]
 
 
 class PartReminderSender(BaseModel):

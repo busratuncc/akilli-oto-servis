@@ -7,6 +7,8 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app import models, scheduling, schemas
 from app.date_range import DateRange
@@ -15,13 +17,21 @@ from app.pdf_documents import (
 )
 
 HEADERS = {
-    "tr": ("Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni", "Usta"),
-    "en": ("Sender", "Sent at", "Work order", "Result", "Skip reason", "Mechanic"),
+    "tr": ("Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni", "Usta", "Okunma durumu", "Okunma tarihi"),
+    "en": ("Sender", "Sent at", "Work order", "Result", "Skip reason", "Mechanic", "Read status", "Read at"),
 }
 RESULTS = {
     "sent": ("Gönderildi", "Sent"),
     "skipped": ("Atlandı", "Skipped"),
     "failed": ("Gönderim doğrulanamadı", "Delivery unconfirmed"),
+}
+READ_STATES = {
+    "read": ("Okundu", "Read"),
+    "unread": ("Okunmadı", "Unread"),
+    "unavailable": ("Okunma bilgisi yok", "Read status unavailable"),
+    "reader_unknown": ("Okuyan hesap bilinmiyor", "Reader account unknown"),
+    "other_reader": ("Başka hesap okudu", "Read by another account"),
+    "not_sent": ("Hatırlatma gönderilmedi", "Reminder not sent"),
 }
 SUMMARY_TITLE = {"tr": "Gönderim özeti", "en": "Delivery summary"}
 SUMMARY_LABELS = {
@@ -40,7 +50,12 @@ SKIP_REASONS = {
 }
 
 
-ReportRow = tuple[str, str, str, schemas.PartReminderResultStatus, str, str]
+ReportRow = tuple[str, str, str, schemas.PartReminderResultStatus, str, str, str, str]
+ResultKey = tuple[UUID, UUID, UUID]
+
+
+def report_timestamp(value: str) -> str:
+    return value[:19].replace("T", "\n")
 
 
 def result_label(status: schemas.PartReminderResultStatus, language: schemas.Language) -> str:
@@ -66,18 +81,93 @@ def matching_results(batch: models.AuditEvent, search: str, technician_id: UUID 
             yield item
 
 
+def result_key(batch: models.AuditEvent, item: dict) -> ResultKey:
+    return batch.id, UUID(item["work_order_id"]), UUID(item["receipt_id"])
+
+
+def read_receipts(
+    db: Session, owner_id: UUID, batches: Iterable[models.AuditEvent],
+    search: str, technician_id: UUID | None,
+) -> dict[ResultKey, dict]:
+    targets = {
+        result_key(batch, row): row for batch in batches for row in matching_results(batch, search, technician_id)
+        if row["status"] == "sent" or row.get("reason") == "part_reminder_read"
+    }
+    if not targets:
+        return {}
+    notice = models.PartReadyNotification
+    receipt_ids = {receipt_id for _, _, receipt_id in targets}
+    notices = {
+        (row.work_order_id, row.receipt_id): row
+        for row in db.scalars(
+            select(notice).join(models.WorkOrder, models.WorkOrder.id == notice.work_order_id)
+            .join(models.Vehicle, models.Vehicle.id == models.WorkOrder.vehicle_id)
+            .where(models.Vehicle.owner_id == owner_id, notice.receipt_id.in_(receipt_ids))
+        )
+    }
+    # Earlier batches stored the recipient account in the associated delivery event.
+    legacy = {key for key, row in targets.items() if row["status"] == "sent" and not row.get("recipient_id")}
+    recipients = {}
+    if legacy:
+        event = models.AuditEvent
+        for job_id, data in db.execute(
+            select(event.entity_id, event.event_data).where(
+                event.user_id == owner_id, event.entity_type == "work_order",
+                event.event_type == "work_order.part_notification_reminded",
+                event.event_data["request_id"].as_string().in_({str(batch_id) for batch_id, _, _ in legacy}),
+                event.event_data["receipt_id"].as_string().in_({receipt.hex for _, _, receipt in legacy}),
+            )
+        ):
+            key = UUID(data["request_id"]), job_id, UUID(data["receipt_id"])
+            if key in legacy:
+                recipients[key] = data.get("recipient_id")
+
+    result = {}
+    for key, item in targets.items():
+        _, job_id, receipt_id = key
+        record = notices.get((job_id, receipt_id))
+        if record is None:
+            continue
+        if record.read_at is None:
+            result[key] = {"read_state": "unread"}
+            continue
+        recipient = item.get("recipient_id") or recipients.get(key)
+        state = "read"
+        if item["status"] == "sent":
+            if not recipient or not record.read_by_id:
+                state = "reader_unknown"
+            elif str(record.read_by_id) != recipient:
+                state = "other_reader"
+        result[key] = {"read_state": state, "read_at": record.read_at, "read_by_name": record.read_by_name}
+    return result
+
+
+def notification_read_details(batch: models.AuditEvent, row: dict, receipts: Mapping[ResultKey, dict]) -> dict:
+    if receipt := receipts.get(result_key(batch, row)):
+        return receipt
+    if row["status"] == "sent":
+        return {"read_state": "unavailable"}
+    return {"read_state": "unavailable" if row.get("reason") == "part_reminder_read" else "not_sent"}
+
+
 def report_rows(
-    batches: Iterable[models.AuditEvent], language: schemas.Language, search: str = "", technician_id: UUID | None = None,
+    db: Session, owner_id: UUID, batches: list[models.AuditEvent], language: schemas.Language,
+    search: str, technician_id: UUID | None,
 ) -> Iterator[ReportRow]:
     locale = 0 if language == "tr" else 1
+    receipts = read_receipts(db, owner_id, batches, search, technician_id)
     for batch in batches:
         sent_at = schemas.to_utc(batch.created_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
         for item in matching_results(batch, search, technician_id):
             code = item.get("reason") or ""
             reason = SKIP_REASONS.get(code, (code, code))[locale] if item["status"] == "skipped" else ""
+            read = notification_read_details(batch, item, receipts)
+            read_at = read.get("read_at")
+            read_time = schemas.to_utc(read_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds") if read_at else ""
             yield (
                 batch.event_data["actor_name"], sent_at, f"SE-{item['work_order_id'][:6].upper()}",
                 item["status"], reason, item.get("technician_name") or ("Belirtilmemiş" if language == "tr" else "Not recorded"),
+                READ_STATES[read["read_state"]][locale], read_time,
             )
 
 
@@ -95,6 +185,7 @@ def render_pdf(
     )
     body = ParagraphStyle("reminderBody", fontName=REGULAR, fontSize=9, leading=13, textColor=INK)
     header = ParagraphStyle("reminderHeader", parent=body, fontName=BOLD, textColor=colors.white)
+    timestamp = ParagraphStyle("reminderTimestamp", parent=body, fontSize=8, leading=12)
     caption = ParagraphStyle("reminderCaption", parent=body, fontName=BOLD, textColor=ACCENT, spaceAfter=4)
     heading = ParagraphStyle("reminderTitle", parent=body, fontName=BOLD, fontSize=23, leading=29, spaceAfter=6)
     meta = ParagraphStyle("reminderMeta", parent=body, textColor=MUTED, spaceAfter=3)
@@ -129,12 +220,13 @@ def render_pdf(
 
     if entries:
         table_rows = [[paragraph(label, header) for label in HEADERS[language]]]
-        for sender, sent_at, order_code, result, reason, technician in entries:
-            display_time = f"{sent_at[:10]} {sent_at[11:19]}"
-            values = (sender, display_time, order_code, result_label(result, language), reason, technician)
-            table_rows.append([paragraph(value, body) for value in values])
+        for sender, sent_at, order_code, result, reason, technician, read_status, read_at in entries:
+            display_time = report_timestamp(sent_at)
+            read_time = report_timestamp(read_at)
+            values = (sender, display_time, order_code, result_label(result, language), reason, technician, read_status, read_time)
+            table_rows.append([paragraph(value, timestamp if index in (1, 7) else body) for index, value in enumerate(values)])
         table = LongTable(
-            table_rows, colWidths=[144, 117, 73, 113, width - 592, 145], repeatRows=1, hAlign="LEFT",
+            table_rows, colWidths=[97, 94, 76, 94, width - 606, 91, 63, 91], repeatRows=1, hAlign="LEFT",
         )
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), INK),

@@ -107,6 +107,12 @@ function ReminderBatch({ batch, open, busy, retry }: {
           <small>{t(result.status === "sent" ? "queue.reminderRecipient" : "queue.reminderAssignedTechnician", {
             name: result.technician_name ?? t("queue.reminderTechnicianUnknown"),
           })}</small>
+          <small>{t("queue.reminderRead." + result.read_state)}
+            {result.read_at && <>
+              {" · "}<time dateTime={result.read_at}>{formatDate(result.read_at, language, "Europe/Istanbul")}</time>
+              {result.read_by_name && " · " + result.read_by_name}
+            </>}
+          </small>
           {result.reason && <small>{t(`queue.reminderReason.${result.reason}`)}</small>}
         </li>)}
       </ul>
@@ -144,6 +150,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const activeRequest = useRef<AbortController | null>(null);
+  const loadedCursors = useRef<(string | undefined)[]>([]);
 
   const load = useCallback(async (before?: string) => {
     activeRequest.current?.abort();
@@ -160,6 +167,9 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
         setSenders(page.senders);
         setTechnicians(page.technicians);
         setSummary(page.summary);
+        loadedCursors.current = [undefined];
+      } else {
+        loadedCursors.current.push(before);
       }
       setNextBefore(page.next_before);
     } catch {
@@ -183,6 +193,28 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     void load();
     return () => activeRequest.current?.abort();
   }, [load]);
+
+  useEffect(() => {
+    if (busy || loading || failed || loadedKey !== requestKey || !batches.length) return;
+    const controller = new AbortController();
+    const refresh = () => {
+      if (document.hidden) return;
+      void Promise.all(loadedCursors.current.map((cursor) => api.partReminderBatches({
+        start_date, end_date, sender_id, technician_id, outcome, search: orderSearch,
+      }, cursor, controller.signal))).then((pages) => {
+        if (controller.signal.aborted) return;
+        const current = new Map(pages.flatMap((page) => page.batches.map((batch) => [batch.id, batch] as const)));
+        setBatches((previous) => previous.map((batch) => current.get(batch.id) ?? batch));
+      }).catch(() => {});
+    };
+    const timer = window.setInterval(refresh, 30_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [busy, loading, failed, loadedKey, requestKey, batches.length, start_date, end_date, sender_id, technician_id, outcome, orderSearch]);
 
   function applyFilters(filters: PartReminderHistoryFilters) {
     const params = new URLSearchParams(search);
