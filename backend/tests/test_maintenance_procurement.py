@@ -391,8 +391,8 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert batch["can_retry"] and batch["retry_of"] is None
     assigned = {"technician_id": technician["id"], "technician_name": "Atölye Ustası"}
     [already_read] = checked(owner.get(f"/api/work-orders/{read['work_order_id']}/part-notifications"))
-    no_read = {"read_at": None, "read_by_name": None}
-    read_info = {key: already_read[key] for key in no_read}
+    no_read = {"read_at": None, "read_by_name": None, "read_delay_seconds": None}
+    read_info = {**no_read, "read_at": already_read["read_at"], "read_by_name": already_read["read_by_name"]}
     assert batch["results"] == [
         {**sent, **assigned, **no_read, "vehicle_code": "BULK-SENT", "vehicle_description": "Test Car",
          "status": "sent", "reason": None, "read_state": "unread"},
@@ -466,7 +466,10 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert response.content.startswith(b"\xef\xbb\xbf")
     details, summary = response.content.decode("utf-8-sig").split("\r\n\r\n", 1)
     reader = DictReader(StringIO(details))
-    assert reader.fieldnames == ["Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni", "Usta", "Okunma durumu", "Okunma tarihi"]
+    assert reader.fieldnames == [
+        "Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni", "Usta",
+        "Okunma durumu", "Okunma tarihi", "Okunma süresi",
+    ]
     exported = list(reader)
     assert len(exported) == 14  # Ten newer rows and all four jobs in the older matching batch.
     assert [row["Sonuç"] for row in exported[-4:]] == ["Gönderildi", "Atlandı", "Atlandı", "Gönderim doğrulanamadı"]
@@ -477,19 +480,22 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert {row["Gönderen"] for row in exported} == {sender["full_name"]}
     assert [row["Okunma durumu"] for row in exported[-4:]] == ["Okunmadı", "Hatırlatma gönderilmedi", "Okundu", "Hatırlatma gönderilmedi"]
     assert exported[-2]["Okunma tarihi"].endswith("+03:00")
+    assert all(row["Okunma süresi"] == "" for row in exported)
+    empty_summary_cells = [""] * 7
     assert list(csv_reader(StringIO(summary))) == [
-        ["Gönderim özeti", "Adet", "", "", "", "", "", ""],
-        ["Gönderilen", "1", "", "", "", "", "", ""],
-        ["Atlanan", "12", "", "", "", "", "", ""],
-        ["Gönderimi doğrulanamayan", "1", "", "", "", "", "", ""],
-        ["Okundu", "11", "", "", "", "", "", ""],
-        ["Okunmadı", "1", "", "", "", "", "", ""],
+        ["Gönderim özeti", "Adet", *empty_summary_cells],
+        ["Gönderilen", "1", *empty_summary_cells],
+        ["Atlanan", "12", *empty_summary_cells],
+        ["Gönderimi doğrulanamayan", "1", *empty_summary_cells],
+        ["Okundu", "11", *empty_summary_cells],
+        ["Okunmadı", "1", *empty_summary_cells],
     ]
 
     day = date(2026, 6, 10)
     midnight = scheduling.local_day_start(day)
     next_day = scheduling.local_day_start(day + timedelta(days=1))
     earliest, latest = skipped_page["batches"][:2]
+    send_id = UUID(reminder_history(sent)[0]["id"])
     with main.SessionLocal() as db:
         for item, timestamp in [
             (earliest, midnight - timedelta(seconds=1)), (batch, midnight),
@@ -497,6 +503,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         ]:
             db.get(models.AuditEvent, UUID(item["id"])).created_at = timestamp
         saved_batch = db.get(models.AuditEvent, UUID(batch["id"]))
+        db.get(models.AuditEvent, send_id).created_at = midnight + timedelta(seconds=4)
         saved_batch.event_data = {
             **saved_batch.event_data, "actor_name": '=Atölye, "Bir"',
             "results": [
@@ -518,18 +525,18 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     exported = list(DictReader(StringIO(details)))
     assert len(exported) == 4
     assert exported[0] == {
-        "Sender": '\'=Atölye, "Bir"', "Sent at": "2026-06-10T00:00:00+03:00",
+        "Sender": '\'=Atölye, "Bir"', "Sent at": "2026-06-10T00:00:04+03:00",
         "Work order": f"SE-{sent['work_order_id'][:6].upper()}", "Result": "Sent", "Skip reason": "", "Mechanic": "Atölye Ustası",
-        "Read status": "Unread", "Read at": "",
+        "Read status": "Unread", "Read at": "", "Time to read": "",
     }
     assert exported[2]["Skip reason"] == "The mechanic read the parts notification."
     assert list(csv_reader(StringIO(summary))) == [
-        ["Delivery summary", "Count", "", "", "", "", "", ""],
-        ["Sent", "1", "", "", "", "", "", ""],
-        ["Skipped", "2", "", "", "", "", "", ""],
-        ["Delivery unconfirmed", "1", "", "", "", "", "", ""],
-        ["Read", "1", "", "", "", "", "", ""],
-        ["Unread", "1", "", "", "", "", "", ""],
+        ["Delivery summary", "Count", *empty_summary_cells],
+        ["Sent", "1", *empty_summary_cells],
+        ["Skipped", "2", *empty_summary_cells],
+        ["Delivery unconfirmed", "1", *empty_summary_cells],
+        ["Read", "1", *empty_summary_cells],
+        ["Unread", "1", *empty_summary_cells],
     ]
     assert owner.get(export_url, params={**export_filters, "end_date": day - timedelta(days=1)}).status_code == 422
     report = " ".join(" ".join(pdf_pages(
@@ -540,7 +547,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         '=Atölye, "Bir"', "2026-06-10 00:00:00", "Sent", "Skipped", "Delivery unconfirmed",
         "The mechanic read the parts notification.", "The work order is no longer accessible.",
         "Delivery summary", "Sent 1", "Skipped 2", "Delivery unconfirmed 1", "Mechanic", "Atölye Ustası",
-        "Read status", "Read at", "Unread", "Reminder not sent", "Read 1", "Unread 1",
+        "Read status", "Read at", "Time to read", "Unread", "Reminder not sent", "Read 1", "Unread 1",
     ):
         assert value in report
     matching_orders = {f"SE-{target['work_order_id'][:6].upper()}" for target in targets}
@@ -626,11 +633,31 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     [other_reader] = filtered(search=sent_code)["batches"][0]["results"]
     assert other_reader["read_state"] == "other_reader" and other_reader["read_at"]
     assert other_reader["read_by_name"] == sender["full_name"]
+    assert other_reader["read_delay_seconds"] is None
     assert not filtered(**unread_filters)["batches"]
     assert [row["work_order_id"] for row in filtered(**read_filters)["batches"][0]["results"]] == [read["work_order_id"]]
     checked(owner.patch(f"/api/part-ready-notifications/{failed['receipt_id']}/read"), 204)
+    retry_send_id = UUID(reminder_history(failed)[0]["id"])
+    delay = timedelta(days=2, hours=3, minutes=4, seconds=17)
+    with main.SessionLocal() as db:
+        read_at = db.get(models.PartReadyNotification, UUID(failed["receipt_id"])).read_at
+        retry_send = db.get(models.AuditEvent, retry_send_id)
+        retry_send.created_at = read_at - delay
+        db.get(models.AuditEvent, UUID(retried["id"])).created_at = retry_send.created_at - timedelta(minutes=8)
+        db.commit()
     [read_after_retry] = filtered(sender_id=colleague_id)["batches"][0]["results"]
     assert read_after_retry["read_state"] == "read" and read_after_retry["read_at"]
+    assert read_after_retry["read_delay_seconds"] == int(delay.total_seconds())
+    for language, column, expected in (
+        ("tr", "Okunma süresi", "2 gün 3 sa 4 dk 17 sn"),
+        ("en", "Time to read", "2 d 3 h 4 min 17 s"),
+    ):
+        filters = {"sender_id": colleague_id, "read_state": "read", "language": language}
+        detail, _ = owner.get(export_url, params=filters).content.decode("utf-8-sig").split("\r\n\r\n", 1)
+        [row] = list(DictReader(StringIO(detail)))
+        assert row[column] == expected
+        report = " ".join(" ".join(pdf_pages(owner.get(pdf_url, params=filters), "toplu-hatirlatma-gecmisi")).split())
+        assert column in report and expected in report
     # Older batches have no recipient on their row. The matching send event supplies it.
     with main.SessionLocal() as db:
         event = db.get(models.AuditEvent, UUID(retried["id"]))
@@ -693,7 +720,8 @@ def test_bulk_part_reminder_pdf_includes_all_pages_with_repeated_headers(clients
     assert len(pages) >= 3
     for page_number, page in enumerate(pages, start=1):
         words = " ".join(page.split())
-        for title in ("Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni", "Usta", "Okunma durumu", "Okunma tarihi"):
+        for title in ("Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni", "Usta",
+                      "Okunma durumu", "Okunma tarihi", "Okunma süresi"):
             assert title in words
         assert f"Sayfa {page_number}" in page
     report = " ".join(" ".join(pages).split())

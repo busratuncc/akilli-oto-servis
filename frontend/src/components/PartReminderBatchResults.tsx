@@ -21,6 +21,18 @@ const summaryLabels = {
   unread: "queue.reminderRead.unread",
 } as const;
 
+function formatReadDelay(seconds: number, language: "tr" | "en") {
+  const units = language === "tr" ? ["gün", "sa", "dk", "sn"] : ["d", "h", "min", "s"];
+  const parts: string[] = [];
+  let remaining = seconds;
+  [86400, 3600, 60, 1].forEach((size, index) => {
+    const count = Math.floor(remaining / size);
+    remaining %= size;
+    if (count) parts.push(`${count} ${units[index]}`);
+  });
+  return parts.length ? parts.join(" ") : `0 ${units[3]}`;
+}
+
 function HistoryFilters({ filters, senders, technicians, busy, apply }: {
   filters: PartReminderHistoryFilters;
   senders: PartReminderSender[];
@@ -123,6 +135,11 @@ function ReminderBatch({ batch, open, busy, retry }: {
               {result.read_by_name && " · " + result.read_by_name}
             </>}
           </small>
+          {typeof result.read_delay_seconds === "number" && <small>
+            {t("queue.reminderReadDelay")} · <time dateTime={`PT${result.read_delay_seconds}S`}>
+              {formatReadDelay(result.read_delay_seconds, language)}
+            </time>
+          </small>}
           {result.reason && <small>{t(`queue.reminderReason.${result.reason}`)}</small>}
         </li>)}
       </ul>

@@ -177,6 +177,7 @@ export type PartReminderBatchResult = PartReminderBatchTarget & {
   read_state: PartReminderReadState;
   read_at: string | null;
   read_by_name: string | null;
+  read_delay_seconds: number | null;
 };
 
 export type PartReminderBatch = {

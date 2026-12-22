@@ -458,6 +458,7 @@ class PartReminderBatchResultRead(PartReminderBatchResult):
     read_state: PartReminderReadState
     read_at: UtcTimestamp | None = None
     read_by_name: str | None = None
+    read_delay_seconds: int | None = None
 
 
 class PartReminderBatchRead(BaseModel):

@@ -2511,14 +2511,15 @@ def export_part_reminder_batches(
             for page in batches.partitions():
                 output.seek(0)
                 output.truncate(0)
-                for actor, sent_at, order_code, result, reason, technician, receipt_state, read_at in part_reminder_report.report_rows(
+                for actor, sent_at, order_code, result, reason, technician, receipt_state, read_at, read_delay in part_reminder_report.report_rows(
                     db, owner_id, page, language, search, technician_id, read_state,
                 ):
                     counts[result] += 1
                     counts[receipt_state] += 1
                     writer.writerow([
                         csv_cell(actor), sent_at, order_code, part_reminder_report.result_label(result, language),
-                        csv_cell(reason), csv_cell(technician), part_reminder_report.read_state_label(receipt_state, language), read_at,
+                        csv_cell(reason), csv_cell(technician), part_reminder_report.read_state_label(receipt_state, language),
+                        read_at, read_delay,
                     ])
                 yield output.getvalue()
         output.seek(0)

@@ -17,8 +17,8 @@ from app.pdf_documents import (
 )
 
 HEADERS = {
-    "tr": ("Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni", "Usta", "Okunma durumu", "Okunma tarihi"),
-    "en": ("Sender", "Sent at", "Work order", "Result", "Skip reason", "Mechanic", "Read status", "Read at"),
+    "tr": ("Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni", "Usta", "Okunma durumu", "Okunma tarihi", "Okunma süresi"),
+    "en": ("Sender", "Sent at", "Work order", "Result", "Skip reason", "Mechanic", "Read status", "Read at", "Time to read"),
 }
 RESULTS = {
     "sent": ("Gönderildi", "Sent"),
@@ -52,7 +52,7 @@ SKIP_REASONS = {
 }
 
 
-ReportRow = tuple[str, str, str, schemas.PartReminderResultStatus, str, str, schemas.PartReminderReadState, str]
+ReportRow = tuple[str, str, str, schemas.PartReminderResultStatus, str, str, schemas.PartReminderReadState, str, str]
 ResultKey = tuple[UUID, UUID, UUID]
 
 
@@ -66,6 +66,18 @@ def result_label(status: schemas.PartReminderResultStatus, language: schemas.Lan
 
 def read_state_label(status: schemas.PartReminderReadState, language: schemas.Language) -> str:
     return READ_STATES[status][0 if language == "tr" else 1]
+
+
+def format_read_delay(seconds: int | None, language: schemas.Language) -> str:
+    if seconds is None:
+        return ""
+    units = ("gün", "sa", "dk", "sn") if language == "tr" else ("d", "h", "min", "s")
+    parts = []
+    for size, unit in zip((86400, 3600, 60, 1), units):
+        count, seconds = divmod(seconds, size)
+        if count:
+            parts.append(f"{count} {unit}")
+    return " ".join(parts) if parts else f"0 {units[-1]}"
 
 
 def summary_counts(counts: Mapping[str, int], language: schemas.Language) -> list[tuple[str, int]]:
@@ -111,40 +123,47 @@ def read_receipts(
             .where(models.Vehicle.owner_id == owner_id, notice.receipt_id.in_(receipt_ids))
         )
     }
-    # Earlier batches stored the recipient account in the associated delivery event.
-    legacy = {key for key, row in targets.items() if row["status"] == "sent" and not row.get("recipient_id")}
-    recipients = {}
-    if legacy:
+    # Each work-order event records when its reminder was sent.
+    sent = {key for key, row in targets.items() if row["status"] == "sent"}
+    deliveries = {}
+    if sent:
         event = models.AuditEvent
-        for job_id, data in db.execute(
-            select(event.entity_id, event.event_data).where(
+        for job_id, sent_at, data in db.execute(
+            select(event.entity_id, event.created_at, event.event_data).where(
                 event.user_id == owner_id, event.entity_type == "work_order",
                 event.event_type == "work_order.part_notification_reminded",
-                event.event_data["request_id"].as_string().in_({str(batch_id) for batch_id, _, _ in legacy}),
-                event.event_data["receipt_id"].as_string().in_({receipt.hex for _, _, receipt in legacy}),
+                event.event_data["request_id"].as_string().in_({str(batch_id) for batch_id, _, _ in sent}),
+                event.event_data["receipt_id"].as_string().in_({receipt.hex for _, _, receipt in sent}),
             )
         ):
             key = UUID(data["request_id"]), job_id, UUID(data["receipt_id"])
-            if key in legacy:
-                recipients[key] = data.get("recipient_id")
+            if key in sent:
+                deliveries[key] = sent_at, data.get("recipient_id")
 
     result = {}
     for key, item in targets.items():
         _, job_id, receipt_id = key
         record = notices.get((job_id, receipt_id))
+        sent_at, original_recipient = deliveries.get(key, (None, None))
         if record is None:
+            result[key] = {"read_state": "unavailable", "sent_at": sent_at}
             continue
         if record.read_at is None:
-            result[key] = {"read_state": "unread"}
+            result[key] = {"read_state": "unread", "sent_at": sent_at}
             continue
-        recipient = item.get("recipient_id") or recipients.get(key)
+        recipient = item.get("recipient_id") or original_recipient
         state = "read"
         if item["status"] == "sent":
             if not recipient or not record.read_by_id:
                 state = "reader_unknown"
             elif str(record.read_by_id) != recipient:
                 state = "other_reader"
-        result[key] = {"read_state": state, "read_at": record.read_at, "read_by_name": record.read_by_name}
+        receipt = {"read_state": state, "sent_at": sent_at, "read_at": record.read_at, "read_by_name": record.read_by_name}
+        if state == "read" and sent_at is not None:
+            delay = (schemas.to_utc(record.read_at) - schemas.to_utc(sent_at)).total_seconds()
+            if delay >= 0:
+                receipt["read_delay_seconds"] = int(delay)
+        result[key] = receipt
     return result
 
 
@@ -174,16 +193,17 @@ def report_rows(
     locale = 0 if language == "tr" else 1
     receipts = read_receipts(db, owner_id, batches, search, technician_id)
     for batch in batches:
-        sent_at = schemas.to_utc(batch.created_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
         for item, read in results_with_read_details(batch, search, technician_id, receipts, read_state):
             code = item.get("reason") or ""
             reason = SKIP_REASONS.get(code, (code, code))[locale] if item["status"] == "skipped" else ""
             read_at = read.get("read_at")
             read_time = schemas.to_utc(read_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds") if read_at else ""
+            sent_at = read.get("sent_at") or batch.created_at
+            sent_time = schemas.to_utc(sent_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
             yield (
-                batch.event_data["actor_name"], sent_at, f"SE-{item['work_order_id'][:6].upper()}",
+                batch.event_data["actor_name"], sent_time, f"SE-{item['work_order_id'][:6].upper()}",
                 item["status"], reason, item.get("technician_name") or ("Belirtilmemiş" if language == "tr" else "Not recorded"),
-                read["read_state"], read_time,
+                read["read_state"], read_time, format_read_delay(read.get("read_delay_seconds"), language),
             )
 
 
@@ -237,14 +257,14 @@ def render_pdf(
 
     if entries:
         table_rows = [[paragraph(label, header) for label in HEADERS[language]]]
-        for sender, sent_at, order_code, result, reason, technician, read_status, read_at in entries:
+        for sender, sent_at, order_code, result, reason, technician, read_status, read_at, read_delay in entries:
             display_time = report_timestamp(sent_at)
             read_time = report_timestamp(read_at)
             values = (sender, display_time, order_code, result_label(result, language), reason, technician,
-                      read_state_label(read_status, language), read_time)
+                      read_state_label(read_status, language), read_time, read_delay)
             table_rows.append([paragraph(value, timestamp if index in (1, 7) else body) for index, value in enumerate(values)])
         table = LongTable(
-            table_rows, colWidths=[97, 94, 76, 94, width - 606, 91, 63, 91], repeatRows=1, hAlign="LEFT",
+            table_rows, colWidths=[90, 82, 73, 73, width - 626, 80, 70, 82, 76], repeatRows=1, hAlign="LEFT",
         )
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), INK),
