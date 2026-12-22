@@ -59,7 +59,9 @@ def test_update_saved_reminder_filter_preserves_id_and_replaces_criteria(clients
     assert checked(owner.get(PATH)) == [second, first]
 
     updated = checked(owner.put(url, json=edited))
-    assert updated == {**edited, "id": first["id"], "is_default": False, "is_shared": False, "is_owned": True}
+    assert updated == {
+        **edited, "id": first["id"], "is_default": False, "is_shared": False, "is_owned": True, "revision": 2,
+    }
     assert checked(owner.put(url, json=edited)) == updated
     assert checked(owner.get(PATH)) == [second, updated]
 
@@ -165,3 +167,54 @@ def test_shared_reminder_filters_respect_workshop_roles_and_personal_defaults(cl
     checked(owner.delete(f"/api/team/members/{teammate_id}"), 204)
     assert checked(teammate.get(PATH)) == []
     assert [row["id"] for row in checked(owner.get(PATH))] == [personal["id"]]
+
+
+def test_reminder_filter_copy_tracks_source_changes_without_overwriting_local_criteria(clients):
+    owner, teammate = clients
+    original = {"name": "Ekip", "filters": {"search": "ARAC-01", "min_read_seconds": 3600, "min_read_unit": "hours"}}
+    source = checked(owner.post(PATH, json=original), 201)
+    source_path = f"{PATH}/{source['id']}"
+    payload = {
+        "name": "Benim filtrem", "filters": {"search": "ARAC-02"},
+        "source": {"id": source["id"], "revision": source["revision"]},
+    }
+    checked(owner.put(f"{source_path}/sharing", json={"is_shared": True}), 204)
+    assert teammate.post(PATH, json=payload).status_code == 404
+    assert owner.post(PATH, json=payload).status_code == 404
+    _, invite = create_invite(owner, "shop2@example.com", "advisor")
+    checked(teammate.post("/api/team/accept", json=invite))
+
+    copy = checked(teammate.post(PATH, json=payload), 201)
+    copy_path = f"{PATH}/{copy['id']}"
+    assert copy["source"] == {"name": original["name"], "status": "current"}
+    assert copy["filters"] == payload["filters"]
+    assert not copy["is_shared"] and not copy["is_default"]
+    assert owner.put(f"{copy_path}/source").status_code == 404
+    assert teammate.put(f"{source_path}/source").status_code == 404
+    checked(teammate.put(f"{copy_path}/default", json={"is_default": True}), 204)
+    assert checked(owner.put(source_path, json=original))["revision"] == source["revision"]
+    newer = {"name": "Güncel ekip filtresi", "filters": {"search": "ARAC-03", "sort": "read_desc"}}
+    newer_source = checked(owner.put(source_path, json=newer))
+    assert newer_source["revision"] == source["revision"] + 1
+    assert checked(teammate.post(PATH, json={**payload, "name": "Eski kopya"}), 409)["detail"]["code"] == "reminder_filter_source_changed"
+
+    def own_copy():
+        return next(row for row in checked(teammate.get(PATH)) if row["id"] == copy["id"])
+
+    assert own_copy()["source"] == {"name": newer["name"], "status": "updated"}
+    assert own_copy()["filters"] == payload["filters"]
+    changed = checked(teammate.put(copy_path, json={"name": copy["name"], "filters": {"search": "ARAC-04"}}))
+    assert changed["source"]["status"] == "updated"
+    refreshed = checked(teammate.put(f"{copy_path}/source"))
+    assert refreshed == {
+        **changed, "filters": newer["filters"], "revision": changed["revision"] + 1,
+        "source": {"name": newer["name"], "status": "current"},
+    }
+    assert checked(teammate.put(f"{copy_path}/source")) == refreshed
+    assert checked(owner.get(PATH)) == [newer_source]
+
+    checked(owner.put(f"{source_path}/sharing", json={"is_shared": False}), 204)
+    assert own_copy()["source"] == {"name": newer["name"], "status": "unavailable"}
+    assert teammate.put(f"{copy_path}/source").status_code == 404
+    checked(owner.delete(source_path), 204)
+    assert own_copy() == {**refreshed, "source": {"name": newer["name"], "status": "unavailable"}}

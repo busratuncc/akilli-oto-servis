@@ -2720,6 +2720,30 @@ def list_part_reminder_batches(
 PART_REMINDER_SAVED_FILTER_PATH = f"{settings.api_prefix}/workshop-queue/part-reminder-batches/saved-filters"
 
 
+def shared_part_reminder_filters(owner_id: uuid.UUID):
+    saved_filter, member = models.PartReminderSavedFilter, models.TeamMembership
+    is_advisor = select(member.member_id).where(
+        member.member_id == saved_filter.user_id, member.owner_id == owner_id,
+        member.active.is_(True), member.role == "advisor",
+    ).exists()
+    return and_(
+        saved_filter.owner_id == owner_id, saved_filter.is_shared.is_(True),
+        or_(saved_filter.user_id == owner_id, is_advisor),
+    )
+
+
+def part_reminder_source_details(
+    copy: models.PartReminderSavedFilter, source: models.PartReminderSavedFilter | None,
+) -> schemas.PartReminderFilterSourceRead | None:
+    if source is not None:
+        return schemas.PartReminderFilterSourceRead(
+            name=source.name, status="current" if source.revision == copy.source_revision else "updated",
+        )
+    if copy.source_name is not None:
+        return schemas.PartReminderFilterSourceRead(name=copy.source_name, status="unavailable")
+    return None
+
+
 @app.get(
     PART_REMINDER_SAVED_FILTER_PATH, response_model=list[schemas.PartReminderSavedFilterRead],
     response_model_exclude_none=True,
@@ -2727,26 +2751,41 @@ PART_REMINDER_SAVED_FILTER_PATH = f"{settings.api_prefix}/workshop-queue/part-re
 def list_part_reminder_saved_filters(request: Request, response: Response, db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
     user_id, owner_id = request.state.user.id, request.state.owner_id
-    saved_filter, member = models.PartReminderSavedFilter, models.TeamMembership
-    is_advisor = select(member.member_id).where(
-        member.member_id == saved_filter.user_id, member.owner_id == owner_id,
-        member.active.is_(True), member.role == "advisor",
-    ).exists()
+    saved_filter = models.PartReminderSavedFilter
     rows = db.execute(
         select(saved_filter, models.User.full_name).join(models.User, models.User.id == saved_filter.user_id)
-        .where(saved_filter.owner_id == owner_id, or_(
-            saved_filter.user_id == user_id,
-            and_(saved_filter.is_shared.is_(True), or_(saved_filter.user_id == owner_id, is_advisor)),
+        .where(or_(
+            and_(saved_filter.user_id == user_id, saved_filter.owner_id == owner_id),
+            shared_part_reminder_filters(owner_id),
         )).order_by(saved_filter.name, saved_filter.id)
-    )
+    ).all()
+    sources = {row.id: row for row, _ in rows if row.user_id != user_id}
     return [
         schemas.PartReminderSavedFilterRead.model_validate(row).model_copy(update={
             "is_owned": row.user_id == user_id,
             "is_default": row.user_id == user_id and row.is_default,
             "shared_by": name if row.user_id != user_id else None,
+            "source": part_reminder_source_details(row, sources.get(row.source_filter_id)) if row.user_id == user_id else None,
         })
         for row, name in rows
     ]
+
+
+def get_shared_part_reminder_filter(
+    db: Session, source_id: uuid.UUID | None, owner_id: uuid.UUID, user_id: uuid.UUID, *, lock: bool = False,
+) -> models.PartReminderSavedFilter | None:
+    if source_id is None:
+        return None
+    model = models.PartReminderSavedFilter
+    query = select(model).where(model.id == source_id, model.user_id != user_id, shared_part_reminder_filters(owner_id))
+    return db.scalar(query.with_for_update(read=True) if lock else query)
+
+
+def check_part_reminder_source_revision(source: models.PartReminderSavedFilter, revision: int) -> None:
+    if source.revision != revision:
+        raise HTTPException(status_code=409, detail={
+            "code": "reminder_filter_source_changed", "message": "Kaynak filtre değişti. Yenileyip tekrar deneyin.",
+        })
 
 
 def normalize_part_reminder_saved_criteria(criteria: schemas.PartReminderSavedCriteria) -> dict:
@@ -2780,15 +2819,26 @@ def commit_part_reminder_saved_filter(db: Session) -> None:
     response_model_exclude_none=True,
 )
 def create_part_reminder_saved_filter(
-    payload: schemas.PartReminderSavedFilterCreate, request: Request, db: Session = Depends(get_db),
+    payload: schemas.PartReminderSavedFilterSave, request: Request, db: Session = Depends(get_db),
 ):
     saved_filter = models.PartReminderSavedFilter(
         user_id=request.state.user.id, owner_id=request.state.owner_id, name=payload.name,
         filters=normalize_part_reminder_saved_criteria(payload.filters),
     )
+    source = None
+    if payload.source is not None:
+        source = get_shared_part_reminder_filter(db, payload.source.id, saved_filter.owner_id, saved_filter.user_id, lock=True)
+        if source is None:
+            raise HTTPException(status_code=404, detail="Kaynak filtre bulunamadı")
+        check_part_reminder_source_revision(source, payload.source.revision)
+        saved_filter.source_filter_id = source.id
+        saved_filter.source_name = source.name
+        saved_filter.source_revision = source.revision
     db.add(saved_filter)
     commit_part_reminder_saved_filter(db)
-    return saved_filter
+    return schemas.PartReminderSavedFilterRead.model_validate(saved_filter).model_copy(update={
+        "source": part_reminder_source_details(saved_filter, source),
+    })
 
 
 @app.put(
@@ -2804,10 +2854,16 @@ def update_part_reminder_saved_filter(
     ).with_for_update())
     if saved_filter is None:
         raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
-    saved_filter.filters = normalize_part_reminder_saved_criteria(payload.filters)
+    criteria = normalize_part_reminder_saved_criteria(payload.filters)
+    if saved_filter.filters != criteria or saved_filter.name != payload.name:
+        saved_filter.revision += 1
+    saved_filter.filters = criteria
     saved_filter.name = payload.name
     commit_part_reminder_saved_filter(db)
-    return saved_filter
+    source = get_shared_part_reminder_filter(db, saved_filter.source_filter_id, saved_filter.owner_id, saved_filter.user_id)
+    return schemas.PartReminderSavedFilterRead.model_validate(saved_filter).model_copy(update={
+        "source": part_reminder_source_details(saved_filter, source),
+    })
 
 
 @app.delete(PART_REMINDER_SAVED_FILTER_PATH + "/{filter_id}", status_code=204)
@@ -2853,6 +2909,31 @@ def set_part_reminder_saved_filter_sharing(
     if result.rowcount == 0:
         raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
     db.commit()
+
+
+@app.put(
+    PART_REMINDER_SAVED_FILTER_PATH + "/{filter_id}/source", response_model=schemas.PartReminderSavedFilterRead,
+    response_model_exclude_none=True,
+)
+def refresh_part_reminder_saved_filter(filter_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    model = models.PartReminderSavedFilter
+    scope = (model.id == filter_id, model.user_id == request.state.user.id, model.owner_id == request.state.owner_id)
+    copy = db.scalar(select(model).where(*scope).with_for_update())
+    if copy is None:
+        raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
+    source = get_shared_part_reminder_filter(db, copy.source_filter_id, copy.owner_id, copy.user_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Kaynak filtre bulunamadı")
+    if copy.source_revision != source.revision:
+        if copy.filters != source.filters:
+            copy.revision += 1
+        copy.filters = source.filters
+        copy.source_revision = source.revision
+        copy.source_name = source.name
+    db.commit()
+    return schemas.PartReminderSavedFilterRead.model_validate(copy).model_copy(update={
+        "source": part_reminder_source_details(copy, source),
+    })
 
 
 def part_reminder_export_filters(

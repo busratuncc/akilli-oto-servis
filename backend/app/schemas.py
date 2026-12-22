@@ -469,6 +469,20 @@ class PartReminderSavedFilterCreate(BaseModel):
     filters: PartReminderSavedCriteria
 
 
+class PartReminderFilterSourceReference(BaseModel):
+    id: uuid.UUID
+    revision: int = Field(ge=1)
+
+
+class PartReminderSavedFilterSave(PartReminderSavedFilterCreate):
+    source: PartReminderFilterSourceReference | None = None
+
+
+class PartReminderFilterSourceRead(BaseModel):
+    name: str
+    status: Literal["current", "updated", "unavailable"]
+
+
 class PartReminderSavedFilterRead(PartReminderSavedFilterCreate):
     model_config = ConfigDict(from_attributes=True)
 
@@ -477,6 +491,8 @@ class PartReminderSavedFilterRead(PartReminderSavedFilterCreate):
     is_shared: bool
     is_owned: bool = True
     shared_by: str | None = None
+    revision: int
+    source: PartReminderFilterSourceRead | None = None
 
 
 class PartReminderSavedFilterDefault(BaseModel):

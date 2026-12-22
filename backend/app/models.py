@@ -800,6 +800,11 @@ class PartReminderSavedFilter(Base):
     filters: Mapped[dict] = mapped_column(JSON)
     is_default: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
     is_shared: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, server_default="1")
+    # Keep the source's last known identity even if its owner deletes it.
+    source_filter_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    source_name: Mapped[str | None] = mapped_column(String(80))
+    source_revision: Mapped[int | None] = mapped_column(Integer)
 
 
 class PartReadyNotification(Base):

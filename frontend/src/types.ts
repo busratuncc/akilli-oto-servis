@@ -227,6 +227,8 @@ export type PartReminderSavedFilter = {
   is_shared: boolean;
   is_owned: boolean;
   shared_by?: string;
+  revision: number;
+  source?: { name: string; status: "current" | "updated" | "unavailable" };
 };
 
 export type PartReminderBatchHistory = {

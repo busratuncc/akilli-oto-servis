@@ -331,6 +331,11 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-saved-filters li button { min-height: 40px; min-width: 0; padding: 6px 10px; text-align: start; overflow-wrap: anywhere; }
 .queue-reminder-saved-filters li button:has(> svg:only-child) { flex: none; }
 .queue-reminder-saved-filters li button:first-child { flex-wrap: wrap; gap: 5px; }
+.queue-reminder-filter-buttons { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; }
+.queue-reminder-saved-filters .queue-reminder-copy { flex-direction: column; gap: 5px; }
+.queue-reminder-source { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding-inline: 6px; }
+.queue-reminder-source small { color: var(--muted); overflow-wrap: anywhere; }
+.queue-reminder-source .queue-reminder-source-update { color: var(--orange-dark); font-weight: 700; }
 .queue-reminder-default-label { color: var(--muted); font-size: .72rem; }
 .queue-reminder-default-toggle[aria-pressed="true"] svg { color: var(--orange); fill: currentColor; }
 .queue-reminder-share-toggle[aria-pressed="true"] { border-color: var(--orange); }
