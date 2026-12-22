@@ -4,7 +4,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { PartReminderBatch, PartReminderBatchHistory, PartReminderHistoryFilters, PartReminderSender, PartReminderSummary } from "../types";
+import type { PartReminderBatch, PartReminderBatchHistory, PartReminderHistoryFilters, PartReminderReadUnit, PartReminderSender, PartReminderSummary } from "../types";
 import { formatDate, formatNumber, orderCode } from "../utils";
 import { PdfDownloadButton } from "./PdfDownloadButton";
 
@@ -24,9 +24,8 @@ const readUnits = [
   ["minutes", 60, "queue.reminderUnitMinutes"],
   ["hours", 3600, "queue.reminderUnitHours"],
 ] as const;
-type ReadUnit = typeof readUnits[number][0];
 type ReadRangeField = typeof readRangeFields[number][0];
-type ReadBound = { value: string; unit: ReadUnit };
+type ReadBound = { value: string; unit: PartReminderReadUnit };
 type ReadBounds = Record<ReadRangeField, ReadBound>;
 const emptyReadBounds: ReadBounds = {
   min_read_seconds: { value: "", unit: "seconds" },
@@ -155,7 +154,7 @@ function HistoryFilters({ filters, readBounds, senders, technicians, busy, apply
           aria-invalid={invalidDuration || reversedDuration}
           onChange={(event) => setBounds({ ...bounds, [field]: { ...bounds[field], value: event.target.value } })} />
         <select aria-label={t(unitLabel)} value={bounds[field].unit}
-          onChange={(event) => setBounds({ ...bounds, [field]: { ...bounds[field], unit: event.target.value as ReadUnit } })}>
+          onChange={(event) => setBounds({ ...bounds, [field]: { ...bounds[field], unit: event.target.value as PartReminderReadUnit } })}>
           {readUnits.map(([unit, , unitName]) => <option key={unit} value={unit}>{t(unitName)}</option>)}
         </select>
       </div>)}
@@ -254,6 +253,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     min_read_seconds: readBoundFromUrl(min_read_seconds, minReadUnit),
     max_read_seconds: readBoundFromUrl(max_read_seconds, maxReadUnit),
   };
+  const reportUnits = { minimum: readBounds.min_read_seconds.unit, maximum: readBounds.max_read_seconds.unit };
   const selectedSort = search.get("sort");
   const sort = selectedSort === "read_asc" || selectedSort === "read_desc" ? selectedSort : "";
   const orderSearch = search.get("search")?.trim() ?? "";
@@ -397,10 +397,10 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     <div className="queue-reminder-result-heading">
       <h3>{t("queue.reminderHistory")}</h3>
       {!pending && !failed && visibleBatches.length > 0 && <div className="stock-history-export">
-        <a className="ghost-button" href={api.partReminderHistoryCsvUrl(filters, language)}>
+        <a className="ghost-button" href={api.partReminderHistoryCsvUrl(filters, language, reportUnits)}>
           <Download size={16} aria-hidden="true" /> {t("inventory.exportMovements")}
         </a>
-        <PdfDownloadButton pdfPath={(locale) => api.partReminderHistoryPdfPath(filters, locale)} />
+        <PdfDownloadButton pdfPath={(locale) => api.partReminderHistoryPdfPath(filters, locale, reportUnits)} />
       </div>}
     </div>
     <HistoryFilters key={JSON.stringify([filterKey, minReadUnit, maxReadUnit])} filters={filters} readBounds={readBounds}

@@ -54,6 +54,7 @@ import type {
   PartReminderBatchHistory,
   PartReminderBatchTarget,
   PartReminderHistoryFilters,
+  PartReminderReportUnits,
   CardPaymentStartResult,
   CardChallenge,
   CardChallengeVerifyResult,
@@ -162,8 +163,12 @@ function partReminderHistoryQuery(filters: PartReminderHistoryFilters) {
   return query;
 }
 
-function partReminderReportPath(filters: PartReminderHistoryFilters, language: "tr" | "en", format: "csv" | "pdf") {
+function partReminderReportPath(
+  filters: PartReminderHistoryFilters, language: "tr" | "en", format: "csv" | "pdf", units?: PartReminderReportUnits,
+) {
   const query = partReminderHistoryQuery(filters);
+  if (filters.min_read_seconds && units && units.minimum !== "seconds") query.set("min_read_unit", units.minimum);
+  if (filters.max_read_seconds && units && units.maximum !== "seconds") query.set("max_read_unit", units.maximum);
   query.set("language", language);
   return `/workshop-queue/part-reminder-batches/export.${format}?${query}`;
 }
@@ -322,10 +327,10 @@ export const api = {
     if (beforeWorkOrder) query.set("before_work_order", beforeWorkOrder);
     return request<PartReminderBatchHistory>(`/workshop-queue/part-reminder-batches?${query}`, { signal, cache: "no-store" });
   },
-  partReminderHistoryCsvUrl: (filters: PartReminderHistoryFilters, language: "tr" | "en") =>
-    `${API_URL}${partReminderReportPath(filters, language, "csv")}`,
-  partReminderHistoryPdfPath: (filters: PartReminderHistoryFilters, language: "tr" | "en") =>
-    partReminderReportPath(filters, language, "pdf"),
+  partReminderHistoryCsvUrl: (filters: PartReminderHistoryFilters, language: "tr" | "en", units?: PartReminderReportUnits) =>
+    `${API_URL}${partReminderReportPath(filters, language, "csv", units)}`,
+  partReminderHistoryPdfPath: (filters: PartReminderHistoryFilters, language: "tr" | "en", units?: PartReminderReportUnits) =>
+    partReminderReportPath(filters, language, "pdf", units),
   sendPartReminderBatch: (requestId: string, selection: { targets: PartReminderBatchTarget[] } | { retry_of: string }) =>
     request<PartReminderBatch>("/workshop-queue/part-reminder-batches", {
       method: "POST", body: JSON.stringify({ request_id: requestId, ...selection }),

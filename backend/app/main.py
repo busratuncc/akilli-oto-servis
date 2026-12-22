@@ -2475,10 +2475,12 @@ def part_reminder_read_delay(db: Session, batch_id, row, owner_id: uuid.UUID):
 def read_part_reminder_duration_range(
     min_read_seconds: int | None = Query(default=None, ge=0, le=315537897599),
     max_read_seconds: int | None = Query(default=None, ge=0, le=315537897599),
+    min_read_unit: schemas.PartReminderReadUnit = "seconds",
+    max_read_unit: schemas.PartReminderReadUnit = "seconds",
 ) -> part_reminder_report.ReadDelayRange:
     if min_read_seconds is not None and max_read_seconds is not None and min_read_seconds > max_read_seconds:
         raise HTTPException(status_code=422, detail="En az okunma süresi, en fazla okunma süresini aşamaz")
-    return part_reminder_report.ReadDelayRange(min_read_seconds, max_read_seconds)
+    return part_reminder_report.ReadDelayRange(min_read_seconds, max_read_seconds, min_read_unit, max_read_unit)
 
 
 def part_reminder_duration_filter(
@@ -2766,6 +2768,8 @@ def export_part_reminder_batches(
         writer.writerow([part_reminder_report.SUMMARY_TITLE[language], "Adet" if language == "tr" else "Count", *empty_cells])
         for label, value in part_reminder_report.summary_values(counts, durations, language):
             writer.writerow([label, value, *empty_cells])
+        if range_summary := part_reminder_report.read_delay_range_summary(duration_range, language):
+            writer.writerow([*range_summary, *empty_cells])
         yield output.getvalue()
 
     return StreamingResponse(rows(), media_type="text/csv", headers={
@@ -2801,7 +2805,9 @@ def download_part_reminder_batches_pdf(
         for entry in page
     ]
     db.rollback()
-    return pdf_response(part_reminder_report.render_pdf(entries, workshop, date_range, language), "toplu-hatirlatma-gecmisi")
+    return pdf_response(
+        part_reminder_report.render_pdf(entries, workshop, date_range, language, duration_range), "toplu-hatirlatma-gecmisi",
+    )
 
 
 def part_reminder_batch_senders(db: Session, owner_id: uuid.UUID) -> list[schemas.PartReminderSender]:

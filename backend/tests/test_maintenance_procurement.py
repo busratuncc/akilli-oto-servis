@@ -884,9 +884,29 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         report = " ".join(pdf_pages(owner.get(pdf_url, params=params), "toplu-hatirlatma-gecmisi"))
         assert re.findall(r"SE-[A-F0-9]{6}", report) == expected_codes
 
+    for bounds, language, label, expected in (
+        ({"min_read_seconds": 3600, "min_read_unit": "hours", "max_read_seconds": 192000, "max_read_unit": "minutes"},
+         "tr", "Okunma süresi aralığı", "En az 1 saat · En fazla 3200 dakika"),
+        ({"min_read_seconds": 3600, "min_read_unit": "hours"},
+         "en", "Time-to-read range", "At least 1 hour"),
+        ({"max_read_seconds": 3600, "max_read_unit": "minutes"},
+         "tr", "Okunma süresi aralığı", "En fazla 60 dakika"),
+        ({"max_read_seconds": 0}, "tr", "Okunma süresi aralığı", "En fazla 0 saniye"),
+        ({"min_read_seconds": 1, "max_read_seconds": 59, "max_read_unit": "minutes"},
+         "en", "Time-to-read range", "At least 1 second · At most 59 seconds"),
+    ):
+        params = {**bounds, "language": language}
+        _, totals = owner.get(export_url, params=params).content.decode("utf-8-sig").split("\r\n\r\n", 1)
+        summary_row = list(csv_reader(StringIO(totals)))[-1]
+        assert summary_row == [label, expected, *empty_summary_cells]
+        report = " ".join(" ".join(pdf_pages(owner.get(pdf_url, params=params), "toplu-hatirlatma-gecmisi")).split())
+        summary_heading = "Gönderim özeti" if language == "tr" else "Delivery summary"
+        assert f"{summary_heading} {label} · {expected}" in report
+
     for url in (history_url, export_url, pdf_url):
         for invalid_range in (
             {"min_read_seconds": -1}, {"max_read_seconds": "0.5"}, {"min_read_seconds": 5, "max_read_seconds": 4},
+            {"min_read_seconds": 1, "min_read_unit": "invalid"},
         ):
             assert owner.get(url, params=invalid_range).status_code == 422
 

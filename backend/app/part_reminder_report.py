@@ -37,6 +37,11 @@ READ_STATES = {
     "not_sent": ("Hatırlatma gönderilmedi", "Reminder not sent"),
 }
 SUMMARY_TITLE = {"tr": "Gönderim özeti", "en": "Delivery summary"}
+DELAY_UNITS = {
+    "seconds": (1, "saniye", "second"),
+    "minutes": (60, "dakika", "minute"),
+    "hours": (3600, "saat", "hour"),
+}
 DURATION_LABELS = {
     "tr": ("Ortalama okunma süresi", "En kısa okunma süresi", "En uzun okunma süresi"),
     "en": ("Average time to read", "Shortest time to read", "Longest time to read"),
@@ -105,6 +110,8 @@ def format_read_delay(seconds: int | None, language: schemas.Language) -> str:
 class ReadDelayRange:
     minimum: int | None = None
     maximum: int | None = None
+    minimum_unit: schemas.PartReminderReadUnit = "seconds"
+    maximum_unit: schemas.PartReminderReadUnit = "seconds"
 
     @property
     def active(self) -> bool:
@@ -123,6 +130,31 @@ class ReadDelayRange:
             yield duration >= self.minimum
         if self.maximum is not None:
             yield duration <= self.maximum
+
+
+def format_read_delay_bound(seconds: int, unit: schemas.PartReminderReadUnit, language: schemas.Language) -> str:
+    multiplier, turkish_label, english_label = DELAY_UNITS[unit]
+    if seconds % multiplier:
+        multiplier, turkish_label, english_label = DELAY_UNITS["seconds"]
+    value = seconds // multiplier
+    if language == "tr":
+        return f"{value} {turkish_label}"
+    suffix = "" if value == 1 else "s"
+    return f"{value} {english_label}{suffix}"
+
+
+def read_delay_range_summary(duration_range: ReadDelayRange, language: schemas.Language) -> tuple[str, str] | None:
+    tr = language == "tr"
+    limits = []
+    if duration_range.minimum is not None:
+        minimum = format_read_delay_bound(duration_range.minimum, duration_range.minimum_unit, language)
+        limits.append(f"{'En az' if tr else 'At least'} {minimum}")
+    if duration_range.maximum is not None:
+        maximum = format_read_delay_bound(duration_range.maximum, duration_range.maximum_unit, language)
+        limits.append(f"{'En fazla' if tr else 'At most'} {maximum}")
+    if not limits:
+        return None
+    return ("Okunma süresi aralığı" if tr else "Time-to-read range", " · ".join(limits))
 
 
 @dataclass
@@ -320,6 +352,7 @@ def history_results(
 
 def render_pdf(
     entries: list[ReportRow], workshop: str, date_range: DateRange, language: schemas.Language,
+    duration_range: ReadDelayRange,
 ) -> bytes:
     prepare_fonts()
     tr = language == "tr"
@@ -378,7 +411,11 @@ def render_pdf(
         ("TOPPADDING", (0, 0), (-1, -1), 8),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
     ]))
-    story.extend([Spacer(1, 8), paragraph(SUMMARY_TITLE[language], summary_heading), summary, Spacer(1, 12)])
+    story.extend([Spacer(1, 8), paragraph(SUMMARY_TITLE[language], summary_heading)])
+    if range_summary := read_delay_range_summary(duration_range, language):
+        label, value = range_summary
+        story.append(paragraph(f"{label} · {value}", meta))
+    story.extend([summary, Spacer(1, 12)])
 
     if entries:
         table_rows = [[paragraph(label, header) for label in HEADERS[language]]]

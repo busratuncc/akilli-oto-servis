@@ -444,6 +444,7 @@ PartReminderResultStatus = Literal["sent", "skipped", "failed"]
 PartReminderReadState = Literal["read", "unread", "unavailable", "reader_unknown", "other_reader", "not_sent"]
 PartReminderReadFilter = Literal["read", "unread", "read_late"]
 PartReminderDurationFilter = Literal["shortest", "longest"]
+PartReminderReadUnit = Literal["seconds", "minutes", "hours"]
 PartReminderReadSort = Literal["read_asc", "read_desc"]
 
 

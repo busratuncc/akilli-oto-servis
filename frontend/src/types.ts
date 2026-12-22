@@ -209,6 +209,9 @@ export type PartReminderHistoryFilters = {
   search: string;
 };
 
+export type PartReminderReadUnit = "seconds" | "minutes" | "hours";
+export type PartReminderReportUnits = { minimum: PartReminderReadUnit; maximum: PartReminderReadUnit };
+
 export type PartReminderBatchHistory = {
   batches: PartReminderBatch[];
   next_before: string | null;
