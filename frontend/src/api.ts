@@ -155,6 +155,7 @@ function partReminderHistoryQuery(filters: PartReminderHistoryFilters) {
   if (filters.outcome) query.set("outcome", filters.outcome);
   if (filters.read_state) query.set("read_state", filters.read_state);
   if (filters.read_duration) query.set("read_duration", filters.read_duration);
+  if (filters.sort) query.set("sort", filters.sort);
   if (filters.search) query.set("search", filters.search);
   return query;
 }
@@ -311,9 +312,12 @@ export const api = {
       method: "POST", body: JSON.stringify({ request_id: requestId, delivery_plan_revision: planRevision }),
     }),
   workshopQueue: (signal?: AbortSignal) => request<WorkshopQueue>("/workshop-queue", { signal }),
-  partReminderBatches: (filters: PartReminderHistoryFilters, before?: string, signal?: AbortSignal) => {
+  partReminderBatches: (
+    filters: PartReminderHistoryFilters, before?: string, signal?: AbortSignal, beforeWorkOrder?: string,
+  ) => {
     const query = partReminderHistoryQuery(filters);
     if (before) query.set("before", before);
+    if (beforeWorkOrder) query.set("before_work_order", beforeWorkOrder);
     return request<PartReminderBatchHistory>(`/workshop-queue/part-reminder-batches?${query}`, { signal, cache: "no-store" });
   },
   partReminderHistoryCsvUrl: (filters: PartReminderHistoryFilters, language: "tr" | "en") =>

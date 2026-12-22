@@ -246,23 +246,44 @@ def report_rows(
     search: str, technician_id: UUID | None,
     read_state: schemas.PartReminderReadFilter | None = None,
     read_delay_seconds: int | None = None,
+    ordered_keys: list[tuple[UUID, str]] | None = None,
 ) -> Iterator[ReportRow]:
     locale = 0 if language == "tr" else 1
+    for batch, item, read in history_results(
+        db, owner_id, batches, search, technician_id, read_state, read_delay_seconds, ordered_keys,
+    ):
+        code = item.get("reason") or ""
+        reason = SKIP_REASONS.get(code, (code, code))[locale] if item["status"] == "skipped" else ""
+        read_at = read.get("read_at")
+        read_time = schemas.to_utc(read_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds") if read_at else ""
+        sent_at = read.get("sent_at") or batch.created_at
+        sent_time = schemas.to_utc(sent_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
+        yield ReportRow(
+            batch.event_data["actor_name"], sent_time, f"SE-{item['work_order_id'][:6].upper()}",
+            item["status"], reason, item.get("technician_name") or ("Belirtilmemiş" if language == "tr" else "Not recorded"),
+            read["read_state"], read_time, read.get("read_delay_seconds"),
+            read.get("read_late", False),
+        )
+
+
+def history_results(
+    db: Session, owner_id: UUID, batches: list[models.AuditEvent], search: str, technician_id: UUID | None,
+    read_state: schemas.PartReminderReadFilter | None, read_delay_seconds: int | None,
+    ordered_keys: list[tuple[UUID, str]] | None = None,
+) -> Iterator[tuple[models.AuditEvent, dict, dict]]:
     receipts = read_receipts(db, owner_id, batches, search, technician_id)
-    for batch in batches:
-        for item, read in results_with_read_details(batch, search, technician_id, receipts, read_state, read_delay_seconds):
-            code = item.get("reason") or ""
-            reason = SKIP_REASONS.get(code, (code, code))[locale] if item["status"] == "skipped" else ""
-            read_at = read.get("read_at")
-            read_time = schemas.to_utc(read_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds") if read_at else ""
-            sent_at = read.get("sent_at") or batch.created_at
-            sent_time = schemas.to_utc(sent_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
-            yield ReportRow(
-                batch.event_data["actor_name"], sent_time, f"SE-{item['work_order_id'][:6].upper()}",
-                item["status"], reason, item.get("technician_name") or ("Belirtilmemiş" if language == "tr" else "Not recorded"),
-                read["read_state"], read_time, read.get("read_delay_seconds"),
-                read.get("read_late", False),
-            )
+    results = (
+        (batch, item, read)
+        for batch in batches
+        for item, read in results_with_read_details(batch, search, technician_id, receipts, read_state, read_delay_seconds)
+    )
+    if ordered_keys is None:
+        yield from results
+        return
+    by_key = {(batch.id, item["work_order_id"]): (batch, item, read) for batch, item, read in results}
+    for key in ordered_keys:
+        if key in by_key:
+            yield by_key[key]
 
 
 def render_pdf(

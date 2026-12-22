@@ -1,3 +1,4 @@
+import re
 from csv import DictReader, reader as csv_reader
 from datetime import date, datetime, timedelta
 from io import StringIO
@@ -346,7 +347,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     mixed_summary = {**empty_summary, "sent": 1, "skipped": 2, "failed": 1, "read": 1, "unread": 1}
     assert checked(colleague.get(history_url)) == {
         "batches": [], "next_before": None, "senders": [], "technicians": [], "summary": empty_summary,
-        "duration_filter_options": None,
+        "duration_filter_options": None, "next_before_work_order": None,
     }
     outsider_job = create_order(colleague, create_vehicle(colleague, "PRIVATE-JOB"), "P0299")
     outsider_target = {"work_order_id": outsider_job["id"], "receipt_id": str(uuid4())}
@@ -412,7 +413,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         "batches": [batch], "next_before": None, "senders": [{"id": sender["id"], "name": sender["full_name"]}],
         "technicians": [{"id": technician["id"], "name": "Atölye Ustası"}],
         "summary": mixed_summary,
-        "duration_filter_options": None,
+        "duration_filter_options": None, "next_before_work_order": None,
     }
 
     def reminder_history(target):
@@ -446,7 +447,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert checked(colleague.get(history_url, params={"before": page["next_before"]})) == {
         "batches": [retried, {**batch, "can_retry": False}], "next_before": None,
         "senders": [], "technicians": [], "summary": None,
-        "duration_filter_options": None,
+        "duration_filter_options": None, "next_before_work_order": None,
     }
 
     def filtered(**params):
@@ -743,7 +744,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert filtered(sender_id=colleague_id)["batches"][0]["id"] == retried["id"]
     assert checked(colleague.get(history_url, params={"sender_id": sender["id"]})) == {
         "batches": [], "next_before": None, "senders": [], "technicians": [], "summary": empty_summary,
-        "duration_filter_options": None,
+        "duration_filter_options": None, "next_before_work_order": None,
     }
     assert colleague.get(history_url, params={"before": batch["id"]}).status_code == 404
     assert colleague.post(history_url, json={"request_id": str(uuid4()), "retry_of": batch["id"]}).status_code == 404
@@ -824,6 +825,36 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert not filtered(read_state="unread", read_duration="shortest")["batches"]
     for url in (history_url, export_url, pdf_url):
         assert owner.get(url, params={"read_duration": "invalid"}).status_code == 422
+        assert owner.get(url, params={"sort": "invalid"}).status_code == 422
+
+    def sorted_entries(**params):
+        page = filtered(**params)
+        entries = list(page["batches"])
+        cursors = set()
+        while page["next_before"]:
+            cursor = page["next_before"], page["next_before_work_order"]
+            assert cursor[1] and cursor not in cursors
+            cursors.add(cursor)
+            page = filtered(**params, before=cursor[0], before_work_order=cursor[1])
+            entries.extend(page["batches"])
+        assert all(len(entry["results"]) == 1 for entry in entries)
+        return [entry["results"][0] for entry in entries]
+
+    for sort, measured in (("read_asc", [0, int(delay.total_seconds())]), ("read_desc", [int(delay.total_seconds()), 0])):
+        entries = sorted_entries(sort=sort)
+        assert len(entries) == 15
+        assert [row["read_delay_seconds"] for row in entries] == [*measured, *([None] * 13)]
+        assert [row["work_order_id"] for row in entries[:2]] == (
+            [sent["work_order_id"], failed["work_order_id"]] if sort == "read_asc"
+            else [failed["work_order_id"], sent["work_order_id"]]
+        )
+        detail, _ = owner.get(export_url, params={"sort": sort}).content.decode("utf-8-sig").split("\r\n\r\n", 1)
+        expected_codes = [f"SE-{entry['work_order_id'][:6].upper()}" for entry in entries]
+        assert [row["İş emri"] for row in DictReader(StringIO(detail))] == expected_codes
+        report = " ".join(pdf_pages(owner.get(pdf_url, params={"sort": sort}), "toplu-hatirlatma-gecmisi"))
+        assert re.findall(r"SE-[A-F0-9]{6}", report) == expected_codes
+        assert filtered(sort=sort)["summary"] == filtered()["summary"]
+        assert len(sorted_entries(sort=sort, read_state="read_late", read_duration="longest")) == 1
 
     with main.SessionLocal() as db:
         db.get(models.AuditEvent, retry_send_id).created_at = read_at
@@ -832,6 +863,25 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert tied["duration_filter_options"] == {"shortest": 0, "longest": 0}
     assert [item["id"] for item in tied["batches"]] == [retried["id"], batch["id"]]
     assert all(len(item["results"]) == 1 for item in tied["batches"])
+    assert [row["work_order_id"] for row in sorted_entries(sort="read_asc", read_duration="shortest")] == [
+        failed["work_order_id"], sent["work_order_id"],
+    ]
+    # A single batch can straddle a sorted page boundary, even when its durations are all missing.
+    tied_ids = sorted(str(uuid4()) for _ in range(12))
+    with main.SessionLocal() as db:
+        db.add(models.AuditEvent(
+            user_id=UUID(sender["id"]), actor_id=UUID(sender["id"]), entity_type="part_reminder_batch",
+            event_type=main.PART_REMINDER_BATCH_EVENT, event_data={
+                "actor_name": sender["full_name"],
+                "results": [
+                    {"work_order_id": order, "receipt_id": str(uuid4()), "vehicle_code": "SORTED-CURSOR",
+                     "status": "skipped", "reason": "part_reminder_no_recipient"}
+                    for order in tied_ids
+                ],
+            },
+        ))
+        db.commit()
+    assert [row["work_order_id"] for row in sorted_entries(search="SORTED-CURSOR", sort="read_desc")] == tied_ids
 
 
 def test_bulk_part_reminder_pdf_includes_all_pages_with_repeated_headers(clients):

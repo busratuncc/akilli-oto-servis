@@ -203,12 +203,14 @@ export type PartReminderHistoryFilters = {
   outcome: PartReminderResultStatus | "";
   read_state: "read" | "unread" | "read_late" | "";
   read_duration: "shortest" | "longest" | "";
+  sort: "read_asc" | "read_desc" | "";
   search: string;
 };
 
 export type PartReminderBatchHistory = {
   batches: PartReminderBatch[];
   next_before: string | null;
+  next_before_work_order: string | null;
   senders: PartReminderSender[];
   technicians: PartReminderSender[];
   summary: PartReminderSummary | null;

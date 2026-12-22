@@ -444,6 +444,7 @@ PartReminderResultStatus = Literal["sent", "skipped", "failed"]
 PartReminderReadState = Literal["read", "unread", "unavailable", "reader_unknown", "other_reader", "not_sent"]
 PartReminderReadFilter = Literal["read", "unread", "read_late"]
 PartReminderDurationFilter = Literal["shortest", "longest"]
+PartReminderReadSort = Literal["read_asc", "read_desc"]
 
 
 class PartReminderBatchResult(PartReminderBatchTarget):
@@ -496,6 +497,7 @@ class PartReminderDurationRange(BaseModel):
 class PartReminderBatchHistory(BaseModel):
     batches: list[PartReminderBatchRead]
     next_before: uuid.UUID | None = None
+    next_before_work_order: uuid.UUID | None = None
     senders: list[PartReminderSender]
     technicians: list[PartReminderSender] = Field(default_factory=list)
     summary: PartReminderSummary | None = None
