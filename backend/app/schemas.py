@@ -494,9 +494,16 @@ class PartReminderFilterComparison(BaseModel):
     source: PartReminderFilterSnapshot
 
 
+PartReminderFilterField = Literal[
+    "start_date", "end_date", "sender_id", "technician_id", "outcome", "read_state",
+    "read_duration", "min_read_seconds", "max_read_seconds", "sort", "search",
+]
+
+
 class PartReminderFilterRefresh(BaseModel):
     copy_revision: int = Field(ge=1)
     source_revision: int = Field(ge=1)
+    fields: set[PartReminderFilterField] | None = None
 
 
 class PartReminderSavedFilterRead(PartReminderSavedFilterCreate):

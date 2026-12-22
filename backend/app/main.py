@@ -2948,8 +2948,19 @@ def refresh_part_reminder_saved_filter(
         raise HTTPException(status_code=409, detail="Kopya karşılaştırma açıldıktan sonra değişti")
     check_part_reminder_source_revision(source, payload.source_revision)
     if copy.source_revision != source.revision:
+        criteria = source.filters
+        if payload.fields is not None:
+            if not payload.fields and copy.filters != source.filters:
+                raise HTTPException(status_code=422, detail="Güncellenecek en az bir filtre koşulu seçin")
+            keys = payload.fields | {
+                unit for bound, unit in (("min_read_seconds", "min_read_unit"), ("max_read_seconds", "max_read_unit"))
+                if bound in payload.fields
+            }
+            merged = {key: value for key, value in copy.filters.items() if key not in keys}
+            merged.update({key: source.filters[key] for key in keys if key in source.filters})
+            criteria = normalize_part_reminder_saved_criteria(schemas.PartReminderSavedCriteria.model_validate(merged))
         copy.revision += 1
-        copy.filters = source.filters
+        copy.filters = criteria
         copy.source_revision = source.revision
         copy.source_name = source.name
     db.commit()

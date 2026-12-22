@@ -1141,6 +1141,9 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
   overflow-wrap: anywhere;
 }
 .queue-reminder-comparison-table thead { background: color-mix(in srgb, var(--blue) 9%, var(--surface)); }
+.queue-reminder-comparison-table .queue-reminder-comparison-select { width: 46px; padding-inline: 4px; text-align: center; }
+.queue-reminder-comparison-select input { width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; accent-color: var(--orange); }
+.queue-reminder-comparison-select input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .queue-reminder-comparison-table th small { display: block; margin-top: 3px; color: var(--muted); }
 .queue-reminder-comparison-difference { background: color-mix(in srgb, var(--orange) 12%, var(--surface)); }
 .queue-reminder-comparison-difference th small { color: light-dark(#a43b13, #ffaf89); }

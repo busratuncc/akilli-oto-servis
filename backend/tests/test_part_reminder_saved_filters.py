@@ -237,3 +237,42 @@ def test_reminder_filter_copy_tracks_source_changes_without_overwriting_local_cr
     assert teammate.put(f"{copy_path}/source", json=versions).status_code == 404
     checked(owner.delete(source_path), 204)
     assert own_copy() == {**refreshed, "source": {"name": newer["name"], "status": "unavailable"}}
+
+
+def test_refresh_reminder_filter_merges_only_selected_fields_and_validates_the_result(clients):
+    owner, teammate = clients
+    original = {
+        "start_date": "2026-05-01", "end_date": "2026-05-03", "search": "ARAC-01", "sort": "read_asc",
+        "min_read_seconds": 60, "min_read_unit": "minutes", "max_read_seconds": 180, "max_read_unit": "minutes",
+    }
+    source = checked(owner.post(PATH, json={"name": "Ekip filtresi", "filters": original}), 201)
+    source_path = f"{PATH}/{source['id']}"
+    checked(owner.put(f"{source_path}/sharing", json={"is_shared": True}), 204)
+    _, invite = create_invite(owner, "shop2@example.com", "advisor")
+    checked(teammate.post("/api/team/accept", json=invite))
+    copy = checked(teammate.post(PATH, json={
+        "name": "Kopyam", "filters": original, "source": {"id": source["id"], "revision": source["revision"]},
+    }), 201)
+    latest = {
+        "start_date": "2026-05-05", "end_date": "2026-05-10", "search": "ARAC-02", "outcome": "sent",
+        "min_read_seconds": 3600, "min_read_unit": "hours",
+        "max_read_seconds": 7200, "max_read_unit": "hours",
+    }
+    source = checked(owner.put(source_path, json={"name": source["name"], "filters": latest}))
+    url = f"{PATH}/{copy['id']}/source"
+    revisions = {"copy_revision": copy["revision"], "source_revision": source["revision"]}
+    for selection in ([], ["min_read_unit"], ["start_date"], ["min_read_seconds"]):
+        assert teammate.put(url, json={**revisions, "fields": selection}).status_code == 422
+        assert checked(teammate.get(url))["personal"]["filters"] == original
+
+    updated = checked(teammate.put(url, json={
+        **revisions, "fields": ["search", "outcome", "sort", "max_read_seconds"],
+    }))
+    assert updated["filters"] == {
+        "start_date": original["start_date"], "end_date": original["end_date"],
+        "search": latest["search"], "outcome": "sent",
+        "min_read_seconds": 60, "min_read_unit": "minutes", "max_read_seconds": 7200, "max_read_unit": "hours",
+    }
+    assert updated["name"] == copy["name"]
+    assert updated["source"]["status"] == "current"
+    assert checked(owner.get(PATH)) == [source]

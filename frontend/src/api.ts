@@ -346,10 +346,12 @@ export const api = {
     }),
   previewPartReminderFilterSource: (id: string, signal: AbortSignal) =>
     request<PartReminderFilterComparison>(`${PART_REMINDER_SAVED_FILTERS_PATH}/${id}/source`, { signal, cache: "no-store" }),
-  refreshPartReminderSavedFilter: (id: string, comparison: PartReminderFilterComparison) =>
+  refreshPartReminderSavedFilter: (
+    id: string, comparison: PartReminderFilterComparison, fields: (keyof PartReminderHistoryFilters)[],
+  ) =>
     request<PartReminderSavedFilter>(`${PART_REMINDER_SAVED_FILTERS_PATH}/${id}/source`, {
       method: "PUT",
-      body: JSON.stringify({ copy_revision: comparison.personal.revision, source_revision: comparison.source.revision }),
+      body: JSON.stringify({ copy_revision: comparison.personal.revision, source_revision: comparison.source.revision, fields }),
     }),
   deletePartReminderSavedFilter: (id: string) =>
     request<void>(`${PART_REMINDER_SAVED_FILTERS_PATH}/${id}`, { method: "DELETE" }),
