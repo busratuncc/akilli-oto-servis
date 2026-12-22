@@ -636,11 +636,27 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert other_reader["read_delay_seconds"] is None
     assert not filtered(**unread_filters)["batches"]
     assert [row["work_order_id"] for row in filtered(**read_filters)["batches"][0]["results"]] == [read["work_order_id"]]
+    late_filters = {"read_state": "read_late"}
+    assert filtered(**late_filters)["batches"] == []
+    assert filtered(**late_filters)["summary"] == empty_summary
     checked(owner.patch(f"/api/part-ready-notifications/{failed['receipt_id']}/read"), 204)
     retry_send_id = UUID(reminder_history(failed)[0]["id"])
-    delay = timedelta(days=2, hours=3, minutes=4, seconds=17)
+    hour = timedelta(hours=1)
     with main.SessionLocal() as db:
         read_at = db.get(models.PartReadyNotification, UUID(failed["receipt_id"])).read_at
+    for boundary, matches in (
+        (hour - timedelta(microseconds=1), False),
+        (hour, False),
+        (hour + timedelta(microseconds=1), True),
+    ):
+        with main.SessionLocal() as db:
+            db.get(models.AuditEvent, retry_send_id).created_at = read_at - boundary
+            db.commit()
+        page = filtered(**late_filters)
+        assert [item["id"] for item in page["batches"]] == ([retried["id"]] if matches else [])
+        assert page["summary"]["read"] == int(matches)
+    delay = timedelta(days=2, hours=3, minutes=4, seconds=17)
+    with main.SessionLocal() as db:
         retry_send = db.get(models.AuditEvent, retry_send_id)
         retry_send.created_at = read_at - delay
         db.get(models.AuditEvent, UUID(retried["id"])).created_at = retry_send.created_at - timedelta(minutes=8)
@@ -648,16 +664,26 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     [read_after_retry] = filtered(sender_id=colleague_id)["batches"][0]["results"]
     assert read_after_retry["read_state"] == "read" and read_after_retry["read_at"]
     assert read_after_retry["read_delay_seconds"] == int(delay.total_seconds())
+    retry_code = f"SE-{failed['work_order_id'][:6].upper()}"
+    late_page = filtered(**late_filters)
+    assert [item["results"] for item in late_page["batches"]] == [[read_after_retry]]
+    assert late_page["summary"] == {"sent": 1, "skipped": 0, "failed": 0, "read": 1, "unread": 0}
+    assert not filtered(**late_filters, technician_id=technician["id"])["batches"]
+    assert filtered(**late_filters, technician_id=replacement["id"])["batches"] == late_page["batches"]
+    assert not filtered(**late_filters, outcome="skipped")["batches"]
     for language, column, expected in (
         ("tr", "Okunma süresi", "2 gün 3 sa 4 dk 17 sn"),
         ("en", "Time to read", "2 d 3 h 4 min 17 s"),
     ):
-        filters = {"sender_id": colleague_id, "read_state": "read", "language": language}
-        detail, _ = owner.get(export_url, params=filters).content.decode("utf-8-sig").split("\r\n\r\n", 1)
+        filters = {**late_filters, "language": language}
+        detail, totals = owner.get(export_url, params=filters).content.decode("utf-8-sig").split("\r\n\r\n", 1)
         [row] = list(DictReader(StringIO(detail)))
+        assert list(row.values())[2] == retry_code
         assert row[column] == expected
+        assert [row[1] for row in list(csv_reader(StringIO(totals)))[1:]] == ["1", "0", "0", "1", "0"]
         report = " ".join(" ".join(pdf_pages(owner.get(pdf_url, params=filters), "toplu-hatirlatma-gecmisi")).split())
-        assert column in report and expected in report
+        assert column in report and expected in report and retry_code in report
+        assert sent_code not in report and read_code not in report
     # Older batches have no recipient on their row. The matching send event supplies it.
     with main.SessionLocal() as db:
         event = db.get(models.AuditEvent, UUID(retried["id"]))
@@ -668,6 +694,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         db.commit()
     assert filtered(sender_id=colleague_id)["batches"][0]["results"] == [read_after_retry]
     assert filtered(sender_id=colleague_id, read_state="read")["batches"][0]["results"] == [read_after_retry]
+    assert filtered(**late_filters)["batches"] == late_page["batches"]
     assert filtered(sender_id=colleague_id)["summary"] == {"sent": 1, "skipped": 0, "failed": 0, "read": 1, "unread": 0}
     retrieved = filtered(search=sent_code)["batches"][0]["results"][0]
     assert retrieved["read_at"] == other_reader["read_at"]

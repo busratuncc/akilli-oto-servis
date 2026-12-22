@@ -442,7 +442,7 @@ class PartReminderBatchCreate(BaseModel):
 
 PartReminderResultStatus = Literal["sent", "skipped", "failed"]
 PartReminderReadState = Literal["read", "unread", "unavailable", "reader_unknown", "other_reader", "not_sent"]
-PartReminderReadFilter = Literal["read", "unread"]
+PartReminderReadFilter = Literal["read", "unread", "read_late"]
 
 
 class PartReminderBatchResult(PartReminderBatchTarget):

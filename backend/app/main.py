@@ -2408,21 +2408,33 @@ def part_reminder_read_matches(db: Session, batch_id, row, owner_id: uuid.UUID, 
         return receipt.where(notice.read_at.is_(None), or_(status == "sent", already_read)).exists()
 
     reminder = aliased(models.AuditEvent)
+    delivery = select(reminder.created_at).where(
+        reminder.user_id == owner_id, reminder.entity_type == "work_order",
+        reminder.event_type == PART_NOTIFICATION_REMINDER_EVENT,
+        reminder.entity_id == notice.work_order_id,
+        func.replace(reminder.event_data["request_id"].as_string(), "-", "") == func.replace(batch_id.cast(String), "-", ""),
+        reminder.event_data["receipt_id"].as_string() == func.replace(receipt_id, "-", ""),
+    ).order_by(reminder.created_at.desc(), reminder.id.desc()).limit(1).correlate_except(reminder)
     recipient = func.coalesce(
         part_reminder_result_field(db, row, "recipient_id"),
-        select(reminder.event_data["recipient_id"].as_string()).where(
-            reminder.user_id == owner_id, reminder.entity_type == "work_order",
-            reminder.event_type == PART_NOTIFICATION_REMINDER_EVENT,
-            reminder.entity_id == notice.work_order_id,
-            func.replace(reminder.event_data["request_id"].as_string(), "-", "") == func.replace(batch_id.cast(String), "-", ""),
-            reminder.event_data["receipt_id"].as_string() == func.replace(receipt_id, "-", ""),
-        ).order_by(reminder.created_at.desc(), reminder.id.desc()).limit(1).correlate_except(reminder).scalar_subquery(),
+        delivery.with_only_columns(reminder.event_data["recipient_id"].as_string()).scalar_subquery(),
     )
+    read_by_recipient = (status == "sent") & (
+        func.replace(notice.read_by_id.cast(String), "-", "") == func.replace(recipient, "-", "")
+    )
+    if read_state == "read_late":
+        sent_at = delivery.scalar_subquery()
+        threshold = part_reminder_report.LATE_READ_THRESHOLD
+        if db.get_bind().dialect.name == "sqlite":
+            # SQLite stores these timestamps as UTC strings. Preserve the fractional second when adding the interval.
+            deadline = func.datetime(func.substr(sent_at, 1, 19), f"+{int(threshold.total_seconds())} seconds").concat(
+                func.substr(sent_at, 20),
+            )
+        else:
+            deadline = sent_at + threshold
+        return receipt.where(read_by_recipient, notice.read_at > deadline).exists()
     return receipt.where(
-        notice.read_at.is_not(None),
-        or_(already_read, (status == "sent") & (
-            func.replace(notice.read_by_id.cast(String), "-", "") == func.replace(recipient, "-", "")
-        )),
+        notice.read_at.is_not(None), or_(already_read, read_by_recipient),
     ).exists()
 
 
@@ -2434,7 +2446,7 @@ def part_reminder_history_summary(
     results = part_reminder_result_rows(db, batches.c.event_data)
     result_status = part_reminder_result_field(db, results.c.value, "status")
     # Count every matching work-order result once for delivery and once for its read state.
-    read_status = literal(read_state) if read_state else case(
+    read_status = literal("read" if read_state == "read_late" else read_state) if read_state else case(
         (part_reminder_read_matches(db, batches.c.id, results.c.value, owner_id, "unread"), "unread"),
         (part_reminder_read_matches(db, batches.c.id, results.c.value, owner_id, "read"), "read"),
     )

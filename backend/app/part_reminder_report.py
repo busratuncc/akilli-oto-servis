@@ -1,5 +1,6 @@
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
+from datetime import timedelta
 from io import BytesIO
 from uuid import UUID
 
@@ -54,6 +55,7 @@ SKIP_REASONS = {
 
 ReportRow = tuple[str, str, str, schemas.PartReminderResultStatus, str, str, schemas.PartReminderReadState, str, str]
 ResultKey = tuple[UUID, UUID, UUID]
+LATE_READ_THRESHOLD = timedelta(hours=1)
 
 
 def report_timestamp(value: str) -> str:
@@ -134,7 +136,7 @@ def read_receipts(
                 event.event_type == "work_order.part_notification_reminded",
                 event.event_data["request_id"].as_string().in_({str(batch_id) for batch_id, _, _ in sent}),
                 event.event_data["receipt_id"].as_string().in_({receipt.hex for _, _, receipt in sent}),
-            )
+            ).order_by(event.created_at, event.id)
         ):
             key = UUID(data["request_id"]), job_id, UUID(data["receipt_id"])
             if key in sent:
@@ -160,9 +162,10 @@ def read_receipts(
                 state = "other_reader"
         receipt = {"read_state": state, "sent_at": sent_at, "read_at": record.read_at, "read_by_name": record.read_by_name}
         if state == "read" and sent_at is not None:
-            delay = (schemas.to_utc(record.read_at) - schemas.to_utc(sent_at)).total_seconds()
-            if delay >= 0:
-                receipt["read_delay_seconds"] = int(delay)
+            delay = schemas.to_utc(record.read_at) - schemas.to_utc(sent_at)
+            if delay >= timedelta(0):
+                receipt["read_delay_seconds"] = int(delay.total_seconds())
+                receipt["read_late"] = delay > LATE_READ_THRESHOLD
         result[key] = receipt
     return result
 
@@ -181,7 +184,8 @@ def results_with_read_details(
 ) -> Iterator[tuple[dict, dict]]:
     for row in matching_results(batch, search, technician_id):
         receipt = notification_read_details(batch, row, receipts)
-        if read_state is None or receipt["read_state"] == read_state:
+        matches = receipt.get("read_late") if read_state == "read_late" else read_state in (None, receipt["read_state"])
+        if matches:
             yield row, receipt
 
 

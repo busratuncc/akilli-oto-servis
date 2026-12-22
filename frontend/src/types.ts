@@ -197,7 +197,7 @@ export type PartReminderHistoryFilters = {
   sender_id: string;
   technician_id: string;
   outcome: PartReminderResultStatus | "";
-  read_state: "read" | "unread" | "";
+  read_state: "read" | "unread" | "read_late" | "";
   search: string;
 };
 
