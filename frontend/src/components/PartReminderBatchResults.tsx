@@ -142,7 +142,11 @@ function HistoryFilters({ filters, readBounds, senders, technicians, busy, apply
   const dirty = Object.values(draft).some(Boolean) || Object.values(filters).some(Boolean) ||
     Object.values(bounds).some(({ value, unit }) => value !== "" || unit !== "seconds");
 
-  return <form aria-label={t(editor ? "queue.reminderEditFilter" : "queue.reminderFilters")} onSubmit={(event) => {
+  const copying = editor?.mode === "copy";
+  const formLabel = copying ? "queue.reminderCopySharedFilter" : editor ? "queue.reminderEditFilter" : "queue.reminderFilters";
+  const submitLabel = copying ? "queue.reminderSaveFilterCopy" : editor ? "common.save" : "vehicleHistory.applyDates";
+
+  return <form aria-label={t(formLabel)} onSubmit={(event) => {
     event.preventDefault();
     if (cannotSubmit) return;
     if (editor) editor.save(name, criteria, { minimum: bounds.min_read_seconds.unit, maximum: bounds.max_read_seconds.unit });
@@ -208,7 +212,7 @@ function HistoryFilters({ filters, readBounds, senders, technicians, busy, apply
         </div>)}
         <div className="vehicle-history-filter-actions">
           <button type="submit" className="secondary-button" disabled={cannotSubmit}>
-            {t(editor ? "common.save" : "vehicleHistory.applyDates")}
+            {t(submitLabel)}
           </button>
           {editor ? <button type="button" className="ghost-button" onClick={editor.cancel}>{t("common.cancel")}</button>
             : <button type="button" className="ghost-button" disabled={busy || !dirty} onClick={() => {

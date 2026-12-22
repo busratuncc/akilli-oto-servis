@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Pencil, Star, Trash2, Users } from "lucide-react";
+import { Copy, Pencil, Star, Trash2, Users } from "lucide-react";
 
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
@@ -7,6 +7,7 @@ import type { PartReminderHistoryFilters, PartReminderReportUnits, PartReminderS
 
 export type SavedFilterEditor = {
   name: string;
+  mode: "edit" | "copy";
   busy: boolean;
   cancel: () => void;
   save: (name: string, filters: PartReminderHistoryFilters, units: PartReminderReportUnits) => void;
@@ -67,20 +68,25 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
   }
 
   async function save(
-    name: string, criteria: PartReminderHistoryFilters, reportUnits: PartReminderReportUnits, id?: string,
+    name: string, criteria: PartReminderHistoryFilters, reportUnits: PartReminderReportUnits,
+    source?: PartReminderSavedFilter,
   ) {
     if (!name.trim() || busy || updating || loading || loadFailed) return;
     setUpdating(true);
     setError("");
     try {
+      const id = source?.is_owned ? source.id : undefined;
       const filter = await api.savePartReminderFilter(name.trim(), criteria, reportUnits, id);
       if (id) {
         setSaved((current) => current.map((item) => item.id === filter.id ? filter : item));
         if (filter.is_default) onDefaultChange(filter);
+      } else {
+        setSaved((current) => [...current, filter]);
+      }
+      if (source) {
         closeEditor();
         apply(filter.filters);
       } else {
-        setSaved((current) => [...current, filter]);
         setName("");
       }
     } catch (err) {
@@ -187,14 +193,20 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
             <span>{filter.name}</span>
             {filter.shared_by && <small>{filter.shared_by}</small>}
           </button>
+          <button type="button" className="ghost-button" disabled={actionsDisabled}
+            aria-label={t("queue.reminderCopySharedNamed", { name: filter.name })}
+            onClick={() => { setError(""); setEditing(filter); }}>
+            <Copy size={15} aria-hidden="true" /> {t("queue.reminderCopyShared")}
+          </button>
         </li>)}
       </ul>
     </section>}
     {editing && renderEditor(editing, {
       name: editing.name,
+      mode: editing.is_owned ? "edit" : "copy",
       busy: busy || updating,
       cancel: closeEditor,
-      save: (name, criteria, reportUnits) => void save(name, criteria, reportUnits, editing.id),
+      save: (name, criteria, reportUnits) => void save(name, criteria, reportUnits, editing),
     })}
     {!editing && canSave && !loading && !loadFailed && <form className="queue-reminder-save-form" onSubmit={create}>
       <label>{t("queue.reminderSavedFilterName")}
