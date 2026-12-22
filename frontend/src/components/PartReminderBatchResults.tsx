@@ -15,10 +15,23 @@ const emptyFilters: PartReminderHistoryFilters = {
 const outcomes = ["sent", "skipped", "failed"] as const;
 const readFilters = ["read", "unread", "read_late"] as const;
 const readRangeFields = [
-  ["min_read_seconds", "queue.reminderMinReadSeconds"],
-  ["max_read_seconds", "queue.reminderMaxReadSeconds"],
+  ["min_read_seconds", "min_read_unit", "queue.reminderMinReadDuration", "queue.reminderMinReadUnit"],
+  ["max_read_seconds", "max_read_unit", "queue.reminderMaxReadDuration", "queue.reminderMaxReadUnit"],
 ] as const;
 const maxReadSeconds = 315537897599;
+const readUnits = [
+  ["seconds", 1, "queue.reminderUnitSeconds"],
+  ["minutes", 60, "queue.reminderUnitMinutes"],
+  ["hours", 3600, "queue.reminderUnitHours"],
+] as const;
+type ReadUnit = typeof readUnits[number][0];
+type ReadRangeField = typeof readRangeFields[number][0];
+type ReadBound = { value: string; unit: ReadUnit };
+type ReadBounds = Record<ReadRangeField, ReadBound>;
+const emptyReadBounds: ReadBounds = {
+  min_read_seconds: { value: "", unit: "seconds" },
+  max_read_seconds: { value: "", unit: "seconds" },
+};
 const summaryLabels = {
   sent: "queue.reminderSummary.sent",
   skipped: "queue.reminderSummary.skipped",
@@ -48,28 +61,53 @@ function displayReadDelay(seconds: number | null | undefined, language: "tr" | "
   return seconds == null ? "—" : formatReadDelay(seconds, language);
 }
 
-function HistoryFilters({ filters, senders, technicians, busy, apply }: {
+function readBoundFromUrl(seconds: string, unitParam: string | null): ReadBound {
+  const unit = readUnits.find(([value, multiplier]) =>
+    value === unitParam && Number(seconds) % multiplier === 0,
+  );
+  return unit && seconds !== ""
+    ? { value: String(Number(seconds) / unit[1]), unit: unit[0] }
+    : { value: seconds, unit: "seconds" };
+}
+
+function readBoundInSeconds({ value, unit }: ReadBound): number | null {
+  if (value === "") return null;
+  if (!/^[0-9]+$/.test(value)) return NaN;
+  const multiplier = readUnits.find(([name]) => name === unit)?.[1] ?? 1;
+  return Number(value) * multiplier;
+}
+
+function HistoryFilters({ filters, readBounds, senders, technicians, busy, apply }: {
   filters: PartReminderHistoryFilters;
+  readBounds: ReadBounds;
   senders: PartReminderSender[];
   technicians: PartReminderSender[];
   busy: boolean;
-  apply: (filters: PartReminderHistoryFilters) => void;
+  apply: (filters: PartReminderHistoryFilters, bounds: ReadBounds) => void;
 }) {
   const { t } = useI18n();
   const technicianFilterId = useId();
   const readFilterId = useId();
   const [draft, setDraft] = useState(filters);
+  const [bounds, setBounds] = useState(readBounds);
   const reversed = !!draft.start_date && !!draft.end_date && new Date(draft.start_date) > new Date(draft.end_date);
-  const invalidDuration = readRangeFields.some(([field]) => draft[field] !== "" && (
-    !/^[0-9]+$/.test(draft[field]) || Number(draft[field]) > maxReadSeconds
-  ));
-  const reversedDuration = draft.min_read_seconds !== "" && draft.max_read_seconds !== ""
-    && Number(draft.min_read_seconds) > Number(draft.max_read_seconds);
-  const dirty = Object.values(draft).some(Boolean) || Object.values(filters).some(Boolean);
+  const minimum = readBoundInSeconds(bounds.min_read_seconds);
+  const maximum = readBoundInSeconds(bounds.max_read_seconds);
+  const invalidDuration = [minimum, maximum].some((seconds) =>
+    seconds !== null && (!Number.isSafeInteger(seconds) || seconds > maxReadSeconds),
+  );
+  const reversedDuration = minimum !== null && maximum !== null && minimum > maximum;
+  const dirty = Object.values(draft).some(Boolean) || Object.values(filters).some(Boolean) ||
+    Object.values(bounds).some(({ value, unit }) => value !== "" || unit !== "seconds");
 
   return <form aria-label={t("queue.reminderFilters")} onSubmit={(event) => {
     event.preventDefault();
-    if (!reversed && !invalidDuration && !reversedDuration) apply(draft);
+    if (!reversed && !invalidDuration && !reversedDuration) {
+      apply({
+        ...draft, min_read_seconds: minimum === null ? "" : String(minimum),
+        max_read_seconds: maximum === null ? "" : String(maximum),
+      }, bounds);
+    }
   }}>
     <div className="vehicle-history-filter-controls">
       <label>{t("queue.reminderOrderSearch")}<input type="search" maxLength={120} value={draft.search}
@@ -111,18 +149,23 @@ function HistoryFilters({ filters, senders, technicians, busy, apply }: {
         <option value="read_asc">{t("queue.reminderSortReadAsc")}</option>
         <option value="read_desc">{t("queue.reminderSortReadDesc")}</option>
       </select></label>
-      {readRangeFields.map(([field, label]) => <label key={field}>
-        {t(label)}
-        <input type="number" min={0} max={maxReadSeconds} step={1} inputMode="numeric" value={draft[field]}
+      {readRangeFields.map(([field, , label, unitLabel]) => <div key={field} className="queue-reminder-read-bound">
+        <label htmlFor={readFilterId + field}>{t(label)}</label>
+        <input id={readFilterId + field} type="number" min={0} step={1} inputMode="numeric" value={bounds[field].value}
           aria-invalid={invalidDuration || reversedDuration}
-          onChange={(event) => setDraft({ ...draft, [field]: event.target.value })} />
-      </label>)}
+          onChange={(event) => setBounds({ ...bounds, [field]: { ...bounds[field], value: event.target.value } })} />
+        <select aria-label={t(unitLabel)} value={bounds[field].unit}
+          onChange={(event) => setBounds({ ...bounds, [field]: { ...bounds[field], unit: event.target.value as ReadUnit } })}>
+          {readUnits.map(([unit, , unitName]) => <option key={unit} value={unit}>{t(unitName)}</option>)}
+        </select>
+      </div>)}
       <div className="vehicle-history-filter-actions">
         <button type="submit" className="secondary-button"
           disabled={busy || reversed || invalidDuration || reversedDuration}>{t("vehicleHistory.applyDates")}</button>
         <button type="button" className="ghost-button" disabled={busy || !dirty} onClick={() => {
           setDraft(emptyFilters);
-          apply(emptyFilters);
+          setBounds(emptyReadBounds);
+          apply(emptyFilters, emptyReadBounds);
         }}>{t("vehicleHistory.clearDates")}</button>
       </div>
     </div>
@@ -205,6 +248,12 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const read_duration = selectedDuration === "shortest" || selectedDuration === "longest" ? selectedDuration : "";
   const min_read_seconds = search.get("min_read_seconds") ?? "";
   const max_read_seconds = search.get("max_read_seconds") ?? "";
+  const minReadUnit = search.get("min_read_unit");
+  const maxReadUnit = search.get("max_read_unit");
+  const readBounds = {
+    min_read_seconds: readBoundFromUrl(min_read_seconds, minReadUnit),
+    max_read_seconds: readBoundFromUrl(max_read_seconds, maxReadUnit),
+  };
   const selectedSort = search.get("sort");
   const sort = selectedSort === "read_asc" || selectedSort === "read_desc" ? selectedSort : "";
   const orderSearch = search.get("search")?.trim() ?? "";
@@ -326,11 +375,16 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     };
   }, [busy, loading, failed, loadedKey, requestKey, batches.length, refreshInOrder, filters]);
 
-  function applyFilters(filters: PartReminderHistoryFilters) {
+  function applyFilters(filters: PartReminderHistoryFilters, bounds = readBounds) {
     const params = new URLSearchParams(search);
     for (const [name, value] of Object.entries({ ...filters, search: filters.search.trim() })) {
       if (value) params.set(name, value);
       else params.delete(name);
+    }
+    for (const [field, parameter] of readRangeFields) {
+      const { unit } = bounds[field];
+      if (filters[field] !== "" && unit !== "seconds") params.set(parameter, unit);
+      else params.delete(parameter);
     }
     if (params.toString() !== search.toString()) setSearch(params, { replace: true, state });
   }
@@ -349,7 +403,8 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
         <PdfDownloadButton pdfPath={(locale) => api.partReminderHistoryPdfPath(filters, locale)} />
       </div>}
     </div>
-    <HistoryFilters key={filterKey} filters={filters} senders={senders} technicians={technicians}
+    <HistoryFilters key={JSON.stringify([filterKey, minReadUnit, maxReadUnit])} filters={filters} readBounds={readBounds}
+      senders={senders} technicians={technicians}
       busy={busy || pending} apply={applyFilters} />
     {summary && <section className="queue-reminder-summary-panel" aria-label={t("queue.reminderSummary")}>
       <h4>{t("queue.reminderSummary")}</h4>

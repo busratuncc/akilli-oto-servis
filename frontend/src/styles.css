@@ -204,6 +204,9 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .vehicle-history-filter-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 .vehicle-history-filter-controls label { flex: 1 1 155px; max-width: 240px; min-width: 0; }
 .vehicle-history-filter-controls input { width: 100%; min-width: 0; }
+.queue-reminder-read-bound { display: grid; grid-template-columns: minmax(0, 1fr) 85px; gap: 7px 6px; flex: 1 1 225px; max-width: 260px; min-width: 0; }
+.queue-reminder-read-bound label { grid-column: 1 / -1; }
+.queue-reminder-read-bound select { min-width: 0; padding-inline: 7px; }
 .vehicle-history-filter-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .vehicle-history-filter-actions button { min-height: 46px; }
 .vehicle-history-filter .inline-warning { margin: 12px 0 0; }
