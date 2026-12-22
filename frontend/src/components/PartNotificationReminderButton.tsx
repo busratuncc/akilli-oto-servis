@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bell } from "lucide-react";
+import { Bell, TriangleAlert } from "lucide-react";
 
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
@@ -14,11 +14,12 @@ function formatReminderAge(minutes: number, language: "tr" | "en") {
   return formatter.format(-minutes, "minute");
 }
 
-export function PartNotificationReminderButton({ orderId, receiptId, lastReminder, canSend, onChanged, notify }: {
+export function PartNotificationReminderButton({ orderId, receiptId, lastReminder, canSend, showWaitWarning, onChanged, notify }: {
   orderId: string;
   receiptId: string;
   lastReminder?: WorkshopPartReminder | null;
   canSend: boolean;
+  showWaitWarning: boolean;
   onChanged: () => Promise<void>;
   notify: (message: string) => void;
 }) {
@@ -81,6 +82,9 @@ export function PartNotificationReminderButton({ orderId, receiptId, lastReminde
       <time dateTime={latest.reminded_at}>{formatDate(latest.reminded_at, language, "Europe/Istanbul")}</time>
       {" · "}<span>{elapsedMinutes === 0 ? t("partsReady.justNow") : formatReminderAge(elapsedMinutes, language)}</span>
     </small>}
+    {showWaitWarning && canSend && latest && elapsedMinutes >= 60 && <span className="queue-notification-state queue-part-wait-warning">
+      <TriangleAlert size={14} aria-hidden="true" /> {t("partsReady.unreadHourWarning")}
+    </span>}
     {waiting && latest && <small>{t("partsReady.nextReminderAt")} ·{" "}
       <time dateTime={latest.can_remind_at}>{formatDate(latest.can_remind_at, language, "Europe/Istanbul")}</time>
     </small>}

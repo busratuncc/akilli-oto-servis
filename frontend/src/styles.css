@@ -312,6 +312,8 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-notification-state { border-radius: 8px; padding: 4px 8px; font-size: .73rem; font-weight: 750; }
 .queue-notification-state.notified { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
 .queue-notification-state.pending, .queue-notification-state.renotify { color: #855500; background: #fff3cd; }
+.queue-part-wait-warning { display: flex; align-items: center; gap: 5px; color: #8a2e1d; background: #ffebe4; }
+.queue-part-wait-warning svg { flex: none; }
 .delivery-plan-form, .delivery-preview { display: grid; gap: 12px; }
 .delivery-plan-form > label { display: grid; gap: 6px; }
 .delivery-plan-datetime { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

@@ -185,6 +185,13 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
         rows.push({ order, next: nextLink(order) });
       }
     }
+    if (partNotificationFilter === "remindedUnread") {
+      rows.sort((a, b) => {
+        const first = a.order.last_part_reminder;
+        const second = b.order.last_part_reminder;
+        return first && second ? Date.parse(first.reminded_at) - Date.parse(second.reminded_at) : 0;
+      });
+    }
     return {
       counts, rows, overdueCount, affectedCount, notificationCounts, partNotificationCounts,
       technicians: [...technicians].sort(([, a], [, b]) => a.localeCompare(b, locale)),
@@ -313,7 +320,8 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
               {(order.part_notification.state === "unread" || order.last_part_reminder) && <PartNotificationReminderButton
                 key={order.part_notification.receipt_id} orderId={order.work_order_id}
                 receiptId={order.part_notification.receipt_id} lastReminder={order.last_part_reminder}
-                canSend={order.part_notification.state === "unread"} onChanged={load} notify={notify} />}
+                canSend={order.part_notification.state === "unread"} showWaitWarning={partNotificationFilter === "remindedUnread"}
+                onChanged={load} notify={notify} />}
             </div>}
           </div>
           <div className="queue-delivery">
