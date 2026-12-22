@@ -16,7 +16,7 @@ const groups = ["all", "estimate", "parts", "payment", "pickup", "delivered", "w
 type Group = typeof groups[number];
 const waitingNotificationStates = ["pending", "renotify"] as const;
 type NotificationFilter = "all" | typeof waitingNotificationStates[number];
-const partNotificationFilters = ["all", "read", "unread"] as const;
+const partNotificationFilters = ["all", "read", "unread", "remindedUnread"] as const;
 type PartNotificationFilter = typeof partNotificationFilters[number];
 
 const actionGroup: Record<WorkshopAction, Exclude<Group, "all">> = {
@@ -137,7 +137,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
   const view = useMemo(() => {
     const counts: Record<Group, number> = { all: 0, estimate: 0, parts: 0, payment: 0, pickup: 0, delivered: 0, workshop: 0 };
     const notificationCounts = { pending: 0, renotify: 0 };
-    const partNotificationCounts = { read: 0, unread: 0 };
+    const partNotificationCounts = { read: 0, unread: 0, remindedUnread: 0 };
     const rows = [];
     let overdueCount = 0;
     let affectedCount = 0;
@@ -170,13 +170,16 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
       if (affectedOnly && affectedParts.length === 0) continue;
       const notificationState = order.customer_notification_state;
       const partNotificationState = order.part_notification?.state;
+      const remindedUnread = partNotificationState === "unread" && Boolean(order.last_part_reminder);
       const matchesCustomerNotification = notificationFilter === "all" || notificationFilter === notificationState;
-      const matchesPartNotification = partNotificationFilter === "all" || partNotificationFilter === partNotificationState;
+      const matchesPartNotification = partNotificationFilter === "all" || partNotificationFilter === partNotificationState
+        || (partNotificationFilter === "remindedUnread" && remindedUnread);
       if (matchesPartNotification && category !== "delivered" && (notificationState === "pending" || notificationState === "renotify")) {
         notificationCounts[notificationState]++;
       }
       if (matchesCustomerNotification && (partNotificationState === "read" || partNotificationState === "unread")) {
         partNotificationCounts[partNotificationState]++;
+        if (remindedUnread) partNotificationCounts.remindedUnread++;
       }
       if (matchesCustomerNotification && matchesPartNotification) {
         rows.push({ order, next: nextLink(order) });

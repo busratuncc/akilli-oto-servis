@@ -7,6 +7,13 @@ import type { WorkshopPartReminder } from "../types";
 import { formatDate } from "../utils";
 import { newClientRequestId } from "../workOrderDraft";
 
+function formatReminderAge(minutes: number, language: "tr" | "en") {
+  const formatter = new Intl.RelativeTimeFormat(language, { numeric: "always" });
+  if (minutes >= 1440) return formatter.format(-Math.floor(minutes / 1440), "day");
+  if (minutes >= 60) return formatter.format(-Math.floor(minutes / 60), "hour");
+  return formatter.format(-minutes, "minute");
+}
+
 export function PartNotificationReminderButton({ orderId, receiptId, lastReminder, canSend, onChanged, notify }: {
   orderId: string;
   receiptId: string;
@@ -22,16 +29,22 @@ export function PartNotificationReminderButton({ orderId, receiptId, lastReminde
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState<WorkshopPartReminder | null>(null);
-  const [expiredDeadline, setExpiredDeadline] = useState(0);
+  const [clock, setClock] = useState(Date.now);
   const latest = sent && (!lastReminder || Date.parse(sent.reminded_at) > Date.parse(lastReminder.reminded_at)) ? sent : lastReminder;
+  const remindedAt = latest ? Date.parse(latest.reminded_at) : 0;
   const deadline = latest ? Date.parse(latest.can_remind_at) : 0;
-  const waiting = canSend && deadline > Date.now() && deadline !== expiredDeadline;
+  const now = Math.max(clock, Date.now());
+  const waiting = canSend && deadline > now;
+  const elapsedMinutes = Math.floor(Math.max(0, now - remindedAt) / 60_000);
 
   useEffect(() => {
-    if (!waiting) return;
-    const timer = window.setTimeout(() => setExpiredDeadline(deadline), Math.max(0, deadline - Date.now()));
+    if (!remindedAt) return;
+    const now = Date.now();
+    const nextMinute = remindedAt + (elapsedMinutes + 1) * 60_000;
+    const nextUpdate = waiting ? Math.min(nextMinute, deadline) : nextMinute;
+    const timer = window.setTimeout(() => setClock(Date.now()), Math.max(0, nextUpdate - now));
     return () => window.clearTimeout(timer);
-  }, [deadline, waiting]);
+  }, [deadline, elapsedMinutes, remindedAt, waiting]);
 
   async function send() {
     if (!canSend || deadline > Date.now() || inFlight.current) return;
@@ -66,6 +79,7 @@ export function PartNotificationReminderButton({ orderId, receiptId, lastReminde
     {latest && <small className="queue-part-last-reminder">
       {t("partsReady.lastReminder")} · {latest.actor_name ?? t("partsReady.unknownSender")} ·{" "}
       <time dateTime={latest.reminded_at}>{formatDate(latest.reminded_at, language, "Europe/Istanbul")}</time>
+      {" · "}<span>{elapsedMinutes === 0 ? t("partsReady.justNow") : formatReminderAge(elapsedMinutes, language)}</span>
     </small>}
     {waiting && latest && <small>{t("partsReady.nextReminderAt")} ·{" "}
       <time dateTime={latest.can_remind_at}>{formatDate(latest.can_remind_at, language, "Europe/Istanbul")}</time>
