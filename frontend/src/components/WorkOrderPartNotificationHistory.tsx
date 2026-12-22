@@ -38,6 +38,10 @@ export function WorkOrderPartNotificationHistory({ orderId }: { orderId: string 
           {item.read_by_name ?? t("partsReady.unknownReader")} · {t("partsReady.readAt")} ·{" "}
           <time dateTime={item.read_at}>{formatDate(item.read_at, language, "Europe/Istanbul")}</time>
         </span>}
+        {item.reminders?.map((reminder) => <span key={reminder.id}>
+          {t("partsReady.reminder")} · {reminder.actor_name ?? t("partsReady.unknownSender")} ·{" "}
+          <time dateTime={reminder.reminded_at}>{formatDate(reminder.reminded_at, language, "Europe/Istanbul")}</time>
+        </span>)}
       </li>)}
     </ul>
   </section>;

@@ -224,7 +224,7 @@ export default function Workshop() {
       <Button icon={Bell} secondary label={`${t("partsReady.notifications")} (${partNotices.length})`}
         onPress={() => setNoticesOpen((value) => !value)} />
       {noticesOpen && partNotices.map((item) => <View key={item.receipt_id} style={{ paddingTop: 10, gap: 6 }}>
-        <Title small>{t("partsReady.message")}</Title>
+        <Title small>{t(item.reminded_at ? "partsReady.reminder" : "partsReady.message")}</Title>
         <Copy small>{item.vehicle_description} · {item.vehicle_code} · {orderCode(item.work_order_id)}</Copy>
         <Button label={t("queue.openOrder")} secondary disabled={openingNotice} onPress={() => void openPartNotice(item)} />
       </View>)}

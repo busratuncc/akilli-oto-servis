@@ -13,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import String, and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, load_only, selectinload
 from sqlalchemy.sql import ColumnElement
@@ -38,6 +38,7 @@ PUBLIC_API_PATHS = {
 PUBLIC_API_PREFIXES = (f"{settings.api_prefix}/public/estimates/", f"{settings.api_prefix}/public/service-tracking/")
 MOBILE_WEB_SESSION_PATH = f"{settings.api_prefix}/auth/mobile-web"
 CUSTOMER_NOTIFICATION_EVENT = "work_order.customer_notified_whatsapp"
+PART_NOTIFICATION_REMINDER_EVENT = "work_order.part_notification_reminded"
 MOBILE_WEB_PAGES = frozenset({
     "/", "/vehicles", "/work-orders", "/workshop-queue", "/appointments", "/technicians",
     "/analytics", "/inspections", "/estimates", "/inventory", "/finance", "/assistant", "/settings", "/team",
@@ -2077,25 +2078,54 @@ def assigned_orders_for_part_notices(request: Request):
     )
 
 
+def part_notification_reminder_events(owner_id: uuid.UUID, work_order_id: uuid.UUID):
+    event = models.AuditEvent
+    return select(event).where(
+        event.user_id == owner_id, event.entity_type == "work_order", event.entity_id == work_order_id,
+        event.event_type == PART_NOTIFICATION_REMINDER_EVENT,
+    )
+
+
+def part_notification_reminder_read(event: models.AuditEvent) -> schemas.PartNotificationReminderRead:
+    return schemas.PartNotificationReminderRead(
+        id=event.id, actor_name=event.event_data["actor_name"], reminded_at=event.created_at,
+    )
+
+
 @app.get(f"{settings.api_prefix}/part-ready-notifications", response_model=list[schemas.PartReadyNotificationRead])
 def list_part_ready_notifications(request: Request, response: Response, db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
     if request.state.role not in {"owner", "mechanic"}:
         return []
     notice, job, vehicle = models.PartReadyNotification, models.WorkOrder, models.Vehicle
+    event = models.AuditEvent
+    receipt_key = event.event_data["receipt_id"].as_string()
+    reminders = (
+        select(receipt_key.label("receipt_id"), event.entity_id.label("work_order_id"),
+               func.max(event.created_at).label("reminded_at"))
+        .where(
+            event.user_id == request.state.owner_id, event.entity_type == "work_order",
+            event.event_type == PART_NOTIFICATION_REMINDER_EVENT,
+            event.event_data["recipient_id"].as_string() == str(request.state.user.id),
+        )
+        .group_by(receipt_key, event.entity_id).subquery()
+    )
     rows = db.execute(
-        select(notice, vehicle.anonymous_code, vehicle.brand, vehicle.model)
+        select(notice, vehicle.anonymous_code, vehicle.brand, vehicle.model, reminders.c.reminded_at)
         .join(job, job.id == notice.work_order_id).join(vehicle, vehicle.id == job.vehicle_id)
+        .outerjoin(reminders, (reminders.c.work_order_id == job.id) & (
+            reminders.c.receipt_id == func.replace(notice.receipt_id.cast(String), "-", "")
+        ))
         .where(notice.is_current.is_(True), notice.read_at.is_(None),
                notice.work_order_id.in_(assigned_orders_for_part_notices(request)))
-        .order_by(notice.created_at.desc(), notice.work_order_id)
+        .order_by(func.coalesce(reminders.c.reminded_at, notice.created_at).desc(), notice.work_order_id)
     )
     return [
         schemas.PartReadyNotificationRead(
             receipt_id=item.receipt_id, work_order_id=item.work_order_id, vehicle_code=code,
-            vehicle_description=f"{brand} {model}", created_at=item.created_at,
+            vehicle_description=f"{brand} {model}", created_at=item.created_at, reminded_at=reminded_at,
         )
-        for item, code, brand, model in rows
+        for item, code, brand, model, reminded_at in rows
     ]
 
 
@@ -2141,7 +2171,58 @@ def list_work_order_part_notifications(
     recipient_available = db.scalar(select(part_notification_recipient(owner_id)).where(
         technician.id == job.technician_id, technician.owner_id == owner_id,
     ))
-    return [part_notification_status(row, job, bool(recipient_available)) for row in rows]
+    event = models.AuditEvent
+    reminders: dict[str, list[schemas.PartNotificationReminderRead]] = {}
+    for reminder in db.scalars(part_notification_reminder_events(owner_id, job.id).order_by(event.created_at.desc(), event.id)):
+        reminders.setdefault(reminder.event_data["receipt_id"], []).append(part_notification_reminder_read(reminder))
+    result = [part_notification_status(row, job, bool(recipient_available)) for row in rows]
+    for item in result:
+        item.reminders = reminders.get(item.receipt_id.hex, [])
+    return result
+
+
+@app.post(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/part-notifications/{{receipt_id}}/reminders",
+    response_model=schemas.PartNotificationReminderRead, status_code=201,
+)
+def remind_part_ready_notification(
+    work_order_id: uuid.UUID, receipt_id: uuid.UUID, payload: schemas.PartNotificationReminderCreate,
+    request: Request, response: Response, db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    actor = request.state.user
+    job = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    response.headers["Cache-Control"] = "private, no-store"
+    event = models.AuditEvent
+    match = part_notification_reminder_events(owner_id, job.id).where(
+        event.event_data["receipt_id"].as_string() == receipt_id.hex,
+        event.event_data["request_id"].as_string() == str(payload.request_id), event.actor_id == actor.id,
+    )
+    if existing := db.scalar(match):
+        return part_notification_reminder_read(existing)
+    notice = models.PartReadyNotification
+    unread = db.scalar(select(notice.receipt_id).where(
+        notice.work_order_id == job.id, notice.receipt_id == receipt_id,
+        notice.is_current.is_(True), notice.read_at.is_(None),
+    ).with_for_update())
+    if unread is None or job.delivered_at or job.status in {"completed", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Bu iş emrinde hatırlatılabilecek okunmamış parça bildirimi kalmadı")
+    technician = models.Technician
+    recipient_id = db.scalar(select(technician.notification_user_id).where(
+        technician.id == job.technician_id, technician.owner_id == owner_id, part_notification_recipient(owner_id),
+    ))
+    if recipient_id is None:
+        raise HTTPException(status_code=409, detail="Sorumlu ustanın aktif bir bildirim hesabı yok")
+    auth.add_audit_event(
+        db, owner_id, PART_NOTIFICATION_REMINDER_EVENT, entity_type="work_order", entity_id=job.id,
+        event_data={
+            "receipt_id": receipt_id.hex, "recipient_id": str(recipient_id),
+            "request_id": str(payload.request_id), "actor_name": actor.full_name,
+        },
+        created_at=datetime.now(timezone.utc),
+    )
+    db.commit()
+    return part_notification_reminder_read(db.scalars(match).one())
 
 
 @app.patch(

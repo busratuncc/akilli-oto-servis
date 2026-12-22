@@ -5,6 +5,7 @@ import { Link, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { AffectedPartOrders } from "../components/AffectedPartOrders";
 import { DeliveryDelayWhatsApp } from "../components/DeliveryDelayWhatsApp";
+import { PartNotificationReminderButton } from "../components/PartNotificationReminderButton";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 import { sendToMobilePanel } from "../mobilePanel";
@@ -306,6 +307,9 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
               <span className={`queue-notification-state ${order.part_notification.state === "read" ? "notified" : order.part_notification.state === "unread" ? "pending" : ""}`}>
                 {t(`partsReady.readStatus.${order.part_notification.state}`)}
               </span>
+              {order.part_notification.state === "unread" && <PartNotificationReminderButton
+                key={order.part_notification.receipt_id} orderId={order.work_order_id}
+                receiptId={order.part_notification.receipt_id} onChanged={load} notify={notify} />}
             </div>}
           </div>
           <div className="queue-delivery">

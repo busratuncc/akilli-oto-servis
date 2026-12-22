@@ -149,6 +149,13 @@ export type PartReadyNotification = {
   vehicle_code: string;
   vehicle_description: string;
   created_at: string;
+  reminded_at?: string | null;
+};
+
+export type PartNotificationReminder = {
+  id: string;
+  actor_name: string | null;
+  reminded_at: string;
 };
 
 export type PartNotificationStatus = {
@@ -157,6 +164,7 @@ export type PartNotificationStatus = {
   state: "read" | "unread" | "unassigned" | "closed" | "superseded";
   read_at: string | null;
   read_by_name: string | null;
+  reminders?: PartNotificationReminder[];
 };
 
 export type PartDeliveryImpact = { affected_parts: AffectedPartOrder[]; latest_arrival: string | null };

@@ -166,6 +166,10 @@ export default function OrderDetails() {
             <Copy small>{t("partsReady.createdAt")} · {formatDate(item.created_at, language, "Europe/Istanbul")}</Copy>
             {item.read_at && <Copy small>{item.read_by_name ?? t("partsReady.unknownReader")} · {t("partsReady.readAt")} ·{" "}
               {formatDate(item.read_at, language, "Europe/Istanbul")}</Copy>}
+            {item.reminders?.map((reminder) => <Copy small key={reminder.id}>
+              {t("partsReady.reminder")} · {reminder.actor_name ?? t("partsReady.unknownSender")} ·{" "}
+              {formatDate(reminder.reminded_at, language, "Europe/Istanbul")}
+            </Copy>)}
           </View>)}
         </Card>}
         {session && account?.user.role !== "mechanic" && <WorkOrderCustomerPhoneEditor key={data.order.id} orderId={data.order.id} session={session} />}

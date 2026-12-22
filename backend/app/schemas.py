@@ -403,6 +403,17 @@ class PartReadyNotificationRead(BaseModel):
     vehicle_code: str
     vehicle_description: str
     created_at: UtcTimestamp
+    reminded_at: UtcTimestamp | None = None
+
+
+class PartNotificationReminderCreate(BaseModel):
+    request_id: uuid.UUID
+
+
+class PartNotificationReminderRead(BaseModel):
+    id: uuid.UUID
+    actor_name: str | None
+    reminded_at: UtcTimestamp
 
 
 class PartNotificationStatus(BaseModel):
@@ -411,6 +422,7 @@ class PartNotificationStatus(BaseModel):
     state: Literal["read", "unread", "unassigned", "closed", "superseded"]
     read_at: UtcTimestamp | None
     read_by_name: str | None
+    reminders: list[PartNotificationReminderRead] = Field(default_factory=list)
 
 
 class PartDeliveryImpact(BaseModel):

@@ -68,9 +68,9 @@ export function PartReadyNotifications({ onOpenOrder }: { onOpenOrder: () => Pro
     <section className="panel part-ready-menu" aria-label={t("partsReady.notifications")}>
       <h3>{t("partsReady.notifications")}</h3>
       {items.length === 0 ? <p>{t("partsReady.empty")}</p> : <ul>{items.map((item) => <li key={item.receipt_id}>
-        <strong>{t("partsReady.message")}</strong>
+        <strong>{t(item.reminded_at ? "partsReady.reminder" : "partsReady.message")}</strong>
         <span>{item.vehicle_description} · {item.vehicle_code}</span>
-        <small>{orderCode(item.work_order_id)} · {formatDate(item.created_at, language, "Europe/Istanbul")}</small>
+        <small>{orderCode(item.work_order_id)} · {formatDate(item.reminded_at ?? item.created_at, language, "Europe/Istanbul")}</small>
         <button type="button" className="ghost-button" disabled={busy} onClick={() => void open(item)}>{t("queue.openOrder")}</button>
       </li>)}</ul>}
       {failed && <p className="inline-warning" role="alert">{t("common.connectionError")}</p>}

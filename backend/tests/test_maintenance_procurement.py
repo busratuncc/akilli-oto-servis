@@ -250,3 +250,52 @@ def test_part_reschedule_updates_only_its_job_and_requires_new_customer_delivery
     checked(owner.patch(url.removesuffix("/schedule"), json={"status": "received"}))
     assert not queue()[order_id]["affected_parts"]
     assert owner.patch(url, json={"expected_on": second_day, "version": 1}).status_code == 409
+
+
+def test_part_notification_reminders_preserve_sender_and_do_not_duplicate_inbox(clients):
+    owner, colleague = clients
+    owner_profile = checked(owner.get("/api/auth/me"))["user"]
+    colleague_id = checked(colleague.get("/api/auth/me"))["user"]["id"]
+    technician = checked(owner.post("/api/technicians", json={"full_name": "Hatırlatma Ustası"}), 201)
+    technician_url = f"/api/technicians/{technician['id']}"
+    job = create_order(owner, create_vehicle(owner, "REMIND-PART"), "P0299", status="waiting_parts", technician_id=technician["id"])
+    path = f"/api/work-orders/{job['id']}"
+    part = checked(owner.post("/api/inventory/parts", json={"sku": "REMIND-PART", "name": "Yağ filtresi"}), 201)
+    data = {"part_id": part["id"], "supplier": "Tedarikçi", "expected_on": str(scheduling.workshop_today()), "quantity": "1"}
+    purchase = checked(owner.post(f"{path}/part-orders", json=data), 201)
+    checked(owner.patch(f"{path}/part-orders/{purchase['id']}", json={"status": "received"}))
+    history_url = f"{path}/part-notifications"
+    url = f"{history_url}/{purchase['id']}/reminders"
+    request = {"request_id": str(uuid4())}
+    assert colleague.post(url, json=request).status_code == 404
+    assert owner.post(url, json=request).status_code == 409
+
+    _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+    checked(colleague.post("/api/team/accept", json=invite))
+    checked(owner.patch(technician_url, json={"notification_user_id": colleague_id}))
+    inbox = "/api/part-ready-notifications"
+    assert checked(colleague.get(inbox))[0]["reminded_at"] is None
+    assert colleague.post(url, json=request).status_code == 403
+    first = checked(owner.post(url, json=request), 201)
+    assert first["actor_name"] == owner_profile["full_name"]
+    assert checked(owner.post(url, json=request), 201) == first
+    second = checked(owner.post(url, json={"request_id": str(uuid4())}), 201)
+    assert second["id"] != first["id"]
+    [notice] = checked(colleague.get(inbox))
+    assert notice["reminded_at"] == second["reminded_at"] and notice["receipt_id"] == purchase["id"]
+    assert checked(owner.get(inbox)) == []
+    [saved] = checked(owner.get(history_url))
+    assert saved["state"] == "unread" and saved["reminders"] == [second, first]
+
+    checked(owner.patch(f"/api/team/members/{colleague_id}", json={"role": "advisor"}), 204)
+    checked(owner.patch(technician_url, json={"notification_user_id": owner_profile["id"]}))
+    assert checked(owner.get(inbox))[0]["reminded_at"] is None
+    advisor = checked(colleague.post(url, json={"request_id": str(uuid4())}), 201)
+    assert checked(owner.get(inbox))[0]["reminded_at"] == advisor["reminded_at"]
+    checked(owner.patch(f"{inbox}/{purchase['id']}/read"), 204)
+    assert checked(owner.get(inbox)) == []
+    assert owner.post(url, json={"request_id": str(uuid4())}).status_code == 409
+    assert checked(owner.post(url, json=request), 201) == first
+    checked(owner.post(f"{path}/part-orders", json=data), 201)
+    [prior] = checked(colleague.get(history_url))
+    assert prior["state"] == "read" and prior["reminders"] == [advisor, second, first]
