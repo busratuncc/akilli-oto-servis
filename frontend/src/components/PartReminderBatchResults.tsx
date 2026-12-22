@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 
@@ -8,7 +8,9 @@ import type { PartReminderBatch, PartReminderHistoryFilters, PartReminderSender,
 import { formatDate, formatNumber, orderCode } from "../utils";
 import { PdfDownloadButton } from "./PdfDownloadButton";
 
-const emptyFilters: PartReminderHistoryFilters = { start_date: "", end_date: "", sender_id: "", outcome: "", search: "" };
+const emptyFilters: PartReminderHistoryFilters = {
+  start_date: "", end_date: "", sender_id: "", technician_id: "", outcome: "", search: "",
+};
 const outcomes = ["sent", "skipped", "failed"] as const;
 const summaryLabels = {
   sent: "queue.reminderSummary.sent",
@@ -16,13 +18,15 @@ const summaryLabels = {
   failed: "queue.reminderSummary.failed",
 } as const;
 
-function HistoryFilters({ filters, senders, busy, apply }: {
+function HistoryFilters({ filters, senders, technicians, busy, apply }: {
   filters: PartReminderHistoryFilters;
   senders: PartReminderSender[];
+  technicians: PartReminderSender[];
   busy: boolean;
   apply: (filters: PartReminderHistoryFilters) => void;
 }) {
   const { t } = useI18n();
+  const technicianFilterId = useId();
   const [draft, setDraft] = useState(filters);
   const reversed = !!draft.start_date && !!draft.end_date && new Date(draft.start_date) > new Date(draft.end_date);
   const dirty = Object.values(draft).some(Boolean) || Object.values(filters).some(Boolean);
@@ -45,6 +49,14 @@ function HistoryFilters({ filters, senders, busy, apply }: {
         {draft.sender_id && !senders.some(({ id }) => id === draft.sender_id) &&
           <option value={draft.sender_id}>{t("queue.reminderSender")}</option>}
         {senders.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
+      <label><span id={technicianFilterId}>{t("queue.reminderTechnician")}</span>
+        <select aria-labelledby={technicianFilterId} value={draft.technician_id}
+          onChange={(event) => setDraft({ ...draft, technician_id: event.target.value })}>
+          <option value="">{t("queue.allReminderTechnicians")}</option>
+          {draft.technician_id && !technicians.some(({ id }) => id === draft.technician_id) &&
+            <option value={draft.technician_id}>{t("queue.reminderTechnician")}</option>}
+          {technicians.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
       </select></label>
       <label>{t("queue.reminderOutcome")}<select value={draft.outcome}
         onChange={(event) => setDraft({ ...draft, outcome: event.target.value as PartReminderHistoryFilters["outcome"] })}>
@@ -92,6 +104,9 @@ function ReminderBatch({ batch, open, busy, retry }: {
             </Link> : <span>{orderCode(result.work_order_id)}</span>}
             <strong>{t(`queue.reminderResult.${result.status}`)}</strong>
           </div>
+          <small>{t(result.status === "sent" ? "queue.reminderRecipient" : "queue.reminderAssignedTechnician", {
+            name: result.technician_name ?? t("queue.reminderTechnicianUnknown"),
+          })}</small>
           {result.reason && <small>{t(`queue.reminderReason.${result.reason}`)}</small>}
         </li>)}
       </ul>
@@ -113,14 +128,16 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const start_date = search.get("start_date") ?? "";
   const end_date = search.get("end_date") ?? "";
   const sender_id = search.get("sender_id") ?? "";
+  const technician_id = search.get("technician_id") ?? "";
   const selectedOutcome = search.get("outcome");
   const outcome = outcomes.find((status) => status === selectedOutcome) ?? "";
   const orderSearch = search.get("search")?.trim() ?? "";
-  const filterKey = JSON.stringify([start_date, end_date, sender_id, outcome, orderSearch]);
+  const filterKey = JSON.stringify([start_date, end_date, sender_id, technician_id, outcome, orderSearch]);
   const requestKey = `${filterKey}/${historyVersion}`;
-  const hasFilters = !!(start_date || end_date || sender_id || outcome || orderSearch);
+  const hasFilters = !!(start_date || end_date || sender_id || technician_id || outcome || orderSearch);
   const [batches, setBatches] = useState<PartReminderBatch[]>([]);
   const [senders, setSenders] = useState<PartReminderSender[]>([]);
+  const [technicians, setTechnicians] = useState<PartReminderSender[]>([]);
   const [summary, setSummary] = useState<PartReminderSummary | null>(null);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
@@ -136,11 +153,12 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     setLoading(true);
     setFailed(false);
     try {
-      const page = await api.partReminderBatches({ start_date, end_date, sender_id, outcome, search: orderSearch }, before, signal);
+      const page = await api.partReminderBatches({ start_date, end_date, sender_id, technician_id, outcome, search: orderSearch }, before, signal);
       if (signal.aborted) return;
       setBatches((current) => before ? [...current, ...page.batches] : page.batches);
       if (!before) {
         setSenders(page.senders);
+        setTechnicians(page.technicians);
         setSummary(page.summary);
       }
       setNextBefore(page.next_before);
@@ -159,7 +177,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
         setLoading(false);
       }
     }
-  }, [start_date, end_date, sender_id, outcome, orderSearch, requestKey, hasFilters, initialBatch]);
+  }, [start_date, end_date, sender_id, technician_id, outcome, orderSearch, requestKey, hasFilters, initialBatch]);
 
   useEffect(() => {
     void load();
@@ -178,7 +196,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const refreshing = loadedKey !== requestKey;
   const pending = loading || refreshing;
   const visibleBatches = refreshing ? (!hasFilters && initialBatch ? [initialBatch] : []) : batches;
-  const filters: PartReminderHistoryFilters = { start_date, end_date, sender_id, outcome, search: orderSearch };
+  const filters: PartReminderHistoryFilters = { start_date, end_date, sender_id, technician_id, outcome, search: orderSearch };
 
   return <section className="panel queue-reminder-history" aria-label={t("queue.reminderHistory")} aria-busy={busy || pending}>
     <div className="queue-reminder-result-heading">
@@ -190,7 +208,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
         <PdfDownloadButton pdfPath={(locale) => api.partReminderHistoryPdfPath(filters, locale)} />
       </div>}
     </div>
-    <HistoryFilters key={filterKey} filters={filters} senders={senders}
+    <HistoryFilters key={filterKey} filters={filters} senders={senders} technicians={technicians}
       busy={busy || pending} apply={applyFilters} />
     {summary && <section className="queue-reminder-summary-panel" aria-label={t("queue.reminderSummary")}>
       <h4>{t("queue.reminderSummary")}</h4>

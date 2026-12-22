@@ -169,6 +169,8 @@ export type PartReminderSummary = Record<PartReminderResultStatus, number>;
 export type PartReminderBatchResult = PartReminderBatchTarget & {
   vehicle_code: string | null;
   vehicle_description: string | null;
+  technician_id: string | null;
+  technician_name: string | null;
   status: PartReminderResultStatus;
   reason: string | null;
 };
@@ -188,6 +190,7 @@ export type PartReminderHistoryFilters = {
   start_date: string;
   end_date: string;
   sender_id: string;
+  technician_id: string;
   outcome: PartReminderResultStatus | "";
   search: string;
 };
@@ -196,6 +199,7 @@ export type PartReminderBatchHistory = {
   batches: PartReminderBatch[];
   next_before: string | null;
   senders: PartReminderSender[];
+  technicians: PartReminderSender[];
   summary: PartReminderSummary | null;
 };
 

@@ -1,6 +1,7 @@
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from io import BytesIO
+from uuid import UUID
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
@@ -14,8 +15,8 @@ from app.pdf_documents import (
 )
 
 HEADERS = {
-    "tr": ("Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni"),
-    "en": ("Sender", "Sent at", "Work order", "Result", "Skip reason"),
+    "tr": ("Gönderen", "Gönderim tarihi", "İş emri", "Sonuç", "Atlanma nedeni", "Usta"),
+    "en": ("Sender", "Sent at", "Work order", "Result", "Skip reason", "Mechanic"),
 }
 RESULTS = {
     "sent": ("Gönderildi", "Sent"),
@@ -39,7 +40,7 @@ SKIP_REASONS = {
 }
 
 
-ReportRow = tuple[str, str, str, schemas.PartReminderResultStatus, str]
+ReportRow = tuple[str, str, str, schemas.PartReminderResultStatus, str, str]
 
 
 def result_label(status: schemas.PartReminderResultStatus, language: schemas.Language) -> str:
@@ -55,8 +56,10 @@ def normalize_search(value: str) -> str:
     return value.strip().replace("İ", "i").lower()
 
 
-def matching_results(batch: models.AuditEvent, search: str):
+def matching_results(batch: models.AuditEvent, search: str, technician_id: UUID | None = None):
     for item in batch.event_data["results"]:
+        if technician_id is not None and item.get("technician_id") != str(technician_id):
+            continue
         order_code = f"se-{item['work_order_id'][:6].lower()}"
         vehicle_code = normalize_search(item.get("vehicle_code") or "")
         if not search or search in order_code or search in vehicle_code:
@@ -64,17 +67,17 @@ def matching_results(batch: models.AuditEvent, search: str):
 
 
 def report_rows(
-    batches: Iterable[models.AuditEvent], language: schemas.Language, search: str = "",
+    batches: Iterable[models.AuditEvent], language: schemas.Language, search: str = "", technician_id: UUID | None = None,
 ) -> Iterator[ReportRow]:
     locale = 0 if language == "tr" else 1
     for batch in batches:
         sent_at = schemas.to_utc(batch.created_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
-        for item in matching_results(batch, search):
+        for item in matching_results(batch, search, technician_id):
             code = item.get("reason") or ""
             reason = SKIP_REASONS.get(code, (code, code))[locale] if item["status"] == "skipped" else ""
             yield (
                 batch.event_data["actor_name"], sent_at, f"SE-{item['work_order_id'][:6].upper()}",
-                item["status"], reason,
+                item["status"], reason, item.get("technician_name") or ("Belirtilmemiş" if language == "tr" else "Not recorded"),
             )
 
 
@@ -126,11 +129,12 @@ def render_pdf(
 
     if entries:
         table_rows = [[paragraph(label, header) for label in HEADERS[language]]]
-        for sender, sent_at, order_code, result, reason in entries:
+        for sender, sent_at, order_code, result, reason, technician in entries:
             display_time = f"{sent_at[:10]} {sent_at[11:19]}"
-            table_rows.append([paragraph(value, body) for value in (sender, display_time, order_code, result_label(result, language), reason)])
+            values = (sender, display_time, order_code, result_label(result, language), reason, technician)
+            table_rows.append([paragraph(value, body) for value in values])
         table = LongTable(
-            table_rows, colWidths=[192, 120, 76, 120, width - 508], repeatRows=1, hAlign="LEFT",
+            table_rows, colWidths=[144, 117, 73, 113, width - 592, 145], repeatRows=1, hAlign="LEFT",
         )
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), INK),

@@ -446,6 +446,8 @@ PartReminderResultStatus = Literal["sent", "skipped", "failed"]
 class PartReminderBatchResult(PartReminderBatchTarget):
     vehicle_code: str | None = None
     vehicle_description: str | None = None
+    technician_id: uuid.UUID | None = None
+    technician_name: str | None = None
     status: PartReminderResultStatus
     reason: str | None = None
 
@@ -474,6 +476,7 @@ class PartReminderBatchHistory(BaseModel):
     batches: list[PartReminderBatchRead]
     next_before: uuid.UUID | None = None
     senders: list[PartReminderSender]
+    technicians: list[PartReminderSender] = Field(default_factory=list)
     summary: PartReminderSummary | None = None
 
 
