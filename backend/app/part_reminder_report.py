@@ -51,11 +51,25 @@ def summary_counts(counts: Mapping[str, int], language: schemas.Language) -> lis
     return [(labels[locale], counts.get(status, 0)) for status, labels in SUMMARY_LABELS.items()]
 
 
-def report_rows(batches: Iterable[models.AuditEvent], language: schemas.Language) -> Iterator[ReportRow]:
+def normalize_search(value: str) -> str:
+    return value.strip().replace("İ", "i").lower()
+
+
+def matching_results(batch: models.AuditEvent, search: str):
+    for item in batch.event_data["results"]:
+        order_code = f"se-{item['work_order_id'][:6].lower()}"
+        vehicle_code = normalize_search(item.get("vehicle_code") or "")
+        if not search or search in order_code or search in vehicle_code:
+            yield item
+
+
+def report_rows(
+    batches: Iterable[models.AuditEvent], language: schemas.Language, search: str = "",
+) -> Iterator[ReportRow]:
     locale = 0 if language == "tr" else 1
     for batch in batches:
         sent_at = schemas.to_utc(batch.created_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
-        for item in batch.event_data["results"]:
+        for item in matching_results(batch, search):
             code = item.get("reason") or ""
             reason = SKIP_REASONS.get(code, (code, code))[locale] if item["status"] == "skipped" else ""
             yield (

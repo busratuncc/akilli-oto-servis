@@ -189,6 +189,7 @@ export type PartReminderHistoryFilters = {
   end_date: string;
   sender_id: string;
   outcome: PartReminderResultStatus | "";
+  search: string;
 };
 
 export type PartReminderBatchHistory = {

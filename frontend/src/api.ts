@@ -152,6 +152,7 @@ function partReminderHistoryQuery(filters: PartReminderHistoryFilters) {
   const query = vehicleHistoryQuery(filters.start_date, filters.end_date);
   if (filters.sender_id) query.set("sender_id", filters.sender_id);
   if (filters.outcome) query.set("outcome", filters.outcome);
+  if (filters.search) query.set("search", filters.search);
   return query;
 }
 

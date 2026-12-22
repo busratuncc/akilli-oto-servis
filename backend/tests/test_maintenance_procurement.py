@@ -479,7 +479,13 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         ]:
             db.get(models.AuditEvent, UUID(item["id"])).created_at = timestamp
         saved_batch = db.get(models.AuditEvent, UUID(batch["id"]))
-        saved_batch.event_data = {**saved_batch.event_data, "actor_name": '=Atölye, "Bir"'}
+        saved_batch.event_data = {
+            **saved_batch.event_data, "actor_name": '=Atölye, "Bir"',
+            "results": [
+                {**item, "vehicle_code": "İŞ-ÖĞE"} if item["work_order_id"] == sent["work_order_id"] else item
+                for item in saved_batch.event_data["results"]
+            ],
+        }
         db.commit()
     assert [item["id"] for item in filtered(start_date=day, end_date=day)["batches"]] == [retried["id"], batch["id"]]
     assert [item["id"] for item in filtered(start_date=day, end_date=day, sender_id=sender["id"], outcome="skipped")["batches"]] == [batch["id"]]
@@ -517,6 +523,34 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert all(code in report for code in matching_orders)
     assert retried["actor_name"] not in report
     assert owner.get(pdf_url, params={**export_filters, "end_date": day - timedelta(days=1)}).status_code == 422
+
+    read_code = f"SE-{read['work_order_id'][:6].upper()}"
+    sent_code = f"SE-{sent['work_order_id'][:6].upper()}"
+    recent_search = filtered(search="bulk-read")
+    assert len(recent_search["batches"]) == 10
+    assert recent_search["summary"] == {"sent": 0, "skipped": 11, "failed": 0}
+    older_search = filtered(search="bulk-read", before=recent_search["next_before"])
+    assert [item["id"] for item in older_search["batches"]] == [earliest["id"]]
+    search_filters = {**export_filters, "search": f"  {read_code.lower()} "}
+    found = filtered(**search_filters)
+    assert found["summary"] == {"sent": 0, "skipped": 1, "failed": 0}
+    [matched_batch] = found["batches"]
+    assert matched_batch["id"] == batch["id"] and matched_batch["results"] == [batch["results"][2]]
+    assert filtered(**{**search_filters, "search": "bulk-read"}) == found
+    assert filtered(**{**search_filters, "search": sent_code})["batches"] == []
+    assert filtered(search="BULK%READ")["batches"] == []
+    assert filtered(search="BULK_READ")["batches"] == []
+    turkish_code = filtered(search="iş-öğe")
+    assert turkish_code["summary"] == {"sent": 1, "skipped": 0, "failed": 0}
+    assert turkish_code["batches"][0]["results"][0]["vehicle_code"] == "İŞ-ÖĞE"
+    csv_find = owner.get(export_url, params=search_filters)
+    detail, totals = csv_find.content.decode("utf-8-sig").split("\r\n\r\n", 1)
+    assert [row["İş emri"] for row in DictReader(StringIO(detail))] == [read_code]
+    assert [row[1] for row in list(csv_reader(StringIO(totals)))[1:]] == ["0", "1", "0"]
+    pdf_find = "\n".join(pdf_pages(owner.get(pdf_url, params={**search_filters, "search": "BuLk-ReAd"}), "toplu-hatirlatma-gecmisi"))
+    assert read_code in pdf_find and sent_code not in pdf_find
+    assert "Atlanan 1" in pdf_find and "Usta parça bildirimini okudu." in pdf_find
+
     checked(owner.delete(f"/api/team/members/{colleague_id}"), 204)
     assert filtered(sender_id=colleague_id)["batches"][0]["id"] == retried["id"]
     assert checked(colleague.get(history_url, params={"sender_id": sender["id"]})) == {
@@ -533,6 +567,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert "Bu filtrelere uyan toplu hatırlatma yok." in empty_pdf
     assert all(value in empty_pdf for value in ("Gönderilen 0", "Atlanan 0", "Gönderimi doğrulanamayan 0"))
     assert all(code not in empty_pdf for code in matching_orders)
+    assert checked(colleague.get(history_url, params={"search": "BULK-READ"}))["summary"] == empty_summary
 
 
 def test_bulk_part_reminder_pdf_includes_all_pages_with_repeated_headers(clients):

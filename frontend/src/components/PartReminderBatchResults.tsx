@@ -8,7 +8,7 @@ import type { PartReminderBatch, PartReminderHistoryFilters, PartReminderSender,
 import { formatDate, formatNumber, orderCode } from "../utils";
 import { PdfDownloadButton } from "./PdfDownloadButton";
 
-const emptyFilters: PartReminderHistoryFilters = { start_date: "", end_date: "", sender_id: "", outcome: "" };
+const emptyFilters: PartReminderHistoryFilters = { start_date: "", end_date: "", sender_id: "", outcome: "", search: "" };
 const outcomes = ["sent", "skipped", "failed"] as const;
 const summaryLabels = {
   sent: "queue.reminderSummary.sent",
@@ -32,6 +32,9 @@ function HistoryFilters({ filters, senders, busy, apply }: {
     if (!reversed) apply(draft);
   }}>
     <div className="vehicle-history-filter-controls">
+      <label>{t("queue.reminderOrderSearch")}<input type="search" maxLength={120} value={draft.search}
+        placeholder={t("queue.reminderOrderSearchPlaceholder")}
+        onChange={(event) => setDraft({ ...draft, search: event.target.value })} /></label>
       <label>{t("vehicleHistory.startDate")}<input type="date" value={draft.start_date}
         onChange={(event) => setDraft({ ...draft, start_date: event.target.value })} /></label>
       <label>{t("vehicleHistory.endDate")}<input type="date" value={draft.end_date}
@@ -112,9 +115,10 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const sender_id = search.get("sender_id") ?? "";
   const selectedOutcome = search.get("outcome");
   const outcome = outcomes.find((status) => status === selectedOutcome) ?? "";
-  const filterKey = JSON.stringify([start_date, end_date, sender_id, outcome]);
+  const orderSearch = search.get("search")?.trim() ?? "";
+  const filterKey = JSON.stringify([start_date, end_date, sender_id, outcome, orderSearch]);
   const requestKey = `${filterKey}/${historyVersion}`;
-  const hasFilters = !!(start_date || end_date || sender_id || outcome);
+  const hasFilters = !!(start_date || end_date || sender_id || outcome || orderSearch);
   const [batches, setBatches] = useState<PartReminderBatch[]>([]);
   const [senders, setSenders] = useState<PartReminderSender[]>([]);
   const [summary, setSummary] = useState<PartReminderSummary | null>(null);
@@ -132,7 +136,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     setLoading(true);
     setFailed(false);
     try {
-      const page = await api.partReminderBatches({ start_date, end_date, sender_id, outcome }, before, signal);
+      const page = await api.partReminderBatches({ start_date, end_date, sender_id, outcome, search: orderSearch }, before, signal);
       if (signal.aborted) return;
       setBatches((current) => before ? [...current, ...page.batches] : page.batches);
       if (!before) {
@@ -155,7 +159,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
         setLoading(false);
       }
     }
-  }, [start_date, end_date, sender_id, outcome, requestKey, hasFilters, initialBatch]);
+  }, [start_date, end_date, sender_id, outcome, orderSearch, requestKey, hasFilters, initialBatch]);
 
   useEffect(() => {
     void load();
@@ -164,7 +168,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
 
   function applyFilters(filters: PartReminderHistoryFilters) {
     const params = new URLSearchParams(search);
-    for (const [name, value] of Object.entries(filters)) {
+    for (const [name, value] of Object.entries({ ...filters, search: filters.search.trim() })) {
       if (value) params.set(name, value);
       else params.delete(name);
     }
@@ -174,7 +178,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const refreshing = loadedKey !== requestKey;
   const pending = loading || refreshing;
   const visibleBatches = refreshing ? (!hasFilters && initialBatch ? [initialBatch] : []) : batches;
-  const filters: PartReminderHistoryFilters = { start_date, end_date, sender_id, outcome };
+  const filters: PartReminderHistoryFilters = { start_date, end_date, sender_id, outcome, search: orderSearch };
 
   return <section className="panel queue-reminder-history" aria-label={t("queue.reminderHistory")} aria-busy={busy || pending}>
     <div className="queue-reminder-result-heading">
