@@ -1,52 +1,88 @@
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { api } from "../api";
 import { useI18n } from "../i18n";
-import { orderCode } from "../utils";
+import type { PartReminderBatch } from "../types";
+import { formatDate, orderCode } from "../utils";
 
-export type ReminderBatchTarget = {
-  orderId: string;
-  receiptId: string;
-  vehicleCode: string;
-  vehicleDescription: string;
-};
-
-export type ReminderBatchResult = ReminderBatchTarget & (
-  { status: "sent" }
-  | { status: "skipped"; reason: string }
-  | { status: "failed"; reason: string }
-);
-
-export function PartReminderBatchResults({ results, busy, retry }: {
-  results: ReminderBatchResult[];
+function ReminderBatch({ batch, open, busy, retry }: {
+  batch: PartReminderBatch;
+  open: boolean;
   busy: boolean;
-  retry: (targets: ReminderBatchTarget[]) => void;
+  retry: (id: string) => void;
+}) {
+  const { language, t } = useI18n();
+  const counts = { sent: 0, skipped: 0, failed: 0 };
+  for (const result of batch.results) counts[result.status]++;
+
+  return <details className="queue-reminder-results" open={open}>
+    <summary className="queue-reminder-result-heading">
+      <span><strong>{batch.actor_name}</strong> · <time dateTime={batch.created_at}>{formatDate(batch.created_at, language, "Europe/Istanbul")}</time>
+        {batch.retry_of && ` · ${t("queue.reminderRetry")}`}</span>
+      <span className="queue-reminder-result">
+        {t("queue.remindersSentCount", { count: counts.sent })}
+        {` · ${t("queue.remindersSkippedCount", { count: counts.skipped })}`}
+        {counts.failed > 0 && ` · ${t("queue.remindersFailedCount", { count: counts.failed })}`}
+      </span>
+    </summary>
+    <div className="queue-reminder-result-content">
+      <ul className="customer-notification-history">
+        {batch.results.map((result) => <li key={result.work_order_id}>
+          <div className="queue-reminder-result-heading">
+            {result.vehicle_code ? <Link to={`/work-orders?order=${result.work_order_id}#part-orders`} className="queue-order-link">
+              {orderCode(result.work_order_id)} · {result.vehicle_code} · {result.vehicle_description}
+            </Link> : <span>{orderCode(result.work_order_id)}</span>}
+            <strong>{t(`queue.reminderResult.${result.status}`)}</strong>
+          </div>
+          {result.reason && <small>{t(`queue.reminderReason.${result.reason}`)}</small>}
+        </li>)}
+      </ul>
+      {batch.can_retry && <button type="button" className="secondary-button" disabled={busy}
+        onClick={() => retry(batch.id)}>{t("queue.retryFailedReminders", { count: counts.failed })}</button>}
+    </div>
+  </details>;
+}
+
+export function PartReminderBatchResults({ initialBatch, busy, retry }: {
+  initialBatch: PartReminderBatch | null;
+  busy: boolean;
+  retry: (id: string) => void;
 }) {
   const { t } = useI18n();
-  const counts = { sent: 0, skipped: 0, failed: 0 };
-  for (const result of results) counts[result.status]++;
-  const failed = results.filter((result) => result.status === "failed");
+  const [batches, setBatches] = useState<PartReminderBatch[]>(() => initialBatch ? [initialBatch] : []);
+  const [nextBefore, setNextBefore] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
-  return <section className="queue-reminder-results" aria-label={t("queue.reminderResults")} aria-busy={busy}>
-    <div className="queue-reminder-result-heading">
-      <h3>{t("queue.reminderResults")}</h3>
-      {failed.length > 0 && <button type="button" className="secondary-button" disabled={busy}
-        onClick={() => retry(failed)}>{t("queue.retryFailedReminders", { count: failed.length })}</button>}
-    </div>
-    <p className="queue-reminder-result" role="status">
-      {t("queue.remindersSentCount", { count: counts.sent })}
-      {counts.skipped > 0 && ` · ${t("queue.remindersSkippedCount", { count: counts.skipped })}`}
-      {counts.failed > 0 && ` · ${t("queue.remindersFailedCount", { count: counts.failed })}`}
-    </p>
-    <ul className="customer-notification-history">
-      {results.map((result) => <li key={result.receiptId}>
-        <div className="queue-reminder-result-heading">
-          <Link to={`/work-orders?order=${result.orderId}#part-orders`} className="queue-order-link">
-            {orderCode(result.orderId)} · {result.vehicleCode} · {result.vehicleDescription}
-          </Link>
-          <strong>{t(`queue.reminderResult.${result.status}`)}</strong>
-        </div>
-        {result.status !== "sent" && <small>{t(`queue.reminderReason.${result.reason}`)}</small>}
-      </li>)}
-    </ul>
+  const load = useCallback(async (before?: string, signal?: AbortSignal) => {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const page = await api.partReminderBatches(before, signal);
+      if (signal?.aborted) return;
+      setBatches((current) => before ? [...current, ...page.batches] : page.batches);
+      setNextBefore(page.next_before);
+    } catch {
+      if (!signal?.aborted) setFailed(true);
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(undefined, controller.signal);
+    return () => controller.abort();
+  }, [load]);
+
+  return <section className="panel queue-reminder-history" aria-label={t("queue.reminderHistory")} aria-busy={busy || loading}>
+    <h3>{t("queue.reminderHistory")}</h3>
+    {batches.map((batch, index) => <ReminderBatch key={batch.id} batch={batch} open={index === 0} busy={busy || loading} retry={retry} />)}
+    {loading && <p role="status">{t("common.loading")}</p>}
+    {failed && <p role="alert" className="inline-warning">{t("queue.reminderHistoryError")}</p>}
+    {!loading && !failed && batches.length === 0 && <p>{t("queue.reminderHistoryEmpty")}</p>}
+    {(nextBefore || failed) && <button type="button" className="secondary-button" disabled={busy || loading}
+      onClick={() => void load(nextBefore ?? undefined)}>{t(failed ? "common.refresh" : "queue.olderReminderBatches")}</button>}
   </section>;
 }

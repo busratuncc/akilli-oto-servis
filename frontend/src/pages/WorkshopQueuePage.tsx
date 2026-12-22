@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Bell, CalendarClock, ListTodo, PackageCheck, RefreshCw, TriangleAlert, UserRound } from "lucide-react";
-import { Link, useLocation } from "react-router-dom";
+import { ArrowUpRight, Bell, CalendarClock, History, ListTodo, PackageCheck, RefreshCw, TriangleAlert, UserRound } from "lucide-react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../api";
 import { AffectedPartOrders } from "../components/AffectedPartOrders";
 import { DeliveryDelayWhatsApp } from "../components/DeliveryDelayWhatsApp";
 import { PartNotificationReminderButton, UNREAD_REMINDER_WARNING_AGE_MS } from "../components/PartNotificationReminderButton";
-import { PartReminderBatchResults, type ReminderBatchResult, type ReminderBatchTarget } from "../components/PartReminderBatchResults";
+import { PartReminderBatchResults } from "../components/PartReminderBatchResults";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 import { sendToMobilePanel } from "../mobilePanel";
-import type { PendingPartOrder, WorkshopAction, WorkshopQueue, WorkshopQueueItem } from "../types";
+import type { PartReminderBatch, PartReminderBatchTarget, PendingPartOrder, WorkshopAction, WorkshopQueue, WorkshopQueueItem } from "../types";
 import { formatCurrency, formatDate, formatDateOnly, formatNumber, orderCode, vehicleSearchKey } from "../utils";
 import { newClientRequestId } from "../workOrderDraft";
 
@@ -20,10 +20,6 @@ const waitingNotificationStates = ["pending", "renotify"] as const;
 type NotificationFilter = "all" | typeof waitingNotificationStates[number];
 const partNotificationFilters = ["all", "read", "unread", "remindedUnread", "overdueReminder"] as const;
 type PartNotificationFilter = typeof partNotificationFilters[number];
-const reminderSkipReasons = new Set([
-  "part_reminder_closed", "part_reminder_changed", "part_reminder_read",
-  "part_reminder_no_recipient", "part_reminder_cooldown", "part_reminder_not_overdue",
-]);
 
 const actionGroup: Record<WorkshopAction, Exclude<Group, "all">> = {
   send_estimate: "estimate",
@@ -74,6 +70,8 @@ function unreadReminderDeadline(order: WorkshopQueueItem) {
 export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Promise<void>; notify: (message: string) => void }) {
   const { language, t } = useI18n();
   const { state } = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const reminderHistoryOpen = searchParams.get("reminderHistory") === "1";
   const updatedOrderId = typeof state?.updatedDeliveryOrderId === "string" ? state.updatedDeliveryOrderId : "";
   const [queue, setQueue] = useState<WorkshopQueue | null>(null);
   const [now, setNow] = useState(Date.now);
@@ -93,8 +91,10 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
   const [receiptError, setReceiptError] = useState("");
   const [selectedReminders, setSelectedReminders] = useState(new Set<string>());
   const [sendingReminders, setSendingReminders] = useState(false);
-  const [reminderBatchResults, setReminderBatchResults] = useState<ReminderBatchResult[]>([]);
-  const reminderRequestIds = useRef(new Map<string, string>());
+  const [reminderBatch, setReminderBatch] = useState<PartReminderBatch | null>(null);
+  const [reminderError, setReminderError] = useState("");
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const reminderRequest = useRef<{ key: string; id: string } | null>(null);
   const inFlight = useRef(false);
   const requestVersion = useRef(0);
 
@@ -251,7 +251,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
   const overdueRemindersSelected = partNotificationFilter === "overdueReminder"
     ? view.rows.flatMap(({ order, receiptId }) => {
       return receiptId && selectedReminders.has(receiptId) ? [{
-        orderId: order.work_order_id, receiptId, vehicleCode: order.vehicle_code, vehicleDescription: order.vehicle_description,
+        work_order_id: order.work_order_id, receipt_id: receiptId,
       }] : [];
     })
     : [];
@@ -265,43 +265,34 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
     });
   }
 
-  async function sendSelectedReminders(targets: ReminderBatchTarget[], retry = false) {
-    if (inFlight.current || loading || !targets.length) return;
+  function showReminderHistory(open: boolean) {
+    setSearchParams((params) => {
+      const next = new URLSearchParams(params);
+      if (open) next.set("reminderHistory", "1");
+      else next.delete("reminderHistory");
+      return next;
+    }, { replace: true, state });
+  }
+
+  async function sendSelectedReminders(selection: { targets: PartReminderBatchTarget[] } | { retry_of: string }) {
+    if (inFlight.current || loading || ("targets" in selection && !selection.targets.length)) return;
     inFlight.current = true;
     setSendingReminders(true);
-    if (!retry) setReminderBatchResults([]);
-    const results: ReminderBatchResult[] = [];
+    setReminderError("");
+    if (!reminderHistoryOpen) showReminderHistory(true);
+    const key = "retry_of" in selection ? selection.retry_of
+      : selection.targets.map(({ work_order_id, receipt_id }) => `${work_order_id}/${receipt_id}`).sort().join(",");
+    const id = reminderRequest.current?.key === key ? reminderRequest.current.id : newClientRequestId();
+    reminderRequest.current = { key, id };
     try {
-      for (let offset = 0; offset < targets.length; offset += 4) {
-        const batch = await Promise.all(targets.slice(offset, offset + 4).map(async (target): Promise<ReminderBatchResult> => {
-          const { orderId, receiptId } = target;
-          try {
-            const requestId = reminderRequestIds.current.get(receiptId) ?? newClientRequestId();
-            reminderRequestIds.current.set(receiptId, requestId);
-            await api.remindPartNotification(orderId, receiptId, requestId, true);
-            reminderRequestIds.current.delete(receiptId);
-            return { ...target, status: "sent" };
-          } catch (error) {
-            if (error instanceof ApiError && [401, 403, 404, 409, 429].includes(error.status)) {
-              reminderRequestIds.current.delete(receiptId);
-              const detail = error.detail;
-              if (detail && typeof detail === "object" && "code" in detail && typeof detail.code === "string"
-                && reminderSkipReasons.has(detail.code)) {
-                return { ...target, status: "skipped", reason: detail.code };
-              }
-              const reason = error.status === 404 ? "notFound" : [401, 403].includes(error.status) ? "access" : "changed";
-              return { ...target, status: "skipped", reason };
-            }
-            return { ...target, status: "failed", reason: "unconfirmed" };
-          }
-        }));
-        results.push(...batch);
-      }
+      setReminderBatch(await api.sendPartReminderBatch(id, selection));
+      reminderRequest.current = null;
       setSelectedReminders(new Set());
-      const byReceipt = new Map(results.map((result) => [result.receiptId, result]));
-      setReminderBatchResults((previous) => retry ? previous.map((result) => byReceipt.get(result.receiptId) ?? result) : results);
       await load();
+    } catch (error) {
+      setReminderError(error instanceof ApiError && error.status === 409 ? t("queue.reminderBatchConflict") : t("queue.reminderSendError"));
     } finally {
+      setHistoryVersion((version) => version + 1);
       inFlight.current = false;
       setSendingReminders(false);
     }
@@ -316,6 +307,10 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
           <TriangleAlert size={17} aria-hidden="true" /> {t("queue.overdueReminderSummary")}
           <span aria-live="polite">{formatNumber(reminderSummary.total, language)}</span>
         </button>}
+        <button type="button" className="ghost-button" aria-expanded={reminderHistoryOpen} disabled={sendingReminders}
+          onClick={() => showReminderHistory(!reminderHistoryOpen)}>
+          <History size={17} aria-hidden="true" /> {t("queue.reminderHistory")}
+        </button>
         <button type="button" className="ghost-button" onClick={() => void load()} disabled={loading || receiving || sendingReminders}>
           <RefreshCw size={17} className={loading ? "spin" : undefined} /> {t("common.refresh")}
         </button>
@@ -323,6 +318,9 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
     </section>
     {failed && <p className="inline-warning" role="alert">{t(queue ? "queue.stale" : "queue.loadError")}</p>}
     {receiptError && <p className="inline-warning" role="alert">{receiptError}</p>}
+    {reminderError && <p className="inline-warning" role="alert">{reminderError}</p>}
+    {reminderHistoryOpen && <PartReminderBatchResults key={historyVersion} initialBatch={reminderBatch}
+      busy={sendingReminders || loading || receiving} retry={(id) => void sendSelectedReminders({ retry_of: id })} />}
     {!queue && loading && <p className="loading-card" role="status">{t("common.loading")}</p>}
     {queue && <section className="panel workshop-queue" aria-busy={loading}>
       <div className="queue-filters" role="group" aria-label={t("queue.groups")}>
@@ -384,14 +382,12 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
       </div>
       {partNotificationFilter === "overdueReminder" && <>
         {view.rows.length > 0 && <div className="queue-filters queue-bulk-reminders">
-          <button type="button" className="secondary-button" onClick={() => void sendSelectedReminders(overdueRemindersSelected)}
+          <button type="button" className="secondary-button" onClick={() => void sendSelectedReminders({ targets: overdueRemindersSelected })}
             disabled={loading || receiving || sendingReminders || overdueRemindersSelected.length === 0}>
             <Bell size={16} aria-hidden="true" /> {t(sendingReminders ? "common.saving" : "queue.sendSelectedReminders")}
             <span>{formatNumber(overdueRemindersSelected.length, language)}</span>
           </button>
         </div>}
-        {reminderBatchResults.length > 0 && <PartReminderBatchResults results={reminderBatchResults}
-          busy={sendingReminders || loading || receiving} retry={(targets) => void sendSelectedReminders(targets, true)} />}
       </>}
       {view.rows.length > 0 ? <ul className="queue-list">
         {view.rows.map(({ order, next, receiptId }) => <li className={`queue-row${order.delivery_state === "overdue" ? " queue-row-overdue" : ""}`} key={order.work_order_id}>

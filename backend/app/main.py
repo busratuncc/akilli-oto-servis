@@ -1,5 +1,6 @@
 import hmac
 import json
+import logging
 import re
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
@@ -15,8 +16,8 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy import String, and_, func, or_, select, text, update
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, load_only, selectinload
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session, aliased, load_only, selectinload
 from sqlalchemy.sql import ColumnElement
 from starlette.concurrency import run_in_threadpool
 
@@ -28,6 +29,7 @@ from app.date_range import DateRange, read_date_range
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
 app.router.route_class = access.WorkshopRoute
+logger = logging.getLogger(__name__)
 PUBLIC_API_PATHS = {
     f"{settings.api_prefix}/health",
     f"{settings.api_prefix}/auth/register",
@@ -40,6 +42,7 @@ PUBLIC_API_PREFIXES = (f"{settings.api_prefix}/public/estimates/", f"{settings.a
 MOBILE_WEB_SESSION_PATH = f"{settings.api_prefix}/auth/mobile-web"
 CUSTOMER_NOTIFICATION_EVENT = "work_order.customer_notified_whatsapp"
 PART_NOTIFICATION_REMINDER_EVENT = "work_order.part_notification_reminded"
+PART_REMINDER_BATCH_EVENT = "workshop.part_reminders_sent"
 PART_NOTIFICATION_REMINDER_INTERVAL = timedelta(minutes=5)
 PART_NOTIFICATION_OVERDUE_AGE = timedelta(hours=1)
 MOBILE_WEB_PAGES = frozenset({
@@ -2211,18 +2214,10 @@ def list_work_order_part_notifications(
     return result
 
 
-@app.post(
-    f"{settings.api_prefix}/work-orders/{{work_order_id}}/part-notifications/{{receipt_id}}/reminders",
-    response_model=schemas.WorkshopPartReminder, status_code=201,
-)
-def remind_part_ready_notification(
-    work_order_id: uuid.UUID, receipt_id: uuid.UUID, payload: schemas.PartNotificationReminderCreate,
-    request: Request, response: Response, db: Session = Depends(get_db),
-):
-    owner_id = request.state.owner_id
-    actor = request.state.user
-    job = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
-    response.headers["Cache-Control"] = "private, no-store"
+def record_part_ready_reminder(
+    db: Session, job: models.WorkOrder, receipt_id: uuid.UUID, payload: schemas.PartNotificationReminderCreate,
+    owner_id: uuid.UUID, actor: models.User,
+) -> schemas.WorkshopPartReminder:
     event = models.AuditEvent
     reminders = part_notification_reminder_events(owner_id, job.id).where(
         event.event_data["receipt_id"].as_string() == receipt_id.hex,
@@ -2272,8 +2267,153 @@ def remind_part_ready_notification(
         },
         created_at=now,
     )
-    db.commit()
+    db.flush()
     return workshop_part_reminder(db.scalars(match).one())
+
+
+@app.post(
+    f"{settings.api_prefix}/work-orders/{{work_order_id}}/part-notifications/{{receipt_id}}/reminders",
+    response_model=schemas.WorkshopPartReminder, status_code=201,
+)
+def remind_part_ready_notification(
+    work_order_id: uuid.UUID, receipt_id: uuid.UUID, payload: schemas.PartNotificationReminderCreate,
+    request: Request, response: Response, db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    job = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    response.headers["Cache-Control"] = "private, no-store"
+    reminder = record_part_ready_reminder(db, job, receipt_id, payload, owner_id, request.state.user)
+    db.commit()
+    return reminder
+
+
+def part_reminder_batch_events(owner_id: uuid.UUID):
+    event = models.AuditEvent
+    return select(event).where(event.user_id == owner_id, event.event_type == PART_REMINDER_BATCH_EVENT)
+
+
+def part_reminder_batch_has_retry(owner_id: uuid.UUID):
+    retry = aliased(models.AuditEvent)
+    return select(retry.id).where(
+        retry.user_id == owner_id, retry.event_type == PART_REMINDER_BATCH_EVENT,
+        retry.entity_id == models.AuditEvent.id,
+    ).exists()
+
+
+def part_reminder_batch_read(event: models.AuditEvent, has_retry: bool = False) -> schemas.PartReminderBatchRead:
+    results = [schemas.PartReminderBatchResult.model_validate(row) for row in event.event_data["results"]]
+    return schemas.PartReminderBatchRead(
+        id=event.id, actor_name=event.event_data["actor_name"], created_at=event.created_at,
+        retry_of=event.entity_id, can_retry=not has_retry and any(row.status == "failed" for row in results),
+        results=results,
+    )
+
+
+@app.get(f"{settings.api_prefix}/workshop-queue/part-reminder-batches", response_model=schemas.PartReminderBatchHistory)
+def list_part_reminder_batches(
+    request: Request, response: Response, before: uuid.UUID | None = None, db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    owner_id = request.state.owner_id
+    event = models.AuditEvent
+    events = part_reminder_batch_events(owner_id)
+    query = events.add_columns(part_reminder_batch_has_retry(owner_id))
+    if before is not None:
+        cursor = db.scalar(events.where(event.id == before))
+        if cursor is None:
+            raise HTTPException(status_code=404, detail="Toplu hatırlatma bulunamadı")
+        query = query.where(or_(
+            event.created_at < cursor.created_at,
+            (event.created_at == cursor.created_at) & (event.id < cursor.id),
+        ))
+    page_size = 10
+    rows = db.execute(query.order_by(event.created_at.desc(), event.id.desc()).limit(page_size + 1)).all()
+    return schemas.PartReminderBatchHistory(
+        batches=[part_reminder_batch_read(batch, has_retry) for batch, has_retry in rows[:page_size]],
+        next_before=rows[page_size - 1][0].id if len(rows) > page_size else None,
+    )
+
+
+@app.post(f"{settings.api_prefix}/workshop-queue/part-reminder-batches", response_model=schemas.PartReminderBatchRead, status_code=201)
+def send_part_reminder_batch(
+    payload: schemas.PartReminderBatchCreate, request: Request, response: Response, db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    owner_id, actor = request.state.owner_id, request.state.user
+    event = models.AuditEvent
+    events = part_reminder_batch_events(owner_id)
+    has_retry = part_reminder_batch_has_retry(owner_id)
+    replay = events.where(
+        event.id == payload.request_id, event.actor_id == actor.id, event.entity_id == payload.retry_of,
+    ).add_columns(has_retry)
+    if existing := db.execute(replay).one_or_none():
+        return part_reminder_batch_read(*existing)
+
+    targets = payload.targets or []
+    previous_results = {}
+    if payload.retry_of is not None:
+        previous = db.scalar(events.where(event.id == payload.retry_of).with_for_update())
+        if previous is None:
+            raise HTTPException(status_code=404, detail="Toplu hatırlatma bulunamadı")
+        if existing := db.execute(replay).one_or_none():
+            return part_reminder_batch_read(*existing)
+        if db.scalar(events.where(event.entity_id == previous.id).with_only_columns(event.id).limit(1)):
+            raise HTTPException(status_code=409, detail="Bu toplu hatırlatma zaten tekrar denendi")
+        for result in part_reminder_batch_read(previous).results:
+            if result.status == "failed":
+                previous_results[result.work_order_id] = result
+                targets.append(result)
+        if not targets:
+            raise HTTPException(status_code=409, detail="Tekrar denenecek iş emri yok")
+
+    batch = event(
+        id=payload.request_id, user_id=owner_id, actor_id=actor.id, event_type=PART_REMINDER_BATCH_EVENT,
+        entity_type="part_reminder_batch", entity_id=payload.retry_of, created_at=datetime.now(timezone.utc),
+        event_data={"actor_name": actor.full_name},
+    )
+    try:
+        db.add(batch)
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        if existing := db.execute(replay).one_or_none():
+            return part_reminder_batch_read(*existing)
+        raise HTTPException(status_code=409, detail="Toplu hatırlatma isteği zaten kullanıldı") from None
+
+    results = {}
+    # Lock work orders in the same order in concurrent batches.
+    for target in sorted(targets, key=lambda item: item.work_order_id):
+        prior = previous_results.get(target.work_order_id)
+        result = schemas.PartReminderBatchResult(
+            work_order_id=target.work_order_id, receipt_id=target.receipt_id, status="sent",
+            vehicle_code=prior.vehicle_code if prior else None,
+            vehicle_description=prior.vehicle_description if prior else None,
+        )
+        try:
+            with db.begin_nested():
+                job = get_work_order_or_404(target.work_order_id, owner_id, db, lock_for_update=True)
+                vehicle = job.vehicle
+                result.vehicle_code = vehicle.anonymous_code
+                result.vehicle_description = f"{vehicle.brand} {vehicle.model}"
+                record_part_ready_reminder(db, job, target.receipt_id, schemas.PartNotificationReminderCreate(
+                    request_id=batch.id, overdue_only=True,
+                ), owner_id, actor)
+        except HTTPException as exc:
+            result.status = "skipped"
+            result.reason = exc.detail["code"] if isinstance(exc.detail, dict) else "notFound"
+        except SQLAlchemyError:
+            logger.exception("Could not record part reminder for work order %s", target.work_order_id)
+            result.status = "failed"
+            result.reason = "unconfirmed"
+        results[target.work_order_id] = result
+
+    batch.event_data = {
+        "actor_name": actor.full_name,
+        "results": [results[target.work_order_id].model_dump(mode="json") for target in targets],
+    }
+    result = part_reminder_batch_read(batch)
+    db.commit()
+    return result
 
 
 @app.patch(

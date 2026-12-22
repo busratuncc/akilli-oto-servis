@@ -50,6 +50,9 @@ import type {
   PartReadyNotification,
   PartNotificationStatus,
   WorkshopPartReminder,
+  PartReminderBatch,
+  PartReminderBatchHistory,
+  PartReminderBatchTarget,
   CardPaymentStartResult,
   CardChallenge,
   CardChallengeVerifyResult,
@@ -290,6 +293,14 @@ export const api = {
       method: "POST", body: JSON.stringify({ request_id: requestId, delivery_plan_revision: planRevision }),
     }),
   workshopQueue: (signal?: AbortSignal) => request<WorkshopQueue>("/workshop-queue", { signal }),
+  partReminderBatches: (before?: string, signal?: AbortSignal) =>
+    request<PartReminderBatchHistory>(`/workshop-queue/part-reminder-batches${before ? `?before=${encodeURIComponent(before)}` : ""}`, {
+      signal, cache: "no-store",
+    }),
+  sendPartReminderBatch: (requestId: string, selection: { targets: PartReminderBatchTarget[] } | { retry_of: string }) =>
+    request<PartReminderBatch>("/workshop-queue/part-reminder-batches", {
+      method: "POST", body: JSON.stringify({ request_id: requestId, ...selection }),
+    }),
   partReadyNotifications: (signal?: AbortSignal) =>
     request<PartReadyNotification[]>("/part-ready-notifications", { signal, cache: "no-store" }),
   readPartReadyNotification: (id: string) => request<void>(`/part-ready-notifications/${id}/read`, { method: "PATCH" }),

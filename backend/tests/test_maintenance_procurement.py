@@ -3,6 +3,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import main, models, scheduling
 from test_financial_pdf import pdf_pages
@@ -327,3 +328,93 @@ def test_part_notification_reminders_preserve_sender_and_do_not_duplicate_inbox(
     assert checked(owner.post(url, json={"request_id": str(uuid4())}), 409)["detail"]["code"] == "part_reminder_changed"
     [prior] = checked(colleague.get(history_url))
     assert prior["state"] == "read" and {row["id"] for row in prior["reminders"]} == {advisor["id"], second["id"], first["id"]}
+
+
+def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, monkeypatch):
+    owner, colleague = clients
+    sender = checked(owner.get("/api/auth/me"))["user"]
+    colleague_id = checked(colleague.get("/api/auth/me"))["user"]["id"]
+    history_url = "/api/workshop-queue/part-reminder-batches"
+    assert checked(colleague.get(history_url)) == {"batches": [], "next_before": None}
+    outsider_job = create_order(colleague, create_vehicle(colleague, "PRIVATE-JOB"), "P0299")
+    outsider_target = {"work_order_id": outsider_job["id"], "receipt_id": str(uuid4())}
+    _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+    checked(colleague.post("/api/team/accept", json=invite))
+    assert colleague.get(history_url).status_code == 403
+    assert colleague.post(history_url, json={"request_id": str(uuid4()), "targets": [outsider_target]}).status_code == 403
+    technician = checked(owner.post("/api/technicians", json={"full_name": "Atölye Ustası"}), 201)
+    checked(owner.patch(f"/api/technicians/{technician['id']}", json={"notification_user_id": colleague_id}))
+    part = checked(owner.post("/api/inventory/parts", json={"sku": "BULK-PART", "name": "Yağ filtresi"}), 201)
+
+    def prepare_target(code):
+        order = create_order(owner, create_vehicle(owner, code), "P0299", status="waiting_parts", technician_id=technician["id"])
+        path = f"/api/work-orders/{order['id']}/part-orders"
+        purchase = checked(owner.post(path, json={
+            "part_id": part["id"], "supplier": "Tedarikçi", "expected_on": str(scheduling.workshop_today()), "quantity": "1",
+        }), 201)
+        checked(owner.patch(f"{path}/{purchase['id']}", json={"status": "received"}))
+        reminder = checked(owner.post(f"/api/work-orders/{order['id']}/part-notifications/{purchase['id']}/reminders",
+                                      json={"request_id": str(uuid4())}), 201)
+        with main.SessionLocal() as db:
+            db.get(models.AuditEvent, UUID(reminder["id"])).created_at -= timedelta(hours=2)
+            db.commit()
+        return {"work_order_id": order["id"], "receipt_id": purchase["id"]}
+
+    sent, read, failed = [prepare_target(code) for code in ("BULK-SENT", "BULK-READ", "BULK-FAILED")]
+    checked(colleague.patch(f"/api/part-ready-notifications/{read['receipt_id']}/read"), 204)
+    targets = [sent, outsider_target, read, failed]
+    payload = {"request_id": str(uuid4()), "targets": targets}
+    real_record = main.record_part_ready_reminder
+
+    def fail_after_write(db, job, receipt_id, *args):
+        result = real_record(db, job, receipt_id, *args)
+        if str(job.id) == failed["work_order_id"]:
+            raise SQLAlchemyError("Test rollback after recording reminder")
+        return result
+
+    with monkeypatch.context() as temporary:
+        temporary.setattr(main, "record_part_ready_reminder", fail_after_write)
+        batch = checked(owner.post(history_url, json=payload), 201)
+    assert batch["actor_name"] == sender["full_name"] and batch["created_at"].endswith("Z")
+    assert batch["can_retry"] and batch["retry_of"] is None
+    assert batch["results"] == [
+        {**sent, "vehicle_code": "BULK-SENT", "vehicle_description": "Test Car", "status": "sent", "reason": None},
+        {**outsider_target, "vehicle_code": None, "vehicle_description": None, "status": "skipped", "reason": "notFound"},
+        {**read, "vehicle_code": "BULK-READ", "vehicle_description": "Test Car", "status": "skipped", "reason": "part_reminder_read"},
+        {**failed, "vehicle_code": "BULK-FAILED", "vehicle_description": "Test Car", "status": "failed", "reason": "unconfirmed"},
+    ]
+    assert checked(owner.post(history_url, json=payload), 201) == batch
+    assert checked(owner.get(history_url)) == {"batches": [batch], "next_before": None}
+
+    def reminder_history(target):
+        [notice] = checked(owner.get(f"/api/work-orders/{target['work_order_id']}/part-notifications"))
+        return notice["reminders"]
+
+    assert len(reminder_history(failed)) == 1
+    assert len(reminder_history(sent)) == 2
+    assert len(reminder_history(read)) == 1
+    checked(owner.patch(f"/api/team/members/{colleague_id}", json={"role": "advisor"}), 204)
+    checked(owner.patch(f"/api/technicians/{technician['id']}", json={"notification_user_id": sender["id"]}))
+    assert checked(colleague.get(history_url))["batches"] == [batch]
+    retry_payload = {"request_id": str(uuid4()), "retry_of": batch["id"]}
+    retried = checked(colleague.post(history_url, json=retry_payload), 201)
+    assert retried["actor_name"] == checked(colleague.get("/api/auth/me"))["user"]["full_name"]
+    assert retried["retry_of"] == batch["id"] and not retried["can_retry"]
+    assert retried["results"] == [{**batch["results"][-1], "status": "sent", "reason": None}]
+    assert checked(colleague.post(history_url, json=retry_payload), 201) == retried
+    assert owner.post(history_url, json={**retry_payload, "request_id": str(uuid4())}).status_code == 409
+    assert checked(owner.get(history_url))["batches"] == [retried, {**batch, "can_retry": False}]
+    assert reminder_history(failed)[0]["actor_name"] == retried["actor_name"]
+    assert len(reminder_history(failed)) == 2
+    assert len(reminder_history(sent)) == 2
+    for _ in range(10):
+        checked(owner.post(history_url, json={"request_id": str(uuid4()), "targets": [read]}), 201)
+    page = checked(colleague.get(history_url))
+    assert len(page["batches"]) == 10 and page["next_before"] == page["batches"][-1]["id"]
+    assert checked(colleague.get(history_url, params={"before": page["next_before"]})) == {
+        "batches": [retried, {**batch, "can_retry": False}], "next_before": None,
+    }
+    checked(owner.delete(f"/api/team/members/{colleague_id}"), 204)
+    assert checked(colleague.get(history_url))["batches"] == []
+    assert colleague.get(history_url, params={"before": batch["id"]}).status_code == 404
+    assert colleague.post(history_url, json={"request_id": str(uuid4()), "retry_of": batch["id"]}).status_code == 404

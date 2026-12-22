@@ -421,6 +421,46 @@ class WorkshopPartReminder(PartNotificationReminderRead):
     can_remind_at: UtcTimestamp
 
 
+class PartReminderBatchTarget(BaseModel):
+    work_order_id: uuid.UUID
+    receipt_id: uuid.UUID
+
+
+class PartReminderBatchCreate(BaseModel):
+    request_id: uuid.UUID
+    targets: list[PartReminderBatchTarget] | None = Field(default=None, min_length=1)
+    retry_of: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_targets(self):
+        if (self.targets is None) == (self.retry_of is None):
+            raise ValueError("İş emirlerini veya tekrar denenecek toplu gönderimi seçin")
+        if self.targets and len({target.work_order_id for target in self.targets}) != len(self.targets):
+            raise ValueError("Her iş emri yalnızca bir kez seçilebilir")
+        return self
+
+
+class PartReminderBatchResult(PartReminderBatchTarget):
+    vehicle_code: str | None = None
+    vehicle_description: str | None = None
+    status: Literal["sent", "skipped", "failed"]
+    reason: str | None = None
+
+
+class PartReminderBatchRead(BaseModel):
+    id: uuid.UUID
+    actor_name: str
+    created_at: UtcTimestamp
+    retry_of: uuid.UUID | None
+    can_retry: bool
+    results: list[PartReminderBatchResult]
+
+
+class PartReminderBatchHistory(BaseModel):
+    batches: list[PartReminderBatchRead]
+    next_before: uuid.UUID | None = None
+
+
 class PartNotificationStatus(BaseModel):
     receipt_id: uuid.UUID
     created_at: UtcTimestamp

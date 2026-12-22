@@ -161,6 +161,26 @@ export type PartNotificationReminder = {
 
 export type WorkshopPartReminder = PartNotificationReminder & { can_remind_at: string };
 
+export type PartReminderBatchTarget = { work_order_id: string; receipt_id: string };
+
+export type PartReminderBatchResult = PartReminderBatchTarget & {
+  vehicle_code: string | null;
+  vehicle_description: string | null;
+  status: "sent" | "skipped" | "failed";
+  reason: string | null;
+};
+
+export type PartReminderBatch = {
+  id: string;
+  actor_name: string;
+  created_at: string;
+  retry_of: string | null;
+  can_retry: boolean;
+  results: PartReminderBatchResult[];
+};
+
+export type PartReminderBatchHistory = { batches: PartReminderBatch[]; next_before: string | null };
+
 export type PartNotificationStatus = {
   receipt_id: string;
   created_at: string;
