@@ -155,6 +155,8 @@ function partReminderHistoryQuery(filters: PartReminderHistoryFilters) {
   if (filters.outcome) query.set("outcome", filters.outcome);
   if (filters.read_state) query.set("read_state", filters.read_state);
   if (filters.read_duration) query.set("read_duration", filters.read_duration);
+  if (filters.min_read_seconds) query.set("min_read_seconds", filters.min_read_seconds);
+  if (filters.max_read_seconds) query.set("max_read_seconds", filters.max_read_seconds);
   if (filters.sort) query.set("sort", filters.sort);
   if (filters.search) query.set("search", filters.search);
   return query;

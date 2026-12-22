@@ -9,10 +9,16 @@ import { formatDate, formatNumber, orderCode } from "../utils";
 import { PdfDownloadButton } from "./PdfDownloadButton";
 
 const emptyFilters: PartReminderHistoryFilters = {
-  start_date: "", end_date: "", sender_id: "", technician_id: "", outcome: "", read_state: "", read_duration: "", sort: "", search: "",
+  start_date: "", end_date: "", sender_id: "", technician_id: "", outcome: "", read_state: "", read_duration: "",
+  min_read_seconds: "", max_read_seconds: "", sort: "", search: "",
 };
 const outcomes = ["sent", "skipped", "failed"] as const;
 const readFilters = ["read", "unread", "read_late"] as const;
+const readRangeFields = [
+  ["min_read_seconds", "queue.reminderMinReadSeconds"],
+  ["max_read_seconds", "queue.reminderMaxReadSeconds"],
+] as const;
+const maxReadSeconds = 315537897599;
 const summaryLabels = {
   sent: "queue.reminderSummary.sent",
   skipped: "queue.reminderSummary.skipped",
@@ -54,11 +60,16 @@ function HistoryFilters({ filters, senders, technicians, busy, apply }: {
   const readFilterId = useId();
   const [draft, setDraft] = useState(filters);
   const reversed = !!draft.start_date && !!draft.end_date && new Date(draft.start_date) > new Date(draft.end_date);
+  const invalidDuration = readRangeFields.some(([field]) => draft[field] !== "" && (
+    !/^[0-9]+$/.test(draft[field]) || Number(draft[field]) > maxReadSeconds
+  ));
+  const reversedDuration = draft.min_read_seconds !== "" && draft.max_read_seconds !== ""
+    && Number(draft.min_read_seconds) > Number(draft.max_read_seconds);
   const dirty = Object.values(draft).some(Boolean) || Object.values(filters).some(Boolean);
 
   return <form aria-label={t("queue.reminderFilters")} onSubmit={(event) => {
     event.preventDefault();
-    if (!reversed) apply(draft);
+    if (!reversed && !invalidDuration && !reversedDuration) apply(draft);
   }}>
     <div className="vehicle-history-filter-controls">
       <label>{t("queue.reminderOrderSearch")}<input type="search" maxLength={120} value={draft.search}
@@ -100,8 +111,15 @@ function HistoryFilters({ filters, senders, technicians, busy, apply }: {
         <option value="read_asc">{t("queue.reminderSortReadAsc")}</option>
         <option value="read_desc">{t("queue.reminderSortReadDesc")}</option>
       </select></label>
+      {readRangeFields.map(([field, label]) => <label key={field}>
+        {t(label)}
+        <input type="number" min={0} max={maxReadSeconds} step={1} inputMode="numeric" value={draft[field]}
+          aria-invalid={invalidDuration || reversedDuration}
+          onChange={(event) => setDraft({ ...draft, [field]: event.target.value })} />
+      </label>)}
       <div className="vehicle-history-filter-actions">
-        <button type="submit" className="secondary-button" disabled={busy || reversed}>{t("vehicleHistory.applyDates")}</button>
+        <button type="submit" className="secondary-button"
+          disabled={busy || reversed || invalidDuration || reversedDuration}>{t("vehicleHistory.applyDates")}</button>
         <button type="button" className="ghost-button" disabled={busy || !dirty} onClick={() => {
           setDraft(emptyFilters);
           apply(emptyFilters);
@@ -109,6 +127,9 @@ function HistoryFilters({ filters, senders, technicians, busy, apply }: {
       </div>
     </div>
     {reversed && <p className="inline-warning" role="alert">{t("vehicleHistory.reversedDates")}</p>}
+    {invalidDuration && <p className="inline-warning" role="alert">{t("queue.reminderReadRangeInvalid")}</p>}
+    {!invalidDuration && reversedDuration &&
+      <p className="inline-warning" role="alert">{t("queue.reminderReadRangeReversed")}</p>}
   </form>;
 }
 
@@ -182,16 +203,21 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const read_state = readFilters.find((status) => status === search.get("read_state")) ?? "";
   const selectedDuration = search.get("read_duration");
   const read_duration = selectedDuration === "shortest" || selectedDuration === "longest" ? selectedDuration : "";
+  const min_read_seconds = search.get("min_read_seconds") ?? "";
+  const max_read_seconds = search.get("max_read_seconds") ?? "";
   const selectedSort = search.get("sort");
   const sort = selectedSort === "read_asc" || selectedSort === "read_desc" ? selectedSort : "";
   const orderSearch = search.get("search")?.trim() ?? "";
   const filters = useMemo<PartReminderHistoryFilters>(() => ({
-    start_date, end_date, sender_id, technician_id, outcome, read_state, read_duration, sort, search: orderSearch,
-  }), [start_date, end_date, sender_id, technician_id, outcome, read_state, read_duration, sort, orderSearch]);
+    start_date, end_date, sender_id, technician_id, outcome, read_state, read_duration,
+    min_read_seconds, max_read_seconds, sort, search: orderSearch,
+  }), [start_date, end_date, sender_id, technician_id, outcome, read_state, read_duration,
+    min_read_seconds, max_read_seconds, sort, orderSearch]);
   const filterKey = JSON.stringify(filters);
   const requestKey = `${filterKey}/${historyVersion}`;
   const hasFilters = Object.values(filters).some(Boolean);
-  const refreshInOrder = Boolean(read_state || read_duration || sort);
+  const hasDurationBounds = Boolean(min_read_seconds || max_read_seconds);
+  const refreshInOrder = Boolean(read_state || read_duration || sort || hasDurationBounds);
   const [batches, setBatches] = useState<PartReminderBatch[]>([]);
   const [senders, setSenders] = useState<PartReminderSender[]>([]);
   const [technicians, setTechnicians] = useState<PartReminderSender[]>([]);
@@ -357,7 +383,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
       </div>
     </section>}
     {visibleBatches.map((batch, index) => <ReminderBatch key={sort ? batch.id + "/" + batch.results[0].work_order_id : batch.id}
-      batch={batch} open={Boolean(read_duration || sort) || index === 0}
+      batch={batch} open={Boolean(read_duration || sort || hasDurationBounds) || index === 0}
       busy={busy || pending} retry={retry} />)}
     {pending && <p role="status">{t("common.loading")}</p>}
     {!pending && failed && <p role="alert" className="inline-warning">{t("queue.reminderHistoryError")}</p>}

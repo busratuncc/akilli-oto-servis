@@ -203,6 +203,8 @@ export type PartReminderHistoryFilters = {
   outcome: PartReminderResultStatus | "";
   read_state: "read" | "unread" | "read_late" | "";
   read_duration: "shortest" | "longest" | "";
+  min_read_seconds: string;
+  max_read_seconds: string;
   sort: "read_asc" | "read_desc" | "";
   search: string;
 };

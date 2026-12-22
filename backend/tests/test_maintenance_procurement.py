@@ -856,6 +856,40 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         assert filtered(sort=sort)["summary"] == filtered()["summary"]
         assert len(sorted_entries(sort=sort, read_state="read_late", read_duration="longest")) == 1
 
+    for params, expected_codes, minimum, maximum in (
+        ({"max_read_seconds": 0}, [sent_code], 0, 0),
+        ({"min_read_seconds": 1}, [retry_code], int(delay.total_seconds()), int(delay.total_seconds())),
+        ({"min_read_seconds": 0, "max_read_seconds": int(delay.total_seconds()), "sort": "read_asc"},
+         [sent_code, retry_code], 0, int(delay.total_seconds())),
+        ({"min_read_seconds": int(delay.total_seconds()), "max_read_seconds": int(delay.total_seconds()),
+          "read_state": "read_late", "technician_id": replacement["id"], "sort": "read_desc"},
+         [retry_code], int(delay.total_seconds()), int(delay.total_seconds())),
+        ({"min_read_seconds": 1, "max_read_seconds": int(delay.total_seconds()) - 1}, [], None, None),
+        ({"max_read_seconds": 0, "read_duration": "longest"}, [sent_code], 0, 0),
+    ):
+        page = filtered(**params)
+        order_codes = [
+            f"SE-{row['work_order_id'][:6].upper()}" for item in page["batches"] for row in item["results"]
+        ]
+        assert order_codes == expected_codes
+        assert page["summary"]["shortest_read_delay_seconds"] == minimum
+        assert page["summary"]["longest_read_delay_seconds"] == maximum
+        assert page["summary"]["sent"] == len(expected_codes)
+        assert page["summary"]["read"] == len(expected_codes)
+        if params.get("read_duration"):
+            assert page["duration_filter_options"] == {"shortest": 0, "longest": 0}
+        detail, totals = owner.get(export_url, params=params).content.decode("utf-8-sig").split("\r\n\r\n", 1)
+        assert [row["İş emri"] for row in DictReader(StringIO(detail))] == expected_codes
+        assert list(csv_reader(StringIO(totals)))[1][:2] == ["Gönderilen", str(len(expected_codes))]
+        report = " ".join(pdf_pages(owner.get(pdf_url, params=params), "toplu-hatirlatma-gecmisi"))
+        assert re.findall(r"SE-[A-F0-9]{6}", report) == expected_codes
+
+    for url in (history_url, export_url, pdf_url):
+        for invalid_range in (
+            {"min_read_seconds": -1}, {"max_read_seconds": "0.5"}, {"min_read_seconds": 5, "max_read_seconds": 4},
+        ):
+            assert owner.get(url, params=invalid_range).status_code == 422
+
     with main.SessionLocal() as db:
         db.get(models.AuditEvent, retry_send_id).created_at = read_at
         db.commit()

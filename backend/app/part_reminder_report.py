@@ -102,6 +102,30 @@ def format_read_delay(seconds: int | None, language: schemas.Language) -> str:
 
 
 @dataclass
+class ReadDelayRange:
+    minimum: int | None = None
+    maximum: int | None = None
+
+    @property
+    def active(self) -> bool:
+        return self.minimum is not None or self.maximum is not None
+
+    def contains(self, seconds: int | None) -> bool:
+        if not self.active:
+            return True
+        return seconds is not None and (
+            (self.minimum is None or seconds >= self.minimum)
+            and (self.maximum is None or seconds <= self.maximum)
+        )
+
+    def conditions(self, duration):
+        if self.minimum is not None:
+            yield duration >= self.minimum
+        if self.maximum is not None:
+            yield duration <= self.maximum
+
+
+@dataclass
 class ReadDelayStats:
     total: int = 0
     count: int = 0
@@ -233,11 +257,15 @@ def notification_read_details(batch: models.AuditEvent, row: dict, receipts: Map
 def results_with_read_details(
     batch: models.AuditEvent, search: str, technician_id: UUID | None, receipts: Mapping[ResultKey, dict],
     read_state: schemas.PartReminderReadFilter | None, read_delay_seconds: int | None = None,
+    duration_range: ReadDelayRange | None = None,
 ) -> Iterator[tuple[dict, dict]]:
     for row in matching_results(batch, search, technician_id):
         receipt = notification_read_details(batch, row, receipts)
         matches = receipt.get("read_late") if read_state == "read_late" else read_state in (None, receipt["read_state"])
-        if matches and (read_delay_seconds is None or receipt.get("read_delay_seconds") == read_delay_seconds):
+        seconds = receipt.get("read_delay_seconds")
+        if matches and (read_delay_seconds is None or seconds == read_delay_seconds) and (
+            duration_range is None or duration_range.contains(seconds)
+        ):
             yield row, receipt
 
 
@@ -247,10 +275,11 @@ def report_rows(
     read_state: schemas.PartReminderReadFilter | None = None,
     read_delay_seconds: int | None = None,
     ordered_keys: list[tuple[UUID, str]] | None = None,
+    duration_range: ReadDelayRange | None = None,
 ) -> Iterator[ReportRow]:
     locale = 0 if language == "tr" else 1
     for batch, item, read in history_results(
-        db, owner_id, batches, search, technician_id, read_state, read_delay_seconds, ordered_keys,
+        db, owner_id, batches, search, technician_id, read_state, read_delay_seconds, ordered_keys, duration_range,
     ):
         code = item.get("reason") or ""
         reason = SKIP_REASONS.get(code, (code, code))[locale] if item["status"] == "skipped" else ""
@@ -270,12 +299,15 @@ def history_results(
     db: Session, owner_id: UUID, batches: list[models.AuditEvent], search: str, technician_id: UUID | None,
     read_state: schemas.PartReminderReadFilter | None, read_delay_seconds: int | None,
     ordered_keys: list[tuple[UUID, str]] | None = None,
+    duration_range: ReadDelayRange | None = None,
 ) -> Iterator[tuple[models.AuditEvent, dict, dict]]:
     receipts = read_receipts(db, owner_id, batches, search, technician_id)
     results = (
         (batch, item, read)
         for batch in batches
-        for item, read in results_with_read_details(batch, search, technician_id, receipts, read_state, read_delay_seconds)
+        for item, read in results_with_read_details(
+            batch, search, technician_id, receipts, read_state, read_delay_seconds, duration_range,
+        )
     )
     if ordered_keys is None:
         yield from results
