@@ -86,8 +86,10 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     const different = before !== after || comparison?.personal.filters[field] !== comparison?.source.filters[field];
     return { field, label, before, after, different };
   }).filter(({ field, before, after }) => before || after || field === "sort");
-  const hasDifferences = differences.some(({ different }) => different);
-  const canConfirm = !saving && !stale && !unavailable && (!hasDifferences || selected.size > 0);
+  const changedFields = differences.filter(({ different }) => different).map(({ field }) => field);
+  const hasDifferences = changedFields.length > 0;
+  const selectionDisabled = saving || stale || unavailable;
+  const canConfirm = !selectionDisabled && (!hasDifferences || selected.size > 0);
   const notSet = t("queue.reminderComparisonNotSet");
 
   return <dialog ref={dialogRef} className="appointment-dialog queue-reminder-comparison" aria-labelledby={titleId}
@@ -96,6 +98,17 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       <h3 id={titleId}>{t("queue.reminderComparisonTitle")}</h3>
       {comparison && <>
         <p>{t("queue.reminderConfirmSourceRefresh")}</p>
+        {hasDifferences && <div className="queue-reminder-comparison-actions">
+          <button type="button" className="ghost-button"
+            disabled={selectionDisabled || changedFields.every((field) => selected.has(field))}
+            onClick={() => { setSelected(new Set(changedFields)); setError(""); }}>
+            {t("queue.reminderComparisonSelectAll")}
+          </button>
+          <button type="button" className="ghost-button" disabled={selectionDisabled || selected.size === 0}
+            onClick={() => { setSelected(new Set()); setError(""); }}>
+            {t("queue.reminderComparisonClearSelection")}
+          </button>
+        </div>}
         <table className="queue-reminder-comparison-table">
           <thead>
             <tr>
@@ -111,7 +124,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
               <th scope="row">{t(label)}{different && <small>{t("queue.reminderComparisonChanged")}</small>}</th>
               <td className="queue-reminder-comparison-select">
                 {different && <input type="checkbox" aria-label={t("queue.reminderComparisonSelectField", { field: t(label) })}
-                  checked={selected.has(field)} disabled={saving || stale || unavailable}
+                  checked={selected.has(field)} disabled={selectionDisabled}
                   onChange={(event) => {
                     const checked = event.currentTarget.checked;
                     setSelected((current) => {
