@@ -346,6 +346,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     mixed_summary = {**empty_summary, "sent": 1, "skipped": 2, "failed": 1, "read": 1, "unread": 1}
     assert checked(colleague.get(history_url)) == {
         "batches": [], "next_before": None, "senders": [], "technicians": [], "summary": empty_summary,
+        "duration_filter_options": None,
     }
     outsider_job = create_order(colleague, create_vehicle(colleague, "PRIVATE-JOB"), "P0299")
     outsider_target = {"work_order_id": outsider_job["id"], "receipt_id": str(uuid4())}
@@ -411,6 +412,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         "batches": [batch], "next_before": None, "senders": [{"id": sender["id"], "name": sender["full_name"]}],
         "technicians": [{"id": technician["id"], "name": "Atölye Ustası"}],
         "summary": mixed_summary,
+        "duration_filter_options": None,
     }
 
     def reminder_history(target):
@@ -444,6 +446,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert checked(colleague.get(history_url, params={"before": page["next_before"]})) == {
         "batches": [retried, {**batch, "can_retry": False}], "next_before": None,
         "senders": [], "technicians": [], "summary": None,
+        "duration_filter_options": None,
     }
 
     def filtered(**params):
@@ -740,6 +743,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert filtered(sender_id=colleague_id)["batches"][0]["id"] == retried["id"]
     assert checked(colleague.get(history_url, params={"sender_id": sender["id"]})) == {
         "batches": [], "next_before": None, "senders": [], "technicians": [], "summary": empty_summary,
+        "duration_filter_options": None,
     }
     assert colleague.get(history_url, params={"before": batch["id"]}).status_code == 404
     assert colleague.post(history_url, json={"request_id": str(uuid4()), "retry_of": batch["id"]}).status_code == 404
@@ -787,6 +791,47 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         assert [row[:2] for row in list(csv_reader(StringIO(totals)))[-3:]] == expected
         report = " ".join(" ".join(pdf_pages(owner.get(pdf_url, params=params), "toplu-hatirlatma-gecmisi")).split())
         assert all(f"{label} {value}" in report for label, value in expected)
+
+    for kind, expected_batch, target, code, duration, label in (
+        ("shortest", batch, sent, sent_code, 0, "0 sn"),
+        ("longest", retried, failed, retry_code, int(delay.total_seconds()), "2 gün 3 sa 4 dk 17 sn"),
+    ):
+        selected = {"read_duration": kind}
+        page = filtered(**selected)
+        assert page["duration_filter_options"] == {"shortest": 0, "longest": int(delay.total_seconds())}
+        [match] = page["batches"]
+        assert match["id"] == expected_batch["id"] and page["next_before"] is None
+        [result] = match["results"]
+        assert result["work_order_id"] == target["work_order_id"]
+        assert result["read_delay_seconds"] == duration
+        assert page["summary"] == {
+            **empty_summary, "sent": 1, "read": 1, "read_late": int(kind == "longest"),
+            "average_read_delay_seconds": duration, "shortest_read_delay_seconds": duration,
+            "longest_read_delay_seconds": duration,
+        }
+        assert filtered(**selected, before=expected_batch["id"])["batches"] == []
+        detail, totals = owner.get(export_url, params=selected).content.decode("utf-8-sig").split("\r\n\r\n", 1)
+        assert [row["İş emri"] for row in DictReader(StringIO(detail))] == [code]
+        assert [row[1] for row in list(csv_reader(StringIO(totals)))[-3:]] == [label, label, label]
+        report = " ".join(" ".join(pdf_pages(owner.get(pdf_url, params=selected), "toplu-hatirlatma-gecmisi")).split())
+        assert all(f"{title} {label}" in report for title in ("En kısa okunma süresi", "En uzun okunma süresi"))
+        assert code in report and read_code not in report
+        assert (sent_code if code == retry_code else retry_code) not in report
+
+    # Resolve extremes within the remaining filters, even when they select the opposite overall extreme.
+    assert filtered(**zero_filters, read_duration="longest")["batches"][0]["id"] == batch["id"]
+    assert filtered(read_state="read_late", read_duration="shortest")["batches"][0]["id"] == retried["id"]
+    assert not filtered(read_state="unread", read_duration="shortest")["batches"]
+    for url in (history_url, export_url, pdf_url):
+        assert owner.get(url, params={"read_duration": "invalid"}).status_code == 422
+
+    with main.SessionLocal() as db:
+        db.get(models.AuditEvent, retry_send_id).created_at = read_at
+        db.commit()
+    tied = filtered(read_duration="shortest")
+    assert tied["duration_filter_options"] == {"shortest": 0, "longest": 0}
+    assert [item["id"] for item in tied["batches"]] == [retried["id"], batch["id"]]
+    assert all(len(item["results"]) == 1 for item in tied["batches"])
 
 
 def test_bulk_part_reminder_pdf_includes_all_pages_with_repeated_headers(clients):

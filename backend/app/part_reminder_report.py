@@ -232,12 +232,12 @@ def notification_read_details(batch: models.AuditEvent, row: dict, receipts: Map
 
 def results_with_read_details(
     batch: models.AuditEvent, search: str, technician_id: UUID | None, receipts: Mapping[ResultKey, dict],
-    read_state: schemas.PartReminderReadFilter | None,
+    read_state: schemas.PartReminderReadFilter | None, read_delay_seconds: int | None = None,
 ) -> Iterator[tuple[dict, dict]]:
     for row in matching_results(batch, search, technician_id):
         receipt = notification_read_details(batch, row, receipts)
         matches = receipt.get("read_late") if read_state == "read_late" else read_state in (None, receipt["read_state"])
-        if matches:
+        if matches and (read_delay_seconds is None or receipt.get("read_delay_seconds") == read_delay_seconds):
             yield row, receipt
 
 
@@ -245,11 +245,12 @@ def report_rows(
     db: Session, owner_id: UUID, batches: list[models.AuditEvent], language: schemas.Language,
     search: str, technician_id: UUID | None,
     read_state: schemas.PartReminderReadFilter | None = None,
+    read_delay_seconds: int | None = None,
 ) -> Iterator[ReportRow]:
     locale = 0 if language == "tr" else 1
     receipts = read_receipts(db, owner_id, batches, search, technician_id)
     for batch in batches:
-        for item, read in results_with_read_details(batch, search, technician_id, receipts, read_state):
+        for item, read in results_with_read_details(batch, search, technician_id, receipts, read_state, read_delay_seconds):
             code = item.get("reason") or ""
             reason = SKIP_REASONS.get(code, (code, code))[locale] if item["status"] == "skipped" else ""
             read_at = read.get("read_at")

@@ -202,6 +202,7 @@ export type PartReminderHistoryFilters = {
   technician_id: string;
   outcome: PartReminderResultStatus | "";
   read_state: "read" | "unread" | "read_late" | "";
+  read_duration: "shortest" | "longest" | "";
   search: string;
 };
 
@@ -211,6 +212,7 @@ export type PartReminderBatchHistory = {
   senders: PartReminderSender[];
   technicians: PartReminderSender[];
   summary: PartReminderSummary | null;
+  duration_filter_options: { shortest: number | null; longest: number | null } | null;
 };
 
 export type PartNotificationStatus = {

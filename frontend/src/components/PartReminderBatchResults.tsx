@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { PartReminderBatch, PartReminderHistoryFilters, PartReminderSender, PartReminderSummary } from "../types";
+import type { PartReminderBatch, PartReminderBatchHistory, PartReminderHistoryFilters, PartReminderSender, PartReminderSummary } from "../types";
 import { formatDate, formatNumber, orderCode } from "../utils";
 import { PdfDownloadButton } from "./PdfDownloadButton";
 
 const emptyFilters: PartReminderHistoryFilters = {
-  start_date: "", end_date: "", sender_id: "", technician_id: "", outcome: "", read_state: "", search: "",
+  start_date: "", end_date: "", sender_id: "", technician_id: "", outcome: "", read_state: "", read_duration: "", search: "",
 };
 const outcomes = ["sent", "skipped", "failed"] as const;
 const readFilters = ["read", "unread", "read_late"] as const;
@@ -21,10 +21,9 @@ const summaryLabels = {
   unread: "queue.reminderRead.unread",
   read_late: "queue.reminderReadLate",
 } as const;
-const durationMetrics = [
-  ["average_read_delay_seconds", "queue.reminderAverageReadDelay"],
-  ["shortest_read_delay_seconds", "queue.reminderShortestReadDelay"],
-  ["longest_read_delay_seconds", "queue.reminderLongestReadDelay"],
+const durationFilters = [
+  ["shortest", "shortest_read_delay_seconds", "queue.reminderShortestReadDelay"],
+  ["longest", "longest_read_delay_seconds", "queue.reminderLongestReadDelay"],
 ] as const;
 
 function formatReadDelay(seconds: number, language: "tr" | "en") {
@@ -37,6 +36,10 @@ function formatReadDelay(seconds: number, language: "tr" | "en") {
     if (count) parts.push(`${count} ${units[index]}`);
   });
   return parts.length ? parts.join(" ") : `0 ${units[3]}`;
+}
+
+function displayReadDelay(seconds: number | null | undefined, language: "tr" | "en") {
+  return seconds == null ? "—" : formatReadDelay(seconds, language);
 }
 
 function HistoryFilters({ filters, senders, technicians, busy, apply }: {
@@ -171,14 +174,21 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const selectedOutcome = search.get("outcome");
   const outcome = outcomes.find((status) => status === selectedOutcome) ?? "";
   const read_state = readFilters.find((status) => status === search.get("read_state")) ?? "";
+  const selectedDuration = search.get("read_duration");
+  const read_duration = selectedDuration === "shortest" || selectedDuration === "longest" ? selectedDuration : "";
   const orderSearch = search.get("search")?.trim() ?? "";
-  const filterKey = JSON.stringify([start_date, end_date, sender_id, technician_id, outcome, read_state, orderSearch]);
+  const filters = useMemo<PartReminderHistoryFilters>(() => ({
+    start_date, end_date, sender_id, technician_id, outcome, read_state, read_duration, search: orderSearch,
+  }), [start_date, end_date, sender_id, technician_id, outcome, read_state, read_duration, orderSearch]);
+  const filterKey = JSON.stringify(filters);
   const requestKey = `${filterKey}/${historyVersion}`;
-  const hasFilters = !!(start_date || end_date || sender_id || technician_id || outcome || read_state || orderSearch);
+  const hasFilters = Object.values(filters).some(Boolean);
+  const hasReadFilter = Boolean(read_state || read_duration);
   const [batches, setBatches] = useState<PartReminderBatch[]>([]);
   const [senders, setSenders] = useState<PartReminderSender[]>([]);
   const [technicians, setTechnicians] = useState<PartReminderSender[]>([]);
   const [summary, setSummary] = useState<PartReminderSummary | null>(null);
+  const [durationOptions, setDurationOptions] = useState<PartReminderBatchHistory["duration_filter_options"]>(null);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
   const [loading, setLoading] = useState(true);
@@ -194,13 +204,14 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     setLoading(true);
     setFailed(false);
     try {
-      const page = await api.partReminderBatches({ start_date, end_date, sender_id, technician_id, outcome, read_state, search: orderSearch }, before, signal);
+      const page = await api.partReminderBatches(filters, before, signal);
       if (signal.aborted) return;
       setBatches((current) => before ? [...current, ...page.batches] : page.batches);
       if (!before) {
         setSenders(page.senders);
         setTechnicians(page.technicians);
         setSummary(page.summary);
+        setDurationOptions(page.duration_filter_options);
         loadedCursors.current = [undefined];
       } else {
         loadedCursors.current.push(before);
@@ -212,6 +223,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
           setBatches(!hasFilters && initialBatch ? [initialBatch] : []);
           setNextBefore(null);
           setSummary(null);
+          setDurationOptions(null);
         }
         setFailed(true);
       }
@@ -221,7 +233,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
         setLoading(false);
       }
     }
-  }, [start_date, end_date, sender_id, technician_id, outcome, read_state, orderSearch, requestKey, hasFilters, initialBatch]);
+  }, [filters, requestKey, hasFilters, initialBatch]);
 
   useEffect(() => {
     void load();
@@ -229,17 +241,16 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   }, [load]);
 
   useEffect(() => {
-    if (busy || loading || failed || loadedKey !== requestKey || (!batches.length && !read_state)) return;
+    if (busy || loading || failed || loadedKey !== requestKey || (!batches.length && !hasReadFilter)) return;
     const controller = new AbortController();
     let refreshing = false;
     const refresh = () => {
       if (document.hidden || refreshing) return;
       refreshing = true;
-      const filters: PartReminderHistoryFilters = { start_date, end_date, sender_id, technician_id, outcome, read_state, search: orderSearch };
       const visiblePages = loadedCursors.current.length;
       async function refreshPages() {
         const pages = [await api.partReminderBatches(filters, undefined, controller.signal)];
-        if (read_state) {
+        if (hasReadFilter) {
           // Read updates can move results between pages. Follow the new cursors.
           while (pages.length < visiblePages) {
             const next = pages[pages.length - 1].next_before;
@@ -254,16 +265,16 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
       }
       void refreshPages().then((pages) => {
         if (controller.signal.aborted) return;
-        if (read_state) {
+        setSummary(pages[0].summary);
+        setDurationOptions(pages[0].duration_filter_options);
+        if (hasReadFilter) {
           setBatches(pages.flatMap((page) => page.batches));
-          setSummary(pages[0].summary);
           setNextBefore(pages[pages.length - 1].next_before);
           loadedCursors.current = [undefined, ...pages.slice(0, -1).map((page) => page.next_before ?? undefined)];
           return;
         }
         const current = new Map(pages.flatMap((page) => page.batches.map((batch) => [batch.id, batch] as const)));
         setBatches((previous) => previous.map((batch) => current.get(batch.id) ?? batch));
-        setSummary(pages[0].summary);
       }).catch(() => {}).finally(() => { refreshing = false; });
     };
     const timer = window.setInterval(refresh, 30_000);
@@ -273,7 +284,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [busy, loading, failed, loadedKey, requestKey, batches.length, start_date, end_date, sender_id, technician_id, outcome, read_state, orderSearch]);
+  }, [busy, loading, failed, loadedKey, requestKey, batches.length, hasReadFilter, filters]);
 
   function applyFilters(filters: PartReminderHistoryFilters) {
     const params = new URLSearchParams(search);
@@ -287,7 +298,6 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   const refreshing = loadedKey !== requestKey;
   const pending = loading || refreshing;
   const visibleBatches = refreshing ? (!hasFilters && initialBatch ? [initialBatch] : []) : batches;
-  const filters: PartReminderHistoryFilters = { start_date, end_date, sender_id, technician_id, outcome, read_state, search: orderSearch };
 
   return <section className="panel queue-reminder-history" aria-label={t("queue.reminderHistory")} aria-busy={busy || pending}>
     <div className="queue-reminder-result-heading">
@@ -316,16 +326,23 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
         </button>)}
       </div>
       <div className="queue-reminder-summary-cards queue-reminder-duration-metrics">
-        {durationMetrics.map(([key, label]) => {
-          const seconds = summary[key];
-          return <div key={key} className="queue-reminder-summary-metric">
+        <div className="queue-reminder-summary-metric">
+          <span>{t("queue.reminderAverageReadDelay")}</span>
+          <strong>{displayReadDelay(refreshing ? null : summary.average_read_delay_seconds, language)}</strong>
+        </div>
+        {durationFilters.map(([filter, key, label]) => {
+          const seconds = durationOptions ? durationOptions[filter] : summary[key];
+          const selected = read_duration === filter;
+          return <button key={key} type="button" aria-pressed={selected}
+            disabled={busy || pending || (!selected && seconds == null)}
+            onClick={() => applyFilters({ ...filters, read_duration: selected ? "" : filter })}>
             <span>{t(label)}</span>
-            <strong>{refreshing || seconds == null ? "—" : formatReadDelay(seconds, language)}</strong>
-          </div>;
+            <strong>{displayReadDelay(refreshing ? null : seconds, language)}</strong>
+          </button>;
         })}
       </div>
     </section>}
-    {visibleBatches.map((batch, index) => <ReminderBatch key={batch.id} batch={batch} open={index === 0}
+    {visibleBatches.map((batch, index) => <ReminderBatch key={batch.id} batch={batch} open={Boolean(read_duration) || index === 0}
       busy={busy || pending} retry={retry} />)}
     {pending && <p role="status">{t("common.loading")}</p>}
     {!pending && failed && <p role="alert" className="inline-warning">{t("queue.reminderHistoryError")}</p>}
