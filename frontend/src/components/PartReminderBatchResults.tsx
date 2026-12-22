@@ -230,18 +230,14 @@ function HistoryFilters({ filters, readBounds, senders, technicians, busy, apply
   </form>;
 }
 
-function AppliedHistoryFilters({ filters, readBounds, senders, technicians, busy, remove, clear }: {
+function describeHistoryFilters({ filters, readBounds, senders, technicians, language, t }: {
   filters: PartReminderHistoryFilters;
   readBounds: ReadBounds;
   senders: PartReminderSender[];
   technicians: PartReminderSender[];
-  busy: boolean;
-  remove: (field: keyof PartReminderHistoryFilters) => void;
-  clear: () => void;
+  language: ReturnType<typeof useI18n>["language"];
+  t: ReturnType<typeof useI18n>["t"];
 }) {
-  const { language, t } = useI18n();
-  const headingId = useId();
-  const buttonRefs = useRef<Partial<Record<keyof PartReminderHistoryFilters, HTMLButtonElement | null>>>({});
   const { start_date, end_date, sender_id, technician_id, outcome, read_state, read_duration, search, sort } = filters;
   const durationLabel = durationFilters.find(([filter]) => filter === read_duration)?.[2];
   const unknownName = t("queue.reminderFilterNameUnknown");
@@ -258,11 +254,26 @@ function AppliedHistoryFilters({ filters, readBounds, senders, technicians, busy
   ];
   for (const [field, , label] of readRangeFields) {
     const { value, unit } = readBounds[field];
-    if (!value) continue;
     const unitLabel = t(`queue.reminderBoundUnit.${unit}${Number(value) === 1 ? ".one" : ""}`);
-    items.push([field, label, `${value} ${unitLabel}`]);
+    items.push([field, label, value && `${value} ${unitLabel}`]);
   }
-  const active = items.filter(([, , value]) => value !== "");
+  return items;
+}
+
+function AppliedHistoryFilters({ filters, readBounds, senders, technicians, busy, remove, clear }: {
+  filters: PartReminderHistoryFilters;
+  readBounds: ReadBounds;
+  senders: PartReminderSender[];
+  technicians: PartReminderSender[];
+  busy: boolean;
+  remove: (field: keyof PartReminderHistoryFilters) => void;
+  clear: () => void;
+}) {
+  const { language, t } = useI18n();
+  const headingId = useId();
+  const buttonRefs = useRef<Partial<Record<keyof PartReminderHistoryFilters, HTMLButtonElement | null>>>({});
+  const active = describeHistoryFilters({ filters, readBounds, senders, technicians, language, t })
+    .filter(([, , value]) => value !== "");
   if (!active.length) return null;
 
   return <section className="queue-reminder-applied-filters" aria-labelledby={headingId}>
@@ -535,6 +546,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
     </div>
     <PartReminderSavedFilters filters={filters} units={reportUnits} busy={busy} onDefaultChange={setDefaultFilter}
       canSave={hasFilters && !pending && !failed} apply={applySavedFilter}
+      describe={(criteria) => describeHistoryFilters({ ...savedFilterValues(criteria), senders, technicians, language, t })}
       renderEditor={(filter, editor) => <HistoryFilters key={filter.id} {...savedFilterValues(filter.filters)}
         senders={senders} technicians={technicians} busy={editor.busy} editor={editor} />} />
     <AppliedHistoryFilters filters={filters} readBounds={readBounds} senders={senders} technicians={technicians} busy={busy}

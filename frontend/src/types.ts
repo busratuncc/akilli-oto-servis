@@ -231,6 +231,11 @@ export type PartReminderSavedFilter = {
   source?: { name: string; status: "current" | "updated" | "unavailable" };
 };
 
+export type PartReminderFilterComparison = {
+  personal: Pick<PartReminderSavedFilter, "name" | "filters" | "revision">;
+  source: Pick<PartReminderSavedFilter, "name" | "filters" | "revision">;
+};
+
 export type PartReminderBatchHistory = {
   batches: PartReminderBatch[];
   next_before: string | null;

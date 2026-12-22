@@ -189,8 +189,12 @@ def test_reminder_filter_copy_tracks_source_changes_without_overwriting_local_cr
     assert copy["source"] == {"name": original["name"], "status": "current"}
     assert copy["filters"] == payload["filters"]
     assert not copy["is_shared"] and not copy["is_default"]
-    assert owner.put(f"{copy_path}/source").status_code == 404
-    assert teammate.put(f"{source_path}/source").status_code == 404
+    versions = {"copy_revision": copy["revision"], "source_revision": source["revision"]}
+    assert owner.get(f"{copy_path}/source").status_code == 404
+    assert owner.put(f"{copy_path}/source", json=versions).status_code == 404
+    assert teammate.get(f"{source_path}/source").status_code == 404
+    assert teammate.put(f"{source_path}/source", json=versions).status_code == 404
+    assert teammate.put(f"{copy_path}/source").status_code == 422
     checked(teammate.put(f"{copy_path}/default", json={"is_default": True}), 204)
     assert checked(owner.put(source_path, json=original))["revision"] == source["revision"]
     newer = {"name": "Güncel ekip filtresi", "filters": {"search": "ARAC-03", "sort": "read_desc"}}
@@ -203,18 +207,33 @@ def test_reminder_filter_copy_tracks_source_changes_without_overwriting_local_cr
 
     assert own_copy()["source"] == {"name": newer["name"], "status": "updated"}
     assert own_copy()["filters"] == payload["filters"]
+    preview = teammate.get(f"{copy_path}/source")
+    assert preview.headers["Cache-Control"] == "private, no-store"
+    assert checked(preview) == {
+        "personal": {"name": copy["name"], "filters": copy["filters"], "revision": copy["revision"]},
+        "source": {**newer, "revision": newer_source["revision"]},
+    }
+    assert teammate.put(f"{copy_path}/source", json=versions).status_code == 409
+    assert own_copy()["filters"] == payload["filters"]
+    versions["source_revision"] = newer_source["revision"]
     changed = checked(teammate.put(copy_path, json={"name": copy["name"], "filters": {"search": "ARAC-04"}}))
     assert changed["source"]["status"] == "updated"
-    refreshed = checked(teammate.put(f"{copy_path}/source"))
+    assert teammate.put(f"{copy_path}/source", json=versions).status_code == 409
+    assert own_copy() == changed
+    versions["copy_revision"] = checked(teammate.get(f"{copy_path}/source"))["personal"]["revision"]
+    refreshed = checked(teammate.put(f"{copy_path}/source", json=versions))
     assert refreshed == {
         **changed, "filters": newer["filters"], "revision": changed["revision"] + 1,
         "source": {"name": newer["name"], "status": "current"},
     }
-    assert checked(teammate.put(f"{copy_path}/source")) == refreshed
+    assert teammate.put(f"{copy_path}/source", json=versions).status_code == 409
+    versions["copy_revision"] = refreshed["revision"]
+    assert checked(teammate.put(f"{copy_path}/source", json=versions)) == refreshed
     assert checked(owner.get(PATH)) == [newer_source]
 
     checked(owner.put(f"{source_path}/sharing", json={"is_shared": False}), 204)
     assert own_copy()["source"] == {"name": newer["name"], "status": "unavailable"}
-    assert teammate.put(f"{copy_path}/source").status_code == 404
+    assert teammate.get(f"{copy_path}/source").status_code == 404
+    assert teammate.put(f"{copy_path}/source", json=versions).status_code == 404
     checked(owner.delete(source_path), 204)
     assert own_copy() == {**refreshed, "source": {"name": newer["name"], "status": "unavailable"}}

@@ -483,6 +483,22 @@ class PartReminderFilterSourceRead(BaseModel):
     status: Literal["current", "updated", "unavailable"]
 
 
+class PartReminderFilterSnapshot(PartReminderSavedFilterCreate):
+    model_config = ConfigDict(from_attributes=True)
+
+    revision: int
+
+
+class PartReminderFilterComparison(BaseModel):
+    personal: PartReminderFilterSnapshot
+    source: PartReminderFilterSnapshot
+
+
+class PartReminderFilterRefresh(BaseModel):
+    copy_revision: int = Field(ge=1)
+    source_revision: int = Field(ge=1)
+
+
 class PartReminderSavedFilterRead(PartReminderSavedFilterCreate):
     model_config = ConfigDict(from_attributes=True)
 

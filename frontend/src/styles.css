@@ -1129,6 +1129,21 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .appointment-dialog-technician { grid-column: 1 / -1; }
 .appointment-dialog-form .card-form-error { margin: 0; }
 .appointment-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.queue-reminder-comparison { width: min(760px, calc(100% - 16px)); }
+.queue-reminder-comparison-body { display: grid; gap: 14px; padding: clamp(12px, 3vw, 22px); }
+.queue-reminder-comparison :is(h3, p) { margin: 0; }
+.queue-reminder-comparison-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .85rem; }
+.queue-reminder-comparison-table :is(th, td) {
+  padding: 8px clamp(5px, 1.5vw, 12px);
+  border: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.queue-reminder-comparison-table thead { background: color-mix(in srgb, var(--blue) 9%, var(--surface)); }
+.queue-reminder-comparison-table th small { display: block; margin-top: 3px; color: var(--muted); }
+.queue-reminder-comparison-difference { background: color-mix(in srgb, var(--orange) 12%, var(--surface)); }
+.queue-reminder-comparison-difference th small { color: light-dark(#a43b13, #ffaf89); }
 .appointment-suggestions {
   padding: 12px;
   border: 1px solid color-mix(in srgb, var(--orange) 45%, var(--border));

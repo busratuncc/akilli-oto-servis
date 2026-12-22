@@ -2911,22 +2911,44 @@ def set_part_reminder_saved_filter_sharing(
     db.commit()
 
 
+def part_reminder_copy_and_source(db: Session, filter_id: uuid.UUID, request: Request, *, lock: bool = False):
+    model = models.PartReminderSavedFilter
+    scope = (model.id == filter_id, model.user_id == request.state.user.id, model.owner_id == request.state.owner_id)
+    query = select(model).where(*scope)
+    copy = db.scalar(query.with_for_update() if lock else query)
+    if copy is None:
+        raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
+    source = get_shared_part_reminder_filter(db, copy.source_filter_id, copy.owner_id, copy.user_id, lock=lock)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Kaynak filtre bulunamadı")
+    return copy, source
+
+
+@app.get(
+    PART_REMINDER_SAVED_FILTER_PATH + "/{filter_id}/source", response_model=schemas.PartReminderFilterComparison,
+    response_model_exclude_none=True,
+)
+def preview_part_reminder_saved_filter_source(
+    filter_id: uuid.UUID, request: Request, response: Response, db: Session = Depends(get_db),
+):
+    copy, source = part_reminder_copy_and_source(db, filter_id, request)
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"personal": copy, "source": source}
+
+
 @app.put(
     PART_REMINDER_SAVED_FILTER_PATH + "/{filter_id}/source", response_model=schemas.PartReminderSavedFilterRead,
     response_model_exclude_none=True,
 )
-def refresh_part_reminder_saved_filter(filter_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
-    model = models.PartReminderSavedFilter
-    scope = (model.id == filter_id, model.user_id == request.state.user.id, model.owner_id == request.state.owner_id)
-    copy = db.scalar(select(model).where(*scope).with_for_update())
-    if copy is None:
-        raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
-    source = get_shared_part_reminder_filter(db, copy.source_filter_id, copy.owner_id, copy.user_id)
-    if source is None:
-        raise HTTPException(status_code=404, detail="Kaynak filtre bulunamadı")
+def refresh_part_reminder_saved_filter(
+    filter_id: uuid.UUID, payload: schemas.PartReminderFilterRefresh, request: Request, db: Session = Depends(get_db),
+):
+    copy, source = part_reminder_copy_and_source(db, filter_id, request, lock=True)
+    if copy.revision != payload.copy_revision:
+        raise HTTPException(status_code=409, detail="Kopya karşılaştırma açıldıktan sonra değişti")
+    check_part_reminder_source_revision(source, payload.source_revision)
     if copy.source_revision != source.revision:
-        if copy.filters != source.filters:
-            copy.revision += 1
+        copy.revision += 1
         copy.filters = source.filters
         copy.source_revision = source.revision
         copy.source_name = source.name

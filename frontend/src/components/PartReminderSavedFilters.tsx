@@ -4,6 +4,7 @@ import { Copy, Pencil, Star, Trash2, Users } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
 import type { PartReminderHistoryFilters, PartReminderReportUnits, PartReminderSavedCriteria, PartReminderSavedFilter } from "../types";
+import { PartReminderFilterComparisonDialog, type DescribeReminderFilters } from "./PartReminderFilterComparisonDialog";
 
 export type SavedFilterEditor = {
   name: string;
@@ -13,12 +14,13 @@ export type SavedFilterEditor = {
   save: (name: string, filters: PartReminderHistoryFilters, units: PartReminderReportUnits) => void;
 };
 
-export function PartReminderSavedFilters({ filters, units, canSave, busy, apply, onDefaultChange, renderEditor }: {
+export function PartReminderSavedFilters({ filters, units, canSave, busy, apply, describe, onDefaultChange, renderEditor }: {
   filters: PartReminderHistoryFilters;
   units: PartReminderReportUnits;
   canSave: boolean;
   busy: boolean;
   apply: (criteria: PartReminderSavedCriteria) => void;
+  describe: DescribeReminderFilters;
   onDefaultChange: (defaultFilter: PartReminderSavedFilter | null) => void;
   renderEditor: (filter: PartReminderSavedFilter, editor: SavedFilterEditor) => ReactNode;
 }) {
@@ -29,6 +31,7 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
   const [saved, setSaved] = useState<PartReminderSavedFilter[]>([]);
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<PartReminderSavedFilter | null>(null);
+  const [comparingId, setComparingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadVersion, setLoadVersion] = useState(0);
@@ -182,24 +185,13 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     }
   }
 
-  async function refreshFromSource(filter: PartReminderSavedFilter) {
-    if (!window.confirm(t("queue.reminderConfirmSourceRefresh"))) return;
-    setUpdating(true);
+  function finishSourceRefresh(updated: PartReminderSavedFilter) {
+    setComparingId(null);
     setError("");
-    try {
-      const updated = await api.refreshPartReminderSavedFilter(filter.id);
-      setSaved((current) => current.map((item) => item.id === updated.id ? updated : item));
-      if (updated.is_default) onDefaultChange(updated);
-      apply(updated.filters);
-      heading.current?.focus();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        reloadSavedFilters();
-      }
-      setError("queue.reminderSourceRefreshError");
-    } finally {
-      setUpdating(false);
-    }
+    setSaved((current) => current.map((item) => item.id === updated.id ? updated : item));
+    if (updated.is_default) onDefaultChange(updated);
+    apply(updated.filters);
+    heading.current?.focus();
   }
 
   return <section className="queue-reminder-saved-filters" aria-labelledby={headingId} aria-busy={loading || updating}>
@@ -247,7 +239,7 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
           {filter.source.status === "updated" && <>
             <small className="queue-reminder-source-update">{t("queue.reminderSourceUpdated")}</small>
             <button type="button" className="ghost-button" disabled={actionsDisabled}
-              onClick={() => void refreshFromSource(filter)}>{t("queue.reminderRefreshFromSource")}</button>
+              onClick={() => setComparingId(filter.id)}>{t("queue.reminderRefreshFromSource")}</button>
           </>}
         </div>}
       </li>)}
@@ -290,5 +282,8 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     </form>}
     {!canSave && !loading && !loadFailed && saved.length === 0 && <p>{t("queue.reminderSaveFilterHint")}</p>}
     {error && <p className="inline-warning" role="alert">{t(error)}</p>}
+    {comparingId && <PartReminderFilterComparisonDialog filterId={comparingId} describe={describe}
+      onClose={() => setComparingId(null)} onSaved={finishSourceRefresh}
+      onUnavailable={reloadSavedFilters} />}
   </section>;
 }

@@ -56,6 +56,7 @@ import type {
   PartReminderHistoryFilters,
   PartReminderReportUnits,
   PartReminderSavedFilter,
+  PartReminderFilterComparison,
   CardPaymentStartResult,
   CardChallenge,
   CardChallengeVerifyResult,
@@ -343,8 +344,13 @@ export const api = {
       method: id ? "PUT" : "POST",
       body: JSON.stringify({ name, filters: Object.fromEntries(partReminderHistoryQuery(filters, units)), source }),
     }),
-  refreshPartReminderSavedFilter: (id: string) =>
-    request<PartReminderSavedFilter>(`${PART_REMINDER_SAVED_FILTERS_PATH}/${id}/source`, { method: "PUT" }),
+  previewPartReminderFilterSource: (id: string, signal: AbortSignal) =>
+    request<PartReminderFilterComparison>(`${PART_REMINDER_SAVED_FILTERS_PATH}/${id}/source`, { signal, cache: "no-store" }),
+  refreshPartReminderSavedFilter: (id: string, comparison: PartReminderFilterComparison) =>
+    request<PartReminderSavedFilter>(`${PART_REMINDER_SAVED_FILTERS_PATH}/${id}/source`, {
+      method: "PUT",
+      body: JSON.stringify({ copy_revision: comparison.personal.revision, source_revision: comparison.source.revision }),
+    }),
   deletePartReminderSavedFilter: (id: string) =>
     request<void>(`${PART_REMINDER_SAVED_FILTERS_PATH}/${id}`, { method: "DELETE" }),
   setPartReminderDefaultFilter: (id: string, isDefault: boolean) =>
