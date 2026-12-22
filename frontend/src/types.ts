@@ -219,7 +219,15 @@ export type PartReminderSavedCriteria = Partial<Omit<PartReminderHistoryFilters,
   max_read_unit: PartReminderReadUnit;
 }>;
 
-export type PartReminderSavedFilter = { id: string; name: string; filters: PartReminderSavedCriteria; is_default: boolean };
+export type PartReminderSavedFilter = {
+  id: string;
+  name: string;
+  filters: PartReminderSavedCriteria;
+  is_default: boolean;
+  is_shared: boolean;
+  is_owned: boolean;
+  shared_by?: string;
+};
 
 export type PartReminderBatchHistory = {
   batches: PartReminderBatch[];

@@ -329,10 +329,15 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-saved-filters ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .queue-reminder-saved-filters li { display: flex; gap: 2px; min-width: 0; max-width: 100%; }
 .queue-reminder-saved-filters li button { min-height: 40px; min-width: 0; padding: 6px 10px; text-align: start; overflow-wrap: anywhere; }
-.queue-reminder-saved-filters li button:not(:first-child) { flex: none; }
+.queue-reminder-saved-filters li button:has(> svg:only-child) { flex: none; }
 .queue-reminder-saved-filters li button:first-child { flex-wrap: wrap; gap: 5px; }
 .queue-reminder-default-label { color: var(--muted); font-size: .72rem; }
 .queue-reminder-default-toggle[aria-pressed="true"] svg { color: var(--orange); fill: currentColor; }
+.queue-reminder-share-toggle[aria-pressed="true"] { border-color: var(--orange); }
+.queue-reminder-share-toggle[aria-pressed="true"] svg { color: var(--orange); }
+.queue-reminder-shared-filters { display: grid; gap: 6px; min-width: 0; }
+.queue-reminder-shared-filters h5 { margin: 0; }
+.queue-reminder-shared-filters small { color: var(--muted); font-weight: 500; }
 .queue-reminder-save-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .queue-reminder-save-form label { flex: 1 1 180px; min-width: 0; max-width: 330px; }
 .queue-reminder-filter-fields { margin: 0; }

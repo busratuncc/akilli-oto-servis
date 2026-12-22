@@ -2726,10 +2726,27 @@ PART_REMINDER_SAVED_FILTER_PATH = f"{settings.api_prefix}/workshop-queue/part-re
 )
 def list_part_reminder_saved_filters(request: Request, response: Response, db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
-    saved_filter = models.PartReminderSavedFilter
-    return db.scalars(select(saved_filter).where(
-        saved_filter.user_id == request.state.user.id, saved_filter.owner_id == request.state.owner_id,
-    ).order_by(saved_filter.name, saved_filter.id)).all()
+    user_id, owner_id = request.state.user.id, request.state.owner_id
+    saved_filter, member = models.PartReminderSavedFilter, models.TeamMembership
+    is_advisor = select(member.member_id).where(
+        member.member_id == saved_filter.user_id, member.owner_id == owner_id,
+        member.active.is_(True), member.role == "advisor",
+    ).exists()
+    rows = db.execute(
+        select(saved_filter, models.User.full_name).join(models.User, models.User.id == saved_filter.user_id)
+        .where(saved_filter.owner_id == owner_id, or_(
+            saved_filter.user_id == user_id,
+            and_(saved_filter.is_shared.is_(True), or_(saved_filter.user_id == owner_id, is_advisor)),
+        )).order_by(saved_filter.name, saved_filter.id)
+    )
+    return [
+        schemas.PartReminderSavedFilterRead.model_validate(row).model_copy(update={
+            "is_owned": row.user_id == user_id,
+            "is_default": row.user_id == user_id and row.is_default,
+            "shared_by": name if row.user_id != user_id else None,
+        })
+        for row, name in rows
+    ]
 
 
 def normalize_part_reminder_saved_criteria(criteria: schemas.PartReminderSavedCriteria) -> dict:
@@ -2822,6 +2839,19 @@ def set_part_reminder_default_filter(
     if payload.is_default and not chosen.is_default:
         db.execute(update(model).where(*scope, model.is_default.is_(True)).values(is_default=False))
     chosen.is_default = payload.is_default
+    db.commit()
+
+
+@app.put(PART_REMINDER_SAVED_FILTER_PATH + "/{filter_id}/sharing", status_code=204)
+def set_part_reminder_saved_filter_sharing(
+    filter_id: uuid.UUID, payload: schemas.PartReminderSavedFilterSharing, request: Request, db: Session = Depends(get_db),
+):
+    model = models.PartReminderSavedFilter
+    result = db.execute(update(model).where(
+        model.id == filter_id, model.user_id == request.state.user.id, model.owner_id == request.state.owner_id,
+    ).values(is_shared=payload.is_shared))
+    if result.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
     db.commit()
 
 

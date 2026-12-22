@@ -59,7 +59,7 @@ def test_update_saved_reminder_filter_preserves_id_and_replaces_criteria(clients
     assert checked(owner.get(PATH)) == [second, first]
 
     updated = checked(owner.put(url, json=edited))
-    assert updated == {**edited, "id": first["id"], "is_default": False}
+    assert updated == {**edited, "id": first["id"], "is_default": False, "is_shared": False, "is_owned": True}
     assert checked(owner.put(url, json=edited)) == updated
     assert checked(owner.get(PATH)) == [second, updated]
 
@@ -120,3 +120,48 @@ def test_default_reminder_filter_is_unique_personal_and_preserved_on_edit(client
     assert choose(owner, first).status_code == 204
     assert owner.delete(f"{PATH}/{first['id']}").status_code == 204
     assert defaults(owner) == []
+
+
+def test_shared_reminder_filters_respect_workshop_roles_and_personal_defaults(clients):
+    owner, teammate = clients
+    payload = {"name": "Ekip filtresi", "filters": {"search": "ARAC-01", "outcome": "sent"}}
+    personal = checked(owner.post(PATH, json=payload), 201)
+    url = f"{PATH}/{personal['id']}"
+    assert not personal["is_shared"]
+    checked(owner.put(f"{url}/default", json={"is_default": True}), 204)
+    checked(owner.put(f"{url}/sharing", json={"is_shared": True}), 204)
+    assert checked(teammate.get(PATH)) == []
+    assert teammate.put(f"{url}/sharing", json={"is_shared": False}).status_code == 404
+
+    teammate_id = checked(teammate.get("/api/auth/me"))["user"]["id"]
+    _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+    checked(teammate.post("/api/team/accept", json=invite))
+    assert teammate.get(PATH).status_code == 403
+    assert teammate.get("/api/workshop-queue/part-reminder-batches/export.pdf").status_code == 403
+    checked(owner.patch(f"/api/team/members/{teammate_id}", json={"role": "advisor"}), 204)
+
+    shared = checked(teammate.get(PATH))
+    assert shared == [{**personal, "is_shared": True, "is_owned": False, "shared_by": "Test Workshop"}]
+    assert teammate.put(f"{url}/default", json={"is_default": True}).status_code == 404
+    assert teammate.put(f"{url}/sharing", json={"is_shared": False}).status_code == 404
+    assert teammate.put(url, json={**payload, "name": "Başka ad"}).status_code == 404
+    assert teammate.delete(url).status_code == 404
+
+    adviser_filter = checked(teammate.post(PATH, json=payload), 201)
+    checked(teammate.put(f"{PATH}/{adviser_filter['id']}/sharing", json={"is_shared": True}), 204)
+    owned, received = sorted(checked(owner.get(PATH)), key=lambda row: not row["is_owned"])
+    assert owned["id"] == personal["id"] and owned["is_default"]
+    assert received["id"] == adviser_filter["id"] and not received["is_owned"]
+
+    edit = {"name": "Güncel ekip filtresi", "filters": {"search": "ARAC-02"}}
+    updated = checked(owner.put(url, json=edit))
+    assert updated["is_shared"] and updated["is_default"]
+    visible = next(row for row in checked(teammate.get(PATH)) if not row["is_owned"])
+    assert (visible["name"], visible["filters"]) == (edit["name"], edit["filters"])
+
+    checked(owner.put(f"{url}/sharing", json={"is_shared": False}), 204)
+    assert [row["id"] for row in checked(teammate.get(PATH))] == [adviser_filter["id"]]
+    checked(owner.put(f"{url}/sharing", json={"is_shared": True}), 204)
+    checked(owner.delete(f"/api/team/members/{teammate_id}"), 204)
+    assert checked(teammate.get(PATH)) == []
+    assert [row["id"] for row in checked(owner.get(PATH))] == [personal["id"]]

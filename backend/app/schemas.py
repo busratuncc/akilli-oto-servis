@@ -474,10 +474,17 @@ class PartReminderSavedFilterRead(PartReminderSavedFilterCreate):
 
     id: uuid.UUID
     is_default: bool
+    is_shared: bool
+    is_owned: bool = True
+    shared_by: str | None = None
 
 
 class PartReminderSavedFilterDefault(BaseModel):
     is_default: bool
+
+
+class PartReminderSavedFilterSharing(BaseModel):
+    is_shared: bool
 
 
 class PartReminderBatchResult(PartReminderBatchTarget):

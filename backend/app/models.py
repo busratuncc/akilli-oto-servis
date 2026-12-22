@@ -799,6 +799,7 @@ class PartReminderSavedFilter(Base):
     name: Mapped[str] = mapped_column(String(80))
     filters: Mapped[dict] = mapped_column(JSON)
     is_default: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
+    is_shared: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
 
 
 class PartReadyNotification(Base):

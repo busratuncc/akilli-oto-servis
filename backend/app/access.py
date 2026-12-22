@@ -34,6 +34,7 @@ ADVISOR = {
     "list_part_reminder_saved_filters", "create_part_reminder_saved_filter",
     "update_part_reminder_saved_filter", "delete_part_reminder_saved_filter",
     "set_part_reminder_default_filter",
+    "set_part_reminder_saved_filter_sharing",
     "download_handover_receipt", "handover_tracking_link",
     "create_appointment", "list_appointments", "update_appointment", "list_appointment_history", "create_maintenance_reminder",
     "list_appointment_intake", "create_appointment_intake",

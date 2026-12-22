@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Pencil, Star, Trash2 } from "lucide-react";
+import { Pencil, Star, Trash2, Users } from "lucide-react";
 
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
@@ -23,6 +23,7 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
 }) {
   const { t } = useI18n();
   const headingId = useId();
+  const sharedHeadingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [saved, setSaved] = useState<PartReminderSavedFilter[]>([]);
   const [name, setName] = useState("");
@@ -32,6 +33,9 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
   const [loadVersion, setLoadVersion] = useState(0);
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState("");
+  const own = saved.filter((filter) => filter.is_owned);
+  const shared = saved.filter((filter) => !filter.is_owned);
+  const actionsDisabled = busy || updating || !!editing;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -118,6 +122,20 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     }
   }
 
+  async function toggleSharing(filter: PartReminderSavedFilter) {
+    const isShared = !filter.is_shared;
+    setUpdating(true);
+    setError("");
+    try {
+      await api.setPartReminderFilterSharing(filter.id, isShared);
+      setSaved((current) => current.map((item) => item.id === filter.id ? { ...item, is_shared: isShared } : item));
+    } catch {
+      setError("queue.reminderShareFilterError");
+    } finally {
+      setUpdating(false);
+    }
+  }
+
   return <section className="queue-reminder-saved-filters" aria-labelledby={headingId} aria-busy={loading || updating}>
     <h4 id={headingId} ref={heading} tabIndex={-1}>{t("queue.reminderSavedFilters")}</h4>
     {loading && <p role="status">{t("common.loading")}</p>}
@@ -129,27 +147,49 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
         setLoadVersion((current) => current + 1);
       }}>{t("common.refresh")}</button>
     </>}
-    {saved.length > 0 && <ul>
-      {saved.map((filter) => <li key={filter.id}>
-        <button type="button" className="ghost-button" disabled={busy || updating || !!editing}
+    {own.length > 0 && <ul>
+      {own.map((filter) => <li key={filter.id}>
+        <button type="button" className="ghost-button" disabled={actionsDisabled}
           onClick={() => { setError(""); apply(filter.filters); }}>
           <span>{filter.name}</span>
           {filter.is_default && <span className="queue-reminder-default-label" aria-hidden="true">
             {t("queue.reminderDefaultFilter")}
           </span>}
         </button>
-        <button type="button" className="ghost-button queue-reminder-default-toggle" disabled={busy || updating || !!editing}
+        <button type="button" className="ghost-button queue-reminder-default-toggle" disabled={actionsDisabled}
           aria-label={t("queue.reminderUseDefaultFilter", { name: filter.name })} aria-pressed={Boolean(filter.is_default)}
           title={t(filter.is_default ? "queue.reminderUnsetDefaultFilter" : "queue.reminderSetDefaultFilter")}
           onClick={() => void toggleDefault(filter)}><Star size={15} aria-hidden="true" /></button>
-        <button type="button" className="ghost-button" disabled={busy || updating || !!editing}
+        <button type="button" className="ghost-button queue-reminder-share-toggle" disabled={actionsDisabled}
+          aria-label={t("queue.reminderShareSavedFilter", { name: filter.name })} aria-pressed={filter.is_shared}
+          title={t(filter.is_shared ? "queue.reminderUnshareFilter" : "queue.reminderShareFilter")}
+          onClick={() => void toggleSharing(filter)}>
+          <Users size={15} aria-hidden="true" />
+          <span aria-hidden="true">{t(filter.is_shared ? "queue.reminderFilterShared" : "queue.reminderShareFilter")}</span>
+        </button>
+        <button type="button" className="ghost-button" disabled={actionsDisabled}
           aria-label={t("queue.reminderEditSavedFilter", { name: filter.name })}
           onClick={() => { setError(""); setEditing(filter); }}><Pencil size={15} aria-hidden="true" /></button>
-        <button type="button" className="ghost-button" disabled={busy || updating || !!editing}
+        <button type="button" className="ghost-button" disabled={actionsDisabled}
           aria-label={t("queue.reminderDeleteSavedFilter", { name: filter.name })}
           onClick={() => void remove(filter)}><Trash2 size={15} aria-hidden="true" /></button>
       </li>)}
     </ul>}
+    {shared.length > 0 && <section className="queue-reminder-shared-filters" aria-labelledby={sharedHeadingId}>
+      <h5 id={sharedHeadingId}>{t("queue.reminderSharedFilters")}</h5>
+      <ul>
+        {shared.map((filter) => <li key={filter.id}>
+          <button type="button" className="ghost-button" disabled={actionsDisabled}
+            aria-label={t(filter.shared_by ? "queue.reminderApplySharedBy" : "queue.reminderApplySharedFilter", {
+              name: filter.name, person: filter.shared_by ?? "",
+            })}
+            onClick={() => { setError(""); apply(filter.filters); }}>
+            <span>{filter.name}</span>
+            {filter.shared_by && <small>{filter.shared_by}</small>}
+          </button>
+        </li>)}
+      </ul>
+    </section>}
     {editing && renderEditor(editing, {
       name: editing.name,
       busy: busy || updating,
