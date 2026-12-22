@@ -585,6 +585,27 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert filtered(**{**mechanic_filters, "technician_id": replacement["id"]})["summary"] == {
         "sent": 1, "skipped": 0, "failed": 0,
     }
+    read_filters = {**mechanic_filters, "read_state": "read"}
+    unread_filters = {**mechanic_filters, "read_state": "unread"}
+    read_page = filtered(**read_filters)
+    unread_page = filtered(**unread_filters)
+    assert read_page["summary"] == {"sent": 0, "skipped": 1, "failed": 0}
+    assert unread_page["summary"] == {"sent": 1, "skipped": 0, "failed": 0}
+    assert read_page["batches"][0]["results"] == [batch["results"][2]]
+    assert [row["work_order_id"] for row in unread_page["batches"][0]["results"]] == [sent["work_order_id"]]
+    assert not filtered(**{**read_filters, "search": sent_code})["batches"]
+    assert not filtered(**{**read_filters, "outcome": "sent"})["batches"]
+    for args, order_code, status in [(read_filters, read_code, "Okundu"), (unread_filters, sent_code, "Okunmadı")]:
+        csv_response = owner.get(export_url, params=args)
+        detail, _ = csv_response.content.decode("utf-8-sig").split("\r\n\r\n", 1)
+        [exported_row] = list(DictReader(StringIO(detail)))
+        assert exported_row["İş emri"] == order_code
+        assert exported_row["Okunma durumu"] == status
+        report = " ".join(" ".join(pdf_pages(owner.get(pdf_url, params=args), "toplu-hatirlatma-gecmisi")).split())
+        assert order_code in report and status in report
+        assert (sent_code if order_code == read_code else read_code) not in report
+    for url in (history_url, export_url, pdf_url):
+        assert owner.get(url, params={"read_state": "other_reader"}).status_code == 422
     params = {**mechanic_filters, "search": "bulk-read", "outcome": "skipped"}
     detail, _ = owner.get(export_url, params=params).content.decode("utf-8-sig").split("\r\n\r\n", 1)
     [mechanic_row] = list(DictReader(StringIO(detail)))
@@ -598,6 +619,8 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     [other_reader] = filtered(search=sent_code)["batches"][0]["results"]
     assert other_reader["read_state"] == "other_reader" and other_reader["read_at"]
     assert other_reader["read_by_name"] == sender["full_name"]
+    assert not filtered(**unread_filters)["batches"]
+    assert [row["work_order_id"] for row in filtered(**read_filters)["batches"][0]["results"]] == [read["work_order_id"]]
     checked(owner.patch(f"/api/part-ready-notifications/{failed['receipt_id']}/read"), 204)
     [read_after_retry] = filtered(sender_id=colleague_id)["batches"][0]["results"]
     assert read_after_retry["read_state"] == "read" and read_after_retry["read_at"]
@@ -610,6 +633,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         ]}
         db.commit()
     assert filtered(sender_id=colleague_id)["batches"][0]["results"] == [read_after_retry]
+    assert filtered(sender_id=colleague_id, read_state="read")["batches"][0]["results"] == [read_after_retry]
     retrieved = filtered(search=sent_code)["batches"][0]["results"][0]
     assert retrieved["read_at"] == other_reader["read_at"]
 

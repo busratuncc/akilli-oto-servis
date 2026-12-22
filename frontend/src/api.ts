@@ -153,6 +153,7 @@ function partReminderHistoryQuery(filters: PartReminderHistoryFilters) {
   if (filters.sender_id) query.set("sender_id", filters.sender_id);
   if (filters.technician_id) query.set("technician_id", filters.technician_id);
   if (filters.outcome) query.set("outcome", filters.outcome);
+  if (filters.read_state) query.set("read_state", filters.read_state);
   if (filters.search) query.set("search", filters.search);
   return query;
 }

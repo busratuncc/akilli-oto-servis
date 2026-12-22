@@ -150,18 +150,28 @@ def notification_read_details(batch: models.AuditEvent, row: dict, receipts: Map
     return {"read_state": "unavailable" if row.get("reason") == "part_reminder_read" else "not_sent"}
 
 
+def results_with_read_details(
+    batch: models.AuditEvent, search: str, technician_id: UUID | None, receipts: Mapping[ResultKey, dict],
+    read_state: schemas.PartReminderReadFilter | None,
+) -> Iterator[tuple[dict, dict]]:
+    for row in matching_results(batch, search, technician_id):
+        receipt = notification_read_details(batch, row, receipts)
+        if read_state is None or receipt["read_state"] == read_state:
+            yield row, receipt
+
+
 def report_rows(
     db: Session, owner_id: UUID, batches: list[models.AuditEvent], language: schemas.Language,
     search: str, technician_id: UUID | None,
+    read_state: schemas.PartReminderReadFilter | None = None,
 ) -> Iterator[ReportRow]:
     locale = 0 if language == "tr" else 1
     receipts = read_receipts(db, owner_id, batches, search, technician_id)
     for batch in batches:
         sent_at = schemas.to_utc(batch.created_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
-        for item in matching_results(batch, search, technician_id):
+        for item, read in results_with_read_details(batch, search, technician_id, receipts, read_state):
             code = item.get("reason") or ""
             reason = SKIP_REASONS.get(code, (code, code))[locale] if item["status"] == "skipped" else ""
-            read = notification_read_details(batch, item, receipts)
             read_at = read.get("read_at")
             read_time = schemas.to_utc(read_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds") if read_at else ""
             yield (

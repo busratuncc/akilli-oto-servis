@@ -2314,13 +2314,13 @@ def part_reminder_batch_has_retry(owner_id: uuid.UUID):
 
 def part_reminder_batch_read(
     event: models.AuditEvent, has_retry: bool = False, search: str = "", technician_id: uuid.UUID | None = None,
-    read_receipts=None,
+    read_receipts=None, read_state: schemas.PartReminderReadFilter | None = None,
 ) -> schemas.PartReminderBatchRead:
     results = [
-        schemas.PartReminderBatchResultRead.model_validate({
-            **row, **part_reminder_report.notification_read_details(event, row, read_receipts or {}),
-        })
-        for row in part_reminder_report.matching_results(event, search, technician_id)
+        schemas.PartReminderBatchResultRead.model_validate({**row, **receipt})
+        for row, receipt in part_reminder_report.results_with_read_details(
+            event, search, technician_id, read_receipts or {}, read_state,
+        )
     ]
     return schemas.PartReminderBatchRead(
         id=event.id, actor_name=event.event_data["actor_name"], created_at=event.created_at,
@@ -2332,6 +2332,7 @@ def part_reminder_batch_read(
 def filtered_part_reminder_batches(
     db: Session, owner_id: uuid.UUID, date_range: DateRange, sender_id: uuid.UUID | None,
     outcome: schemas.PartReminderResultStatus | None, search: str = "", technician_id: uuid.UUID | None = None,
+    read_state: schemas.PartReminderReadFilter | None = None,
 ):
     event = models.AuditEvent
     query = part_reminder_batch_events(owner_id).where(
@@ -2339,11 +2340,13 @@ def filtered_part_reminder_batches(
     ).order_by(event.created_at.desc(), event.id.desc())
     if sender_id is not None:
         query = query.where(event.actor_id == sender_id)
-    if outcome is not None or search or technician_id is not None:
+    if outcome is not None or search or technician_id is not None or read_state is not None:
         # Inspect the stored result rows so batches recorded before the filters also match.
         results = part_reminder_result_rows(db, event.event_data)
         matching = select(1).select_from(results)
-        matching = matching.where(*part_reminder_result_filters(db, results.c.value, search, technician_id))
+        matching = matching.where(*part_reminder_result_filters(
+            db, event.id, results.c.value, owner_id, search, technician_id, read_state,
+        ))
         if outcome is not None:
             matching = matching.where(part_reminder_result_field(db, results.c.value, "status") == outcome)
         query = query.where(matching.exists())
@@ -2375,19 +2378,65 @@ def part_reminder_order_matches(db: Session, row, search: str):
     )
 
 
-def part_reminder_result_filters(db: Session, row, search: str, technician_id: uuid.UUID | None):
+def part_reminder_result_filters(
+    db: Session, batch_id, row, owner_id: uuid.UUID, search: str, technician_id: uuid.UUID | None,
+    read_state: schemas.PartReminderReadFilter | None,
+):
     if search:
         yield part_reminder_order_matches(db, row, search)
     if technician_id is not None:
         yield part_reminder_result_field(db, row, "technician_id") == str(technician_id)
+    if read_state is not None:
+        yield part_reminder_read_matches(db, batch_id, row, owner_id, read_state)
 
 
-def part_reminder_history_summary(db: Session, query, search: str, technician_id: uuid.UUID | None) -> schemas.PartReminderSummary:
-    batches = query.with_only_columns(models.AuditEvent.event_data).order_by(None).subquery()
+def part_reminder_read_matches(db: Session, batch_id, row, owner_id: uuid.UUID, read_state: schemas.PartReminderReadFilter):
+    notice, job, vehicle = models.PartReadyNotification, models.WorkOrder, models.Vehicle
+    receipt_id = part_reminder_result_field(db, row, "receipt_id")
+    job_id = part_reminder_result_field(db, row, "work_order_id")
+    status = part_reminder_result_field(db, row, "status")
+    already_read = part_reminder_result_field(db, row, "reason") == "part_reminder_read"
+    receipt = (
+        select(1).select_from(notice).join(job, job.id == notice.work_order_id)
+        .join(vehicle, vehicle.id == job.vehicle_id).where(
+            vehicle.owner_id == owner_id,
+            func.replace(notice.work_order_id.cast(String), "-", "") == func.replace(job_id, "-", ""),
+            func.replace(notice.receipt_id.cast(String), "-", "") == func.replace(receipt_id, "-", ""),
+        ).correlate_except(notice, job, vehicle)
+    )
+    if read_state == "unread":
+        return receipt.where(notice.read_at.is_(None), or_(status == "sent", already_read)).exists()
+
+    reminder = aliased(models.AuditEvent)
+    recipient = func.coalesce(
+        part_reminder_result_field(db, row, "recipient_id"),
+        select(reminder.event_data["recipient_id"].as_string()).where(
+            reminder.user_id == owner_id, reminder.entity_type == "work_order",
+            reminder.event_type == PART_NOTIFICATION_REMINDER_EVENT,
+            reminder.entity_id == notice.work_order_id,
+            func.replace(reminder.event_data["request_id"].as_string(), "-", "") == func.replace(batch_id.cast(String), "-", ""),
+            reminder.event_data["receipt_id"].as_string() == func.replace(receipt_id, "-", ""),
+        ).order_by(reminder.created_at.desc(), reminder.id.desc()).limit(1).correlate_except(reminder).scalar_subquery(),
+    )
+    return receipt.where(
+        notice.read_at.is_not(None),
+        or_(already_read, (status == "sent") & (
+            func.replace(notice.read_by_id.cast(String), "-", "") == func.replace(recipient, "-", "")
+        )),
+    ).exists()
+
+
+def part_reminder_history_summary(
+    db: Session, query, owner_id: uuid.UUID, search: str, technician_id: uuid.UUID | None,
+    read_state: schemas.PartReminderReadFilter | None,
+) -> schemas.PartReminderSummary:
+    batches = query.with_only_columns(models.AuditEvent.id, models.AuditEvent.event_data).order_by(None).subquery()
     results = part_reminder_result_rows(db, batches.c.event_data)
     result_status = part_reminder_result_field(db, results.c.value, "status")
     totals = select(result_status, func.count()).select_from(batches.join(results, true())).group_by(result_status)
-    totals = totals.where(*part_reminder_result_filters(db, results.c.value, search, technician_id))
+    totals = totals.where(*part_reminder_result_filters(
+        db, batches.c.id, results.c.value, owner_id, search, technician_id, read_state,
+    ))
     counts = db.execute(totals)
     return schemas.PartReminderSummary(**{status: count for status, count in counts})
 
@@ -2399,12 +2448,13 @@ def list_part_reminder_batches(
     outcome: schemas.PartReminderResultStatus | None = None,
     search: str = Query(default="", max_length=120),
     technician_id: uuid.UUID | None = None,
+    read_state: schemas.PartReminderReadFilter | None = None,
 ):
     response.headers["Cache-Control"] = "private, no-store"
     owner_id = request.state.owner_id
     event = models.AuditEvent
     search = part_reminder_report.normalize_search(search)
-    filtered = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome, search, technician_id)
+    filtered = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome, search, technician_id, read_state)
     query = filtered.add_columns(part_reminder_batch_has_retry(owner_id))
     if before is not None:
         cursor = db.scalar(part_reminder_batch_events(owner_id).where(event.id == before))
@@ -2419,11 +2469,11 @@ def list_part_reminder_batches(
     page = rows[:page_size]
     receipts = part_reminder_report.read_receipts(db, owner_id, [batch for batch, _ in page], search, technician_id)
     return schemas.PartReminderBatchHistory(
-        batches=[part_reminder_batch_read(batch, has_retry, search, technician_id, receipts) for batch, has_retry in page],
+        batches=[part_reminder_batch_read(batch, has_retry, search, technician_id, receipts, read_state) for batch, has_retry in page],
         next_before=rows[page_size - 1][0].id if len(rows) > page_size else None,
         senders=part_reminder_batch_senders(db, owner_id) if before is None else [],
         technicians=part_reminder_batch_technicians(db, owner_id) if before is None else [],
-        summary=part_reminder_history_summary(db, filtered, search, technician_id) if before is None else None,
+        summary=part_reminder_history_summary(db, filtered, owner_id, search, technician_id, read_state) if before is None else None,
     )
 
 
@@ -2433,6 +2483,7 @@ def export_part_reminder_batches(
     outcome: schemas.PartReminderResultStatus | None = None, language: schemas.Language = "tr",
     search: str = Query(default="", max_length=120),
     technician_id: uuid.UUID | None = None,
+    read_state: schemas.PartReminderReadFilter | None = None,
 ) -> StreamingResponse:
     owner_id = request.state.owner_id
     search = part_reminder_report.normalize_search(search)
@@ -2443,19 +2494,19 @@ def export_part_reminder_batches(
         writer.writerow(part_reminder_report.HEADERS[language])
         counts: Counter[str] = Counter()
         with SessionLocal() as db:
-            query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome, search, technician_id)
+            query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome, search, technician_id, read_state)
             batches = db.scalars(query.execution_options(yield_per=100))
             yield "\ufeff" + output.getvalue()
             for page in batches.partitions():
                 output.seek(0)
                 output.truncate(0)
-                for actor, sent_at, order_code, result, reason, technician, read_state, read_at in part_reminder_report.report_rows(
-                    db, owner_id, page, language, search, technician_id,
+                for actor, sent_at, order_code, result, reason, technician, read_label, read_at in part_reminder_report.report_rows(
+                    db, owner_id, page, language, search, technician_id, read_state,
                 ):
                     counts[result] += 1
                     writer.writerow([
                         csv_cell(actor), sent_at, order_code, part_reminder_report.result_label(result, language),
-                        csv_cell(reason), csv_cell(technician), read_state, read_at,
+                        csv_cell(reason), csv_cell(technician), read_label, read_at,
                     ])
                 yield output.getvalue()
         output.seek(0)
@@ -2479,16 +2530,17 @@ def download_part_reminder_batches_pdf(
     outcome: schemas.PartReminderResultStatus | None = None, language: schemas.Language = "tr",
     search: str = Query(default="", max_length=120),
     technician_id: uuid.UUID | None = None,
+    read_state: schemas.PartReminderReadFilter | None = None,
     db: Session = Depends(get_db),
 ) -> Response:
     owner_id = request.state.owner_id
     workshop = workshop_name(db, owner_id)
     search = part_reminder_report.normalize_search(search)
-    query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome, search, technician_id)
+    query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome, search, technician_id, read_state)
     batches = db.scalars(query.execution_options(yield_per=100))
     entries = [
         row for page in batches.partitions()
-        for row in part_reminder_report.report_rows(db, owner_id, page, language, search, technician_id)
+        for row in part_reminder_report.report_rows(db, owner_id, page, language, search, technician_id, read_state)
     ]
     db.rollback()
     return pdf_response(part_reminder_report.render_pdf(entries, workshop, date_range, language), "toplu-hatirlatma-gecmisi")
