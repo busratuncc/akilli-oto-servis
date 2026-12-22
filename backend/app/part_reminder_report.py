@@ -2,6 +2,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from datetime import timedelta
 from io import BytesIO
+from typing import NamedTuple
 from uuid import UUID
 
 from reportlab.lib import colors
@@ -41,6 +42,7 @@ SUMMARY_LABELS = {
     "failed": ("Gönderimi doğrulanamayan", "Delivery unconfirmed"),
     "read": READ_STATES["read"],
     "unread": READ_STATES["unread"],
+    "read_late": ("1 saatten geç okunanlar", "Read after more than 1 hour"),
 }
 SKIP_REASONS = {
     "part_reminder_cooldown": ("Son hatırlatmanın üzerinden 5 dakika geçmedi.", "The last reminder was sent less than 5 minutes ago."),
@@ -53,7 +55,19 @@ SKIP_REASONS = {
 }
 
 
-ReportRow = tuple[str, str, str, schemas.PartReminderResultStatus, str, str, schemas.PartReminderReadState, str, str]
+class ReportRow(NamedTuple):
+    actor: str
+    sent_at: str
+    order_code: str
+    status: schemas.PartReminderResultStatus
+    reason: str
+    technician: str
+    read_state: schemas.PartReminderReadState
+    read_at: str
+    read_delay: str
+    read_late: bool
+
+
 ResultKey = tuple[UUID, UUID, UUID]
 LATE_READ_THRESHOLD = timedelta(hours=1)
 
@@ -204,10 +218,11 @@ def report_rows(
             read_time = schemas.to_utc(read_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds") if read_at else ""
             sent_at = read.get("sent_at") or batch.created_at
             sent_time = schemas.to_utc(sent_at).astimezone(scheduling.WORKSHOP_TIMEZONE).isoformat(timespec="seconds")
-            yield (
+            yield ReportRow(
                 batch.event_data["actor_name"], sent_time, f"SE-{item['work_order_id'][:6].upper()}",
                 item["status"], reason, item.get("technician_name") or ("Belirtilmemiş" if language == "tr" else "Not recorded"),
                 read["read_state"], read_time, format_read_delay(read.get("read_delay_seconds"), language),
+                read.get("read_late", False),
             )
 
 
@@ -244,11 +259,13 @@ def render_pdf(
     )
     if dates:
         story.append(paragraph(dates, meta))
-    counts = Counter(entry[3] for entry in entries)
-    counts.update(entry[6] for entry in entries)
+    counts = Counter(entry.status for entry in entries)
+    counts.update(entry.read_state for entry in entries)
+    counts["read_late"] = sum(entry.read_late for entry in entries)
+    narrow_column = (width - 172 - 158) / 4
     summary = Table(
         [[paragraph(f"{label} {count}", summary_body) for label, count in summary_counts(counts, language)]],
-        colWidths=[(width - 172) / 4, (width - 172) / 4, 172, (width - 172) / 4, (width - 172) / 4], hAlign="LEFT",
+        colWidths=[narrow_column, narrow_column, 172, narrow_column, narrow_column, 158], hAlign="LEFT",
     )
     summary.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), PALE),
@@ -261,11 +278,12 @@ def render_pdf(
 
     if entries:
         table_rows = [[paragraph(label, header) for label in HEADERS[language]]]
-        for sender, sent_at, order_code, result, reason, technician, read_status, read_at, read_delay in entries:
-            display_time = report_timestamp(sent_at)
-            read_time = report_timestamp(read_at)
-            values = (sender, display_time, order_code, result_label(result, language), reason, technician,
-                      read_state_label(read_status, language), read_time, read_delay)
+        for entry in entries:
+            values = (
+                entry.actor, report_timestamp(entry.sent_at), entry.order_code, result_label(entry.status, language),
+                entry.reason, entry.technician, read_state_label(entry.read_state, language),
+                report_timestamp(entry.read_at), entry.read_delay,
+            )
             table_rows.append([paragraph(value, timestamp if index in (1, 7) else body) for index, value in enumerate(values)])
         table = LongTable(
             table_rows, colWidths=[90, 82, 73, 73, width - 626, 80, 70, 82, 76], repeatRows=1, hAlign="LEFT",

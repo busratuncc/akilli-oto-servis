@@ -2445,11 +2445,18 @@ def part_reminder_history_summary(
     batches = query.with_only_columns(models.AuditEvent.id, models.AuditEvent.event_data).order_by(None).subquery()
     results = part_reminder_result_rows(db, batches.c.event_data)
     result_status = part_reminder_result_field(db, results.c.value, "status")
-    # Count every matching work-order result once for delivery and once for its read state.
-    read_status = literal("read" if read_state == "read_late" else read_state) if read_state else case(
-        (part_reminder_read_matches(db, batches.c.id, results.c.value, owner_id, "unread"), "unread"),
-        (part_reminder_read_matches(db, batches.c.id, results.c.value, owner_id, "read"), "read"),
-    )
+    if read_state in ("read_late", "unread"):
+        read_status = literal(read_state)
+    else:
+        late = (part_reminder_read_matches(db, batches.c.id, results.c.value, owner_id, "read_late"), "read_late")
+        if read_state == "read":
+            read_status = case(late, else_="read")
+        else:
+            read_status = case(
+                late,
+                (part_reminder_read_matches(db, batches.c.id, results.c.value, owner_id, "unread"), "unread"),
+                (part_reminder_read_matches(db, batches.c.id, results.c.value, owner_id, "read"), "read"),
+            )
     totals = select(result_status, read_status, func.count()).select_from(
         batches.join(results, true()),
     ).group_by(text("1, 2"))
@@ -2461,6 +2468,8 @@ def part_reminder_history_summary(
         counts[status] += count
         if read:
             counts[read] += count
+        if read == "read_late":
+            counts["read"] += count
     return schemas.PartReminderSummary(**counts)
 
 
@@ -2523,15 +2532,16 @@ def export_part_reminder_batches(
             for page in batches.partitions():
                 output.seek(0)
                 output.truncate(0)
-                for actor, sent_at, order_code, result, reason, technician, receipt_state, read_at, read_delay in part_reminder_report.report_rows(
+                for entry in part_reminder_report.report_rows(
                     db, owner_id, page, language, search, technician_id, read_state,
                 ):
-                    counts[result] += 1
-                    counts[receipt_state] += 1
+                    counts[entry.status] += 1
+                    counts[entry.read_state] += 1
+                    counts["read_late"] += entry.read_late
                     writer.writerow([
-                        csv_cell(actor), sent_at, order_code, part_reminder_report.result_label(result, language),
-                        csv_cell(reason), csv_cell(technician), part_reminder_report.read_state_label(receipt_state, language),
-                        read_at, read_delay,
+                        csv_cell(entry.actor), entry.sent_at, entry.order_code, part_reminder_report.result_label(entry.status, language),
+                        csv_cell(entry.reason), csv_cell(entry.technician), part_reminder_report.read_state_label(entry.read_state, language),
+                        entry.read_at, entry.read_delay,
                     ])
                 yield output.getvalue()
         output.seek(0)

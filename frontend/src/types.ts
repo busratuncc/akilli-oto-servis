@@ -165,7 +165,7 @@ export type PartReminderBatchTarget = { work_order_id: string; receipt_id: strin
 
 export type PartReminderResultStatus = "sent" | "skipped" | "failed";
 export type PartReminderReadState = "read" | "unread" | "unavailable" | "reader_unknown" | "other_reader" | "not_sent";
-export type PartReminderSummary = Record<PartReminderResultStatus | "read" | "unread", number>;
+export type PartReminderSummary = Record<PartReminderResultStatus | "read" | "unread" | "read_late", number>;
 
 export type PartReminderBatchResult = PartReminderBatchTarget & {
   vehicle_code: string | null;

@@ -12,16 +12,15 @@ const emptyFilters: PartReminderHistoryFilters = {
   start_date: "", end_date: "", sender_id: "", technician_id: "", outcome: "", read_state: "", search: "",
 };
 const outcomes = ["sent", "skipped", "failed"] as const;
-const readStates = ["read", "unread"] as const;
-const readFilters = [...readStates, "read_late"] as const;
+const readFilters = ["read", "unread", "read_late"] as const;
 const summaryLabels = {
   sent: "queue.reminderSummary.sent",
   skipped: "queue.reminderSummary.skipped",
   failed: "queue.reminderSummary.failed",
   read: "queue.reminderRead.read",
   unread: "queue.reminderRead.unread",
+  read_late: "queue.reminderReadLate",
 } as const;
-const readFilterLabels = { read: summaryLabels.read, unread: summaryLabels.unread, read_late: "queue.reminderReadLate" } as const;
 
 function formatReadDelay(seconds: number, language: "tr" | "en") {
   const units = language === "tr" ? ["gün", "sa", "dk", "sn"] : ["d", "h", "min", "s"];
@@ -85,7 +84,7 @@ function HistoryFilters({ filters, senders, technicians, busy, apply }: {
         <select aria-labelledby={readFilterId} value={draft.read_state}
           onChange={(event) => setDraft({ ...draft, read_state: event.target.value as PartReminderHistoryFilters["read_state"] })}>
           <option value="">{t("queue.allReminderReadStates")}</option>
-          {readFilters.map((status) => <option key={status} value={status}>{t(readFilterLabels[status])}</option>)}
+          {readFilters.map((status) => <option key={status} value={status}>{t(summaryLabels[status])}</option>)}
         </select></label>
       <div className="vehicle-history-filter-actions">
         <button type="submit" className="secondary-button" disabled={busy || reversed}>{t("vehicleHistory.applyDates")}</button>
@@ -305,7 +304,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
           <span>{t(summaryLabels[status])}</span>
           <strong>{refreshing ? "—" : formatNumber(summary[status], language)}</strong>
         </button>)}
-        {readStates.map((status) => <button key={status} type="button" aria-pressed={read_state === status}
+        {readFilters.map((status) => <button key={status} type="button" aria-pressed={read_state === status}
           disabled={busy} onClick={() => applyFilters({ ...filters, read_state: read_state === status ? "" : status })}>
           <span>{t(summaryLabels[status])}</span>
           <strong>{refreshing ? "—" : formatNumber(summary[status], language)}</strong>
