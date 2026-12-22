@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -335,7 +335,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     sender = checked(owner.get("/api/auth/me"))["user"]
     colleague_id = checked(colleague.get("/api/auth/me"))["user"]["id"]
     history_url = "/api/workshop-queue/part-reminder-batches"
-    assert checked(colleague.get(history_url)) == {"batches": [], "next_before": None}
+    assert checked(colleague.get(history_url)) == {"batches": [], "next_before": None, "senders": []}
     outsider_job = create_order(colleague, create_vehicle(colleague, "PRIVATE-JOB"), "P0299")
     outsider_target = {"work_order_id": outsider_job["id"], "receipt_id": str(uuid4())}
     _, invite = create_invite(owner, "shop2@example.com", "mechanic")
@@ -384,7 +384,9 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         {**failed, "vehicle_code": "BULK-FAILED", "vehicle_description": "Test Car", "status": "failed", "reason": "unconfirmed"},
     ]
     assert checked(owner.post(history_url, json=payload), 201) == batch
-    assert checked(owner.get(history_url)) == {"batches": [batch], "next_before": None}
+    assert checked(owner.get(history_url)) == {
+        "batches": [batch], "next_before": None, "senders": [{"id": sender["id"], "name": sender["full_name"]}],
+    }
 
     def reminder_history(target):
         [notice] = checked(owner.get(f"/api/work-orders/{target['work_order_id']}/part-notifications"))
@@ -412,9 +414,45 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     page = checked(colleague.get(history_url))
     assert len(page["batches"]) == 10 and page["next_before"] == page["batches"][-1]["id"]
     assert checked(colleague.get(history_url, params={"before": page["next_before"]})) == {
-        "batches": [retried, {**batch, "can_retry": False}], "next_before": None,
+        "batches": [retried, {**batch, "can_retry": False}], "next_before": None, "senders": [],
     }
+
+    def filtered(**params):
+        return checked(owner.get(history_url, params=params))
+
+    assert {item["id"]: item["name"] for item in filtered()["senders"]} == {
+        sender["id"]: sender["full_name"], colleague_id: retried["actor_name"],
+    }
+    assert filtered(sender_id=colleague_id)["batches"] == [retried]
+    assert filtered(sender_id=sender["id"], outcome="sent")["batches"] == [{**batch, "can_retry": False}]
+    assert filtered(sender_id=sender["id"], outcome="failed")["batches"] == [{**batch, "can_retry": False}]
+    assert filtered(sender_id=colleague_id, outcome="skipped")["batches"] == []
+    skipped_page = filtered(sender_id=sender["id"], outcome="skipped")
+    assert len(skipped_page["batches"]) == 10
+    assert filtered(sender_id=sender["id"], outcome="skipped", before=skipped_page["next_before"])["batches"] == [
+        {**batch, "can_retry": False},
+    ]
+
+    day = date(2026, 6, 10)
+    midnight = scheduling.local_day_start(day)
+    next_day = scheduling.local_day_start(day + timedelta(days=1))
+    earliest, latest = skipped_page["batches"][:2]
+    with main.SessionLocal() as db:
+        for item, timestamp in [
+            (earliest, midnight - timedelta(seconds=1)), (batch, midnight),
+            (retried, next_day - timedelta(seconds=1)), (latest, next_day),
+        ]:
+            db.get(models.AuditEvent, UUID(item["id"])).created_at = timestamp
+        db.commit()
+    assert [item["id"] for item in filtered(start_date=day, end_date=day)["batches"]] == [retried["id"], batch["id"]]
+    assert [item["id"] for item in filtered(start_date=day, end_date=day, sender_id=sender["id"], outcome="skipped")["batches"]] == [batch["id"]]
+    assert filtered(end_date=day - timedelta(days=1))["batches"][0]["id"] == earliest["id"]
+    assert owner.get(history_url, params={"start_date": day, "end_date": day - timedelta(days=1)}).status_code == 422
+    assert owner.get(history_url, params={"outcome": "invalid"}).status_code == 422
     checked(owner.delete(f"/api/team/members/{colleague_id}"), 204)
-    assert checked(colleague.get(history_url))["batches"] == []
+    assert filtered(sender_id=colleague_id)["batches"][0]["id"] == retried["id"]
+    assert checked(colleague.get(history_url, params={"sender_id": sender["id"]})) == {
+        "batches": [], "next_before": None, "senders": [],
+    }
     assert colleague.get(history_url, params={"before": batch["id"]}).status_code == 404
     assert colleague.post(history_url, json={"request_id": str(uuid4()), "retry_of": batch["id"]}).status_code == 404

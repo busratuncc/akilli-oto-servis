@@ -53,6 +53,7 @@ import type {
   PartReminderBatch,
   PartReminderBatchHistory,
   PartReminderBatchTarget,
+  PartReminderHistoryFilters,
   CardPaymentStartResult,
   CardChallenge,
   CardChallengeVerifyResult,
@@ -293,10 +294,13 @@ export const api = {
       method: "POST", body: JSON.stringify({ request_id: requestId, delivery_plan_revision: planRevision }),
     }),
   workshopQueue: (signal?: AbortSignal) => request<WorkshopQueue>("/workshop-queue", { signal }),
-  partReminderBatches: (before?: string, signal?: AbortSignal) =>
-    request<PartReminderBatchHistory>(`/workshop-queue/part-reminder-batches${before ? `?before=${encodeURIComponent(before)}` : ""}`, {
-      signal, cache: "no-store",
-    }),
+  partReminderBatches: (filters: PartReminderHistoryFilters, before?: string, signal?: AbortSignal) => {
+    const query = vehicleHistoryQuery(filters.start_date, filters.end_date);
+    if (filters.sender_id) query.set("sender_id", filters.sender_id);
+    if (filters.outcome) query.set("outcome", filters.outcome);
+    if (before) query.set("before", before);
+    return request<PartReminderBatchHistory>(`/workshop-queue/part-reminder-batches?${query}`, { signal, cache: "no-store" });
+  },
   sendPartReminderBatch: (requestId: string, selection: { targets: PartReminderBatchTarget[] } | { retry_of: string }) =>
     request<PartReminderBatch>("/workshop-queue/part-reminder-batches", {
       method: "POST", body: JSON.stringify({ request_id: requestId, ...selection }),

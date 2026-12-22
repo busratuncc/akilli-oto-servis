@@ -1,10 +1,57 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { PartReminderBatch } from "../types";
+import type { PartReminderBatch, PartReminderHistoryFilters, PartReminderSender } from "../types";
 import { formatDate, orderCode } from "../utils";
+
+const emptyFilters: PartReminderHistoryFilters = { start_date: "", end_date: "", sender_id: "", outcome: "" };
+const outcomes = ["sent", "skipped", "failed"] as const;
+
+function HistoryFilters({ filters, senders, busy, apply }: {
+  filters: PartReminderHistoryFilters;
+  senders: PartReminderSender[];
+  busy: boolean;
+  apply: (filters: PartReminderHistoryFilters) => void;
+}) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState(filters);
+  const reversed = !!draft.start_date && !!draft.end_date && new Date(draft.start_date) > new Date(draft.end_date);
+  const dirty = Object.values(draft).some(Boolean) || Object.values(filters).some(Boolean);
+
+  return <form aria-label={t("queue.reminderFilters")} onSubmit={(event) => {
+    event.preventDefault();
+    if (!reversed) apply(draft);
+  }}>
+    <div className="vehicle-history-filter-controls">
+      <label>{t("vehicleHistory.startDate")}<input type="date" value={draft.start_date}
+        onChange={(event) => setDraft({ ...draft, start_date: event.target.value })} /></label>
+      <label>{t("vehicleHistory.endDate")}<input type="date" value={draft.end_date}
+        onChange={(event) => setDraft({ ...draft, end_date: event.target.value })} /></label>
+      <label>{t("queue.reminderSender")}<select value={draft.sender_id}
+        onChange={(event) => setDraft({ ...draft, sender_id: event.target.value })}>
+        <option value="">{t("queue.allReminderSenders")}</option>
+        {draft.sender_id && !senders.some(({ id }) => id === draft.sender_id) &&
+          <option value={draft.sender_id}>{t("queue.reminderSender")}</option>}
+        {senders.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
+      <label>{t("queue.reminderOutcome")}<select value={draft.outcome}
+        onChange={(event) => setDraft({ ...draft, outcome: event.target.value as PartReminderHistoryFilters["outcome"] })}>
+        <option value="">{t("queue.allReminderOutcomes")}</option>
+        {outcomes.map((status) => <option key={status} value={status}>{t(`queue.reminderResult.${status}`)}</option>)}
+      </select></label>
+      <div className="vehicle-history-filter-actions">
+        <button type="submit" className="secondary-button" disabled={busy || reversed}>{t("vehicleHistory.applyDates")}</button>
+        <button type="button" className="ghost-button" disabled={busy || !dirty} onClick={() => {
+          setDraft(emptyFilters);
+          apply(emptyFilters);
+        }}>{t("vehicleHistory.clearDates")}</button>
+      </div>
+    </div>
+    {reversed && <p className="inline-warning" role="alert">{t("vehicleHistory.reversedDates")}</p>}
+  </form>;
+}
 
 function ReminderBatch({ batch, open, busy, retry }: {
   batch: PartReminderBatch;
@@ -44,45 +91,88 @@ function ReminderBatch({ batch, open, busy, retry }: {
   </details>;
 }
 
-export function PartReminderBatchResults({ initialBatch, busy, retry }: {
+export function PartReminderBatchResults({ initialBatch, historyVersion, busy, retry }: {
   initialBatch: PartReminderBatch | null;
+  historyVersion: number;
   busy: boolean;
   retry: (id: string) => void;
 }) {
   const { t } = useI18n();
-  const [batches, setBatches] = useState<PartReminderBatch[]>(() => initialBatch ? [initialBatch] : []);
+  const { state } = useLocation();
+  const [search, setSearch] = useSearchParams();
+  const start_date = search.get("start_date") ?? "";
+  const end_date = search.get("end_date") ?? "";
+  const sender_id = search.get("sender_id") ?? "";
+  const selectedOutcome = search.get("outcome");
+  const outcome = outcomes.find((status) => status === selectedOutcome) ?? "";
+  const filterKey = JSON.stringify([start_date, end_date, sender_id, outcome]);
+  const requestKey = `${filterKey}/${historyVersion}`;
+  const hasFilters = !!(start_date || end_date || sender_id || outcome);
+  const [batches, setBatches] = useState<PartReminderBatch[]>([]);
+  const [senders, setSenders] = useState<PartReminderSender[]>([]);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
+  const [loadedKey, setLoadedKey] = useState("");
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const activeRequest = useRef<AbortController | null>(null);
 
-  const load = useCallback(async (before?: string, signal?: AbortSignal) => {
+  const load = useCallback(async (before?: string) => {
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    const { signal } = controller;
     setLoading(true);
     setFailed(false);
     try {
-      const page = await api.partReminderBatches(before, signal);
-      if (signal?.aborted) return;
+      const page = await api.partReminderBatches({ start_date, end_date, sender_id, outcome }, before, signal);
+      if (signal.aborted) return;
       setBatches((current) => before ? [...current, ...page.batches] : page.batches);
+      if (!before) setSenders(page.senders);
       setNextBefore(page.next_before);
     } catch {
-      if (!signal?.aborted) setFailed(true);
+      if (!signal.aborted) {
+        if (!before) {
+          setBatches(!hasFilters && initialBatch ? [initialBatch] : []);
+          setNextBefore(null);
+        }
+        setFailed(true);
+      }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal.aborted) {
+        if (!before) setLoadedKey(requestKey);
+        setLoading(false);
+      }
     }
-  }, []);
+  }, [start_date, end_date, sender_id, outcome, requestKey, hasFilters, initialBatch]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void load(undefined, controller.signal);
-    return () => controller.abort();
+    void load();
+    return () => activeRequest.current?.abort();
   }, [load]);
 
-  return <section className="panel queue-reminder-history" aria-label={t("queue.reminderHistory")} aria-busy={busy || loading}>
+  function applyFilters(filters: PartReminderHistoryFilters) {
+    const params = new URLSearchParams(search);
+    for (const [name, value] of Object.entries(filters)) {
+      if (value) params.set(name, value);
+      else params.delete(name);
+    }
+    if (params.toString() !== search.toString()) setSearch(params, { replace: true, state });
+  }
+
+  const refreshing = loadedKey !== requestKey;
+  const pending = loading || refreshing;
+  const visibleBatches = refreshing ? (!hasFilters && initialBatch ? [initialBatch] : []) : batches;
+
+  return <section className="panel queue-reminder-history" aria-label={t("queue.reminderHistory")} aria-busy={busy || pending}>
     <h3>{t("queue.reminderHistory")}</h3>
-    {batches.map((batch, index) => <ReminderBatch key={batch.id} batch={batch} open={index === 0} busy={busy || loading} retry={retry} />)}
-    {loading && <p role="status">{t("common.loading")}</p>}
-    {failed && <p role="alert" className="inline-warning">{t("queue.reminderHistoryError")}</p>}
-    {!loading && !failed && batches.length === 0 && <p>{t("queue.reminderHistoryEmpty")}</p>}
-    {(nextBefore || failed) && <button type="button" className="secondary-button" disabled={busy || loading}
+    <HistoryFilters key={filterKey} filters={{ start_date, end_date, sender_id, outcome }} senders={senders}
+      busy={busy || pending} apply={applyFilters} />
+    {visibleBatches.map((batch, index) => <ReminderBatch key={batch.id} batch={batch} open={index === 0}
+      busy={busy || pending} retry={retry} />)}
+    {pending && <p role="status">{t("common.loading")}</p>}
+    {!pending && failed && <p role="alert" className="inline-warning">{t("queue.reminderHistoryError")}</p>}
+    {!pending && !failed && visibleBatches.length === 0 && <p>{t(hasFilters ? "queue.reminderHistoryNoMatches" : "queue.reminderHistoryEmpty")}</p>}
+    {!refreshing && (nextBefore || failed) && <button type="button" className="secondary-button" disabled={busy || pending}
       onClick={() => void load(nextBefore ?? undefined)}>{t(failed ? "common.refresh" : "queue.olderReminderBatches")}</button>}
   </section>;
 }

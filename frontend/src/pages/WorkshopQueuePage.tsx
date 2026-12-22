@@ -319,7 +319,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
     {failed && <p className="inline-warning" role="alert">{t(queue ? "queue.stale" : "queue.loadError")}</p>}
     {receiptError && <p className="inline-warning" role="alert">{receiptError}</p>}
     {reminderError && <p className="inline-warning" role="alert">{reminderError}</p>}
-    {reminderHistoryOpen && <PartReminderBatchResults key={historyVersion} initialBatch={reminderBatch}
+    {reminderHistoryOpen && <PartReminderBatchResults historyVersion={historyVersion} initialBatch={reminderBatch}
       busy={sendingReminders || loading || receiving} retry={(id) => void sendSelectedReminders({ retry_of: id })} />}
     {!queue && loading && <p className="loading-card" role="status">{t("common.loading")}</p>}
     {queue && <section className="panel workshop-queue" aria-busy={loading}>

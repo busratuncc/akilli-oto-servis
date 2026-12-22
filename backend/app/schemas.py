@@ -440,10 +440,13 @@ class PartReminderBatchCreate(BaseModel):
         return self
 
 
+PartReminderResultStatus = Literal["sent", "skipped", "failed"]
+
+
 class PartReminderBatchResult(PartReminderBatchTarget):
     vehicle_code: str | None = None
     vehicle_description: str | None = None
-    status: Literal["sent", "skipped", "failed"]
+    status: PartReminderResultStatus
     reason: str | None = None
 
 
@@ -456,9 +459,15 @@ class PartReminderBatchRead(BaseModel):
     results: list[PartReminderBatchResult]
 
 
+class PartReminderSender(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
 class PartReminderBatchHistory(BaseModel):
     batches: list[PartReminderBatchRead]
     next_before: uuid.UUID | None = None
+    senders: list[PartReminderSender]
 
 
 class PartNotificationStatus(BaseModel):

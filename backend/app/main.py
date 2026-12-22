@@ -15,7 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
-from sqlalchemy import String, and_, func, or_, select, text, update
+from sqlalchemy import JSON, String, and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased, load_only, selectinload
 from sqlalchemy.sql import ColumnElement
@@ -2312,12 +2312,25 @@ def part_reminder_batch_read(event: models.AuditEvent, has_retry: bool = False) 
 @app.get(f"{settings.api_prefix}/workshop-queue/part-reminder-batches", response_model=schemas.PartReminderBatchHistory)
 def list_part_reminder_batches(
     request: Request, response: Response, before: uuid.UUID | None = None, db: Session = Depends(get_db),
+    date_range: DateRange = Depends(read_date_range), sender_id: uuid.UUID | None = None,
+    outcome: schemas.PartReminderResultStatus | None = None,
 ):
     response.headers["Cache-Control"] = "private, no-store"
     owner_id = request.state.owner_id
     event = models.AuditEvent
     events = part_reminder_batch_events(owner_id)
-    query = events.add_columns(part_reminder_batch_has_retry(owner_id))
+    query = events.add_columns(part_reminder_batch_has_retry(owner_id)).where(*date_range.conditions(event.created_at))
+    if sender_id is not None:
+        query = query.where(event.actor_id == sender_id)
+    if outcome is not None:
+        # Inspect the stored result rows so batches recorded before the filters also match.
+        if db.get_bind().dialect.name == "sqlite":
+            results = func.json_each(event.event_data, "$.results").table_valued("value")
+            result_status = func.json_extract(results.c.value, "$.status")
+        else:
+            results = func.json_array_elements(event.event_data["results"]).table_valued("value")
+            result_status = results.c.value.cast(JSON)["status"].as_string()
+        query = query.where(select(1).select_from(results).where(result_status == outcome).exists())
     if before is not None:
         cursor = db.scalar(events.where(event.id == before))
         if cursor is None:
@@ -2331,7 +2344,26 @@ def list_part_reminder_batches(
     return schemas.PartReminderBatchHistory(
         batches=[part_reminder_batch_read(batch, has_retry) for batch, has_retry in rows[:page_size]],
         next_before=rows[page_size - 1][0].id if len(rows) > page_size else None,
+        senders=part_reminder_batch_senders(db, owner_id) if before is None else [],
     )
+
+
+def part_reminder_batch_senders(db: Session, owner_id: uuid.UUID) -> list[schemas.PartReminderSender]:
+    event, user = models.AuditEvent, models.User
+    actor_name = event.event_data["actor_name"].as_string()
+    # Keep the last recorded name available for former team members.
+    names = part_reminder_batch_events(owner_id).where(event.actor_id.is_not(None)).with_only_columns(
+        event.actor_id.label("actor_id"), actor_name.label("actor_name"),
+        func.row_number().over(partition_by=event.actor_id, order_by=(event.created_at.desc(), event.id.desc())).label("latest"),
+    ).subquery()
+    display_name = func.coalesce(user.full_name, names.c.actor_name)
+    return [
+        schemas.PartReminderSender(id=actor_id, name=name)
+        for actor_id, name in db.execute(
+            select(names.c.actor_id, display_name).outerjoin(user, user.id == names.c.actor_id)
+            .where(names.c.latest == 1).order_by(display_name, names.c.actor_id)
+        )
+    ]
 
 
 @app.post(f"{settings.api_prefix}/workshop-queue/part-reminder-batches", response_model=schemas.PartReminderBatchRead, status_code=201)
