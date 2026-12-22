@@ -160,6 +160,8 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
             {visibleRows.map(({ field, label, before, after, different }) => {
               const checked = selected.has(field);
               const fallback = field === "sort" ? t("queue.reminderSortNewest") : notSet;
+              const removesCondition = !after && field !== "sort";
+              const previewChange = checked ? (removesCondition ? "removed" : "updated") : undefined;
               return <tr key={field}
                   className={different ? "queue-reminder-comparison-difference" : undefined}>
                 <th scope="row">{t(label)}{different && <small>{t("queue.reminderComparisonChanged")}</small>}</th>
@@ -181,7 +183,10 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
                 </td>
                 <td>{before || fallback}</td>
                 <td>{after || fallback}</td>
-                <td className="queue-reminder-comparison-preview">{(checked ? after : before) || fallback}</td>
+                <td className="queue-reminder-comparison-preview" data-change={previewChange}>
+                  <span>{(checked ? after : before) || fallback}</span>
+                  {previewChange && <small>{t(`queue.reminderComparisonPreview.${previewChange}`)}</small>}
+                </td>
               </tr>;
             })}
             {visibleRows.length === 0 && <tr><td colSpan={5}>{t(emptyViewMessage)}</td></tr>}

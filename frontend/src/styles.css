@@ -1150,6 +1150,15 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
   background: color-mix(in srgb, var(--blue) 8%, var(--surface));
   font-weight: 700;
 }
+.queue-reminder-comparison-table .queue-reminder-comparison-preview[data-change="updated"] {
+  color: light-dark(#244ca5, #a8c8ff);
+  background: color-mix(in srgb, var(--blue) 20%, var(--surface));
+}
+.queue-reminder-comparison-table .queue-reminder-comparison-preview[data-change="removed"] {
+  color: light-dark(#9e2722, #ffb2ac);
+  background: color-mix(in srgb, #d04c47 16%, var(--surface));
+}
+.queue-reminder-comparison-preview small { display: block; margin-top: 3px; font-size: .9em; }
 .queue-reminder-comparison-table .queue-reminder-comparison-select { width: 46px; padding-inline: 4px; text-align: center; }
 .queue-reminder-comparison-select input { width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; accent-color: var(--orange); }
 .queue-reminder-comparison-select input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
