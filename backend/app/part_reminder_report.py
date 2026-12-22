@@ -9,7 +9,7 @@ from uuid import UUID
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.platypus import LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import KeepTogether, LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,16 @@ READ_STATES = {
     "not_sent": ("Hatırlatma gönderilmedi", "Reminder not sent"),
 }
 SUMMARY_TITLE = {"tr": "Gönderim özeti", "en": "Delivery summary"}
+FILTERS_TITLE = {"tr": "Uygulanan filtreler", "en": "Applied filters"}
+SORT_LABELS = {
+    "read_asc": ("Okunma süresi • En kısadan en uzuna", "Time to read • Shortest first"),
+    "read_desc": ("Okunma süresi • En uzundan en kısaya", "Time to read • Longest first"),
+    None: ("En yeni gönderimler", "Newest sends"),
+}
+DURATION_FILTER_LABELS = {
+    "shortest": ("En kısa okunma süresi", "Shortest time to read"),
+    "longest": ("En uzun okunma süresi", "Longest time to read"),
+}
 DELAY_UNITS = {
     "seconds": (1, "saniye", "second"),
     "minutes": (60, "dakika", "minute"),
@@ -155,6 +165,40 @@ def read_delay_range_summary(duration_range: ReadDelayRange, language: schemas.L
     if not limits:
         return None
     return ("Okunma süresi aralığı" if tr else "Time-to-read range", " · ".join(limits))
+
+
+def filter_summary(
+    date_range: DateRange, sender_name: str | None, technician_name: str | None,
+    outcome: schemas.PartReminderResultStatus | None, read_state: schemas.PartReminderReadFilter | None,
+    search: str, sort: schemas.PartReminderReadSort | None, read_duration: schemas.PartReminderDurationFilter | None,
+    duration_range: ReadDelayRange, language: schemas.Language,
+) -> list[tuple[str, str]]:
+    tr = language == "tr"
+    locale = 0 if tr else 1
+    values = []
+    date_labels = ("Başlangıç", "Bitiş") if tr else ("From", "Through")
+    dates = " · ".join(
+        f"{label} {display_date(day, language)}"
+        for label, day in zip(date_labels, (date_range.start_date, date_range.end_date)) if day is not None
+    )
+    if dates:
+        values.append(("Tarih aralığı" if tr else "Date range", dates))
+    if sender_name is not None:
+        values.append(("Gönderen" if tr else "Sender", sender_name))
+    if technician_name is not None:
+        values.append(("Usta" if tr else "Mechanic", technician_name))
+    if outcome is not None:
+        values.append(("Gönderim sonucu" if tr else "Delivery result", result_label(outcome, language)))
+    if read_state is not None:
+        values.append(("Okunma durumu" if tr else "Read status", SUMMARY_LABELS[read_state][locale]))
+    if read_duration is not None:
+        values.append(("Okunma süresi seçimi" if tr else "Time-to-read selection", DURATION_FILTER_LABELS[read_duration][locale]))
+    if search.strip():
+        values.append(("Arama" if tr else "Search", search.strip()))
+    values.append(("Sıralama" if tr else "Sort by", SORT_LABELS[sort][locale]))
+    if range_summary := read_delay_range_summary(duration_range, language):
+        values.append(range_summary)
+    return values
 
 
 @dataclass
@@ -351,8 +395,7 @@ def history_results(
 
 
 def render_pdf(
-    entries: list[ReportRow], workshop: str, date_range: DateRange, language: schemas.Language,
-    duration_range: ReadDelayRange,
+    entries: list[ReportRow], workshop: str, language: schemas.Language, filters: list[tuple[str, str]],
 ) -> bytes:
     prepare_fonts()
     tr = language == "tr"
@@ -377,13 +420,6 @@ def render_pdf(
         paragraph(title, heading),
         paragraph(f"{len(entries)} iş emri sonucu · İstanbul saati" if tr else f"{len(entries)} work-order results · Istanbul time", meta),
     ]
-    date_labels = ("Başlangıç", "Bitiş") if tr else ("From", "Through")
-    dates = " · ".join(
-        f"{label} {display_date(day, language)}"
-        for label, day in zip(date_labels, (date_range.start_date, date_range.end_date)) if day is not None
-    )
-    if dates:
-        story.append(paragraph(dates, meta))
     counts = Counter(entry.status for entry in entries)
     counts.update(entry.read_state for entry in entries)
     counts["read_late"] = sum(entry.read_late for entry in entries)
@@ -412,10 +448,16 @@ def render_pdf(
         ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
     ]))
     story.extend([Spacer(1, 8), paragraph(SUMMARY_TITLE[language], summary_heading)])
-    if range_summary := read_delay_range_summary(duration_range, language):
-        label, value = range_summary
-        story.append(paragraph(f"{label} · {value}", meta))
     story.extend([summary, Spacer(1, 12)])
+    filter_rows = [[paragraph(label, summary_body), paragraph(value, body)] for label, value in filters]
+    filter_table = Table(filter_rows, colWidths=[145, width - 145], hAlign="LEFT")
+    filter_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, -1), PALE),
+        ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+        ("LINEBELOW", (0, 0), (-1, -2), 0.35, BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]))
+    story.extend([KeepTogether([paragraph(FILTERS_TITLE[language], summary_heading), filter_table]), Spacer(1, 12)])
 
     if entries:
         table_rows = [[paragraph(label, header) for label in HEADERS[language]]]

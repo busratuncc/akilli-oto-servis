@@ -2717,6 +2717,27 @@ def list_part_reminder_batches(
     )
 
 
+def part_reminder_export_filters(
+    db: Session, owner_id: uuid.UUID, date_range: DateRange, sender_id: uuid.UUID | None,
+    technician_id: uuid.UUID | None, outcome: schemas.PartReminderResultStatus | None,
+    read_state: schemas.PartReminderReadFilter | None, search: str, sort: schemas.PartReminderReadSort | None,
+    read_duration: schemas.PartReminderDurationFilter | None, duration_range: part_reminder_report.ReadDelayRange,
+    language: schemas.Language,
+) -> list[tuple[str, str]]:
+    unknown = "Adı bulunamadı" if language == "tr" else "Name unavailable"
+    sender_name = None
+    if sender_id is not None:
+        sender_name = next((sender.name for sender in part_reminder_batch_senders(db, owner_id) if sender.id == sender_id), unknown)
+    technician_name = None
+    if technician_id is not None:
+        technician_name = next(
+            (technician.name for technician in part_reminder_batch_technicians(db, owner_id) if technician.id == technician_id), unknown,
+        )
+    return part_reminder_report.filter_summary(
+        date_range, sender_name, technician_name, outcome, read_state, search, sort, read_duration, duration_range, language,
+    )
+
+
 @app.get(f"{settings.api_prefix}/workshop-queue/part-reminder-batches/export.csv")
 def export_part_reminder_batches(
     request: Request, date_range: DateRange = Depends(read_date_range), sender_id: uuid.UUID | None = None,
@@ -2729,7 +2750,7 @@ def export_part_reminder_batches(
     duration_range: part_reminder_report.ReadDelayRange = Depends(read_part_reminder_duration_range),
 ) -> StreamingResponse:
     owner_id = request.state.owner_id
-    search = part_reminder_report.normalize_search(search)
+    search_term = part_reminder_report.normalize_search(search)
 
     def rows():
         output = io.StringIO(newline="")
@@ -2738,15 +2759,19 @@ def export_part_reminder_batches(
         counts: Counter[str] = Counter()
         durations = part_reminder_report.ReadDelayStats()
         with SessionLocal() as db:
+            filters = part_reminder_export_filters(
+                db, owner_id, date_range, sender_id, technician_id, outcome, read_state, search, sort,
+                read_duration, duration_range, language,
+            )
             query = filtered_part_reminder_batches(
-                db, owner_id, date_range, sender_id, outcome, search, technician_id, read_state, duration_range,
+                db, owner_id, date_range, sender_id, outcome, search_term, technician_id, read_state, duration_range,
             )
             query, _, seconds = part_reminder_duration_filter(
-                db, query, owner_id, search, technician_id, read_state, read_duration, duration_range,
+                db, query, owner_id, search_term, technician_id, read_state, read_duration, duration_range,
             )
             yield "\ufeff" + output.getvalue()
             for entries in part_reminder_export_rows(
-                db, query, owner_id, language, search, technician_id, read_state, seconds, sort, duration_range,
+                db, query, owner_id, language, search_term, technician_id, read_state, seconds, sort, duration_range,
             ):
                 output.seek(0)
                 output.truncate(0)
@@ -2768,8 +2793,9 @@ def export_part_reminder_batches(
         writer.writerow([part_reminder_report.SUMMARY_TITLE[language], "Adet" if language == "tr" else "Count", *empty_cells])
         for label, value in part_reminder_report.summary_values(counts, durations, language):
             writer.writerow([label, value, *empty_cells])
-        if range_summary := part_reminder_report.read_delay_range_summary(duration_range, language):
-            writer.writerow([*range_summary, *empty_cells])
+        writer.writerow([part_reminder_report.FILTERS_TITLE[language], "", *empty_cells])
+        for label, value in filters:
+            writer.writerow([label, csv_cell(value), *empty_cells])
         yield output.getvalue()
 
     return StreamingResponse(rows(), media_type="text/csv", headers={
@@ -2792,6 +2818,10 @@ def download_part_reminder_batches_pdf(
 ) -> Response:
     owner_id = request.state.owner_id
     workshop = workshop_name(db, owner_id)
+    filters = part_reminder_export_filters(
+        db, owner_id, date_range, sender_id, technician_id, outcome, read_state, search, sort,
+        read_duration, duration_range, language,
+    )
     search = part_reminder_report.normalize_search(search)
     query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome, search, technician_id, read_state, duration_range)
     query, _, seconds = part_reminder_duration_filter(
@@ -2806,7 +2836,7 @@ def download_part_reminder_batches_pdf(
     ]
     db.rollback()
     return pdf_response(
-        part_reminder_report.render_pdf(entries, workshop, date_range, language, duration_range), "toplu-hatirlatma-gecmisi",
+        part_reminder_report.render_pdf(entries, workshop, language, filters), "toplu-hatirlatma-gecmisi",
     )
 
 
