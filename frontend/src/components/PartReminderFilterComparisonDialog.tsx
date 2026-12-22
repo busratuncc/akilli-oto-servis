@@ -153,32 +153,38 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
               <th scope="col" className="queue-reminder-comparison-select">{t("queue.reminderComparisonSelect")}</th>
               <th scope="col">{t("queue.reminderComparisonCopy")}<small>{comparison.personal.name}</small></th>
               <th scope="col">{t("queue.reminderComparisonSource")}<small>{comparison.source.name}</small></th>
+              <th scope="col" className="queue-reminder-comparison-preview">{t("queue.reminderComparisonPreview")}</th>
             </tr>
           </thead>
           <tbody>
-            {visibleRows.map(({ field, label, before, after, different }) => <tr key={field}
-              className={different ? "queue-reminder-comparison-difference" : undefined}>
-              <th scope="row">{t(label)}{different && <small>{t("queue.reminderComparisonChanged")}</small>}</th>
-              <td className="queue-reminder-comparison-select">
-                {different && <input type="checkbox" aria-label={t("queue.reminderComparisonSelectField", { field: t(label) })}
-                  checked={selected.has(field)} disabled={selectionDisabled}
-                  onChange={(event) => {
-                    const checked = event.currentTarget.checked;
-                    if (!checked && view === "selected") selectedViewButton.current?.focus();
-                    if (checked && view === "unselected") unselectedViewButton.current?.focus();
-                    setSelected((current) => {
-                      const next = new Set(current);
-                      if (checked) next.add(field);
-                      else next.delete(field);
-                      return next;
-                    });
-                    setError("");
-                  }} />}
-              </td>
-              <td>{before || (field === "sort" ? t("queue.reminderSortNewest") : notSet)}</td>
-              <td>{after || (field === "sort" ? t("queue.reminderSortNewest") : notSet)}</td>
-            </tr>)}
-            {visibleRows.length === 0 && <tr><td colSpan={4}>{t(emptyViewMessage)}</td></tr>}
+            {visibleRows.map(({ field, label, before, after, different }) => {
+              const checked = selected.has(field);
+              const fallback = field === "sort" ? t("queue.reminderSortNewest") : notSet;
+              return <tr key={field}
+                  className={different ? "queue-reminder-comparison-difference" : undefined}>
+                <th scope="row">{t(label)}{different && <small>{t("queue.reminderComparisonChanged")}</small>}</th>
+                <td className="queue-reminder-comparison-select">
+                  {different && <input type="checkbox" aria-label={t("queue.reminderComparisonSelectField", { field: t(label) })}
+                    checked={checked} disabled={selectionDisabled}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      if (!checked && view === "selected") selectedViewButton.current?.focus();
+                      if (checked && view === "unselected") unselectedViewButton.current?.focus();
+                      setSelected((current) => {
+                        const next = new Set(current);
+                        if (checked) next.add(field);
+                        else next.delete(field);
+                        return next;
+                      });
+                      setError("");
+                    }} />}
+                </td>
+                <td>{before || fallback}</td>
+                <td>{after || fallback}</td>
+                <td className="queue-reminder-comparison-preview">{(checked ? after : before) || fallback}</td>
+              </tr>;
+            })}
+            {visibleRows.length === 0 && <tr><td colSpan={5}>{t(emptyViewMessage)}</td></tr>}
           </tbody>
         </table>
         {!hasDifferences && view === "all" && <p>{t("queue.reminderComparisonNoDifferences")}</p>}
