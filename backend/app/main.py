@@ -2806,6 +2806,25 @@ def delete_part_reminder_saved_filter(filter_id: uuid.UUID, request: Request, db
     db.commit()
 
 
+@app.put(PART_REMINDER_SAVED_FILTER_PATH + "/{filter_id}/default", status_code=204)
+def set_part_reminder_default_filter(
+    filter_id: uuid.UUID, payload: schemas.PartReminderSavedFilterDefault, request: Request, db: Session = Depends(get_db),
+):
+    user_id = request.state.user.id
+    owner_id = request.state.owner_id
+    # Serialize default changes even when two requests select different filters.
+    db.scalar(select(models.User.id).where(models.User.id == user_id).with_for_update())
+    model = models.PartReminderSavedFilter
+    scope = (model.user_id == user_id, model.owner_id == owner_id)
+    chosen = db.scalar(select(model).where(*scope, model.id == filter_id).with_for_update())
+    if chosen is None:
+        raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
+    if payload.is_default and not chosen.is_default:
+        db.execute(update(model).where(*scope, model.is_default.is_(True)).values(is_default=False))
+    chosen.is_default = payload.is_default
+    db.commit()
+
+
 def part_reminder_export_filters(
     db: Session, owner_id: uuid.UUID, date_range: DateRange, sender_id: uuid.UUID | None,
     technician_id: uuid.UUID | None, outcome: schemas.PartReminderResultStatus | None,

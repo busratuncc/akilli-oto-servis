@@ -268,8 +268,13 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
   function showReminderHistory(open: boolean) {
     setSearchParams((params) => {
       const next = new URLSearchParams(params);
-      if (open) next.set("reminderHistory", "1");
-      else next.delete("reminderHistory");
+      if (open) {
+        next.set("reminderHistory", "1");
+        next.set("reminderView", "default");
+      } else {
+        next.delete("reminderHistory");
+        next.delete("reminderView");
+      }
       return next;
     }, { replace: true, state });
   }

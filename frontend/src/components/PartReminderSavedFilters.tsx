@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Star, Trash2 } from "lucide-react";
 
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
@@ -12,12 +12,13 @@ export type SavedFilterEditor = {
   save: (name: string, filters: PartReminderHistoryFilters, units: PartReminderReportUnits) => void;
 };
 
-export function PartReminderSavedFilters({ filters, units, canSave, busy, apply, renderEditor }: {
+export function PartReminderSavedFilters({ filters, units, canSave, busy, apply, onDefaultChange, renderEditor }: {
   filters: PartReminderHistoryFilters;
   units: PartReminderReportUnits;
   canSave: boolean;
   busy: boolean;
   apply: (criteria: PartReminderSavedCriteria) => void;
+  onDefaultChange: (defaultFilter: PartReminderSavedFilter | null) => void;
   renderEditor: (filter: PartReminderSavedFilter, editor: SavedFilterEditor) => ReactNode;
 }) {
   const { t } = useI18n();
@@ -36,11 +37,19 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     const controller = new AbortController();
     const { signal } = controller;
     void api.partReminderSavedFilters(signal)
-      .then((rows) => { if (!signal.aborted) setSaved(rows); })
-      .catch(() => { if (!signal.aborted) setLoadFailed(true); })
+      .then((rows) => {
+        if (signal.aborted) return;
+        setSaved(rows);
+        onDefaultChange(rows.find((filter) => filter.is_default) ?? null);
+      })
+      .catch(() => {
+        if (signal.aborted) return;
+        setLoadFailed(true);
+        onDefaultChange(null);
+      })
       .finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [loadVersion]);
+  }, [loadVersion, onDefaultChange]);
 
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -63,6 +72,7 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
       const filter = await api.savePartReminderFilter(name.trim(), criteria, reportUnits, id);
       if (id) {
         setSaved((current) => current.map((item) => item.id === filter.id ? filter : item));
+        if (filter.is_default) onDefaultChange(filter);
         closeEditor();
         apply(filter.filters);
       } else {
@@ -76,15 +86,33 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     }
   }
 
-  async function remove(id: string) {
+  async function remove(filter: PartReminderSavedFilter) {
     setUpdating(true);
     setError("");
     try {
-      await api.deletePartReminderSavedFilter(id);
+      await api.deletePartReminderSavedFilter(filter.id);
       heading.current?.focus();
-      setSaved((current) => current.filter((filter) => filter.id !== id));
+      setSaved((current) => current.filter((item) => item.id !== filter.id));
+      if (filter.is_default) onDefaultChange(null);
     } catch {
       setError("queue.reminderDeleteFilterError");
+    } finally {
+      setUpdating(false);
+    }
+  }
+
+  async function toggleDefault(filter: PartReminderSavedFilter) {
+    const isDefault = !filter.is_default;
+    setUpdating(true);
+    setError("");
+    try {
+      await api.setPartReminderDefaultFilter(filter.id, isDefault);
+      setSaved((current) => current.map((item) => ({
+        ...item, is_default: item.id === filter.id ? isDefault : !isDefault && item.is_default,
+      })));
+      onDefaultChange(isDefault ? { ...filter, is_default: true } : null);
+    } catch {
+      setError("queue.reminderDefaultFilterError");
     } finally {
       setUpdating(false);
     }
@@ -104,13 +132,22 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     {saved.length > 0 && <ul>
       {saved.map((filter) => <li key={filter.id}>
         <button type="button" className="ghost-button" disabled={busy || updating || !!editing}
-          onClick={() => { setError(""); apply(filter.filters); }}>{filter.name}</button>
+          onClick={() => { setError(""); apply(filter.filters); }}>
+          <span>{filter.name}</span>
+          {filter.is_default && <span className="queue-reminder-default-label" aria-hidden="true">
+            {t("queue.reminderDefaultFilter")}
+          </span>}
+        </button>
+        <button type="button" className="ghost-button queue-reminder-default-toggle" disabled={busy || updating || !!editing}
+          aria-label={t("queue.reminderUseDefaultFilter", { name: filter.name })} aria-pressed={Boolean(filter.is_default)}
+          title={t(filter.is_default ? "queue.reminderUnsetDefaultFilter" : "queue.reminderSetDefaultFilter")}
+          onClick={() => void toggleDefault(filter)}><Star size={15} aria-hidden="true" /></button>
         <button type="button" className="ghost-button" disabled={busy || updating || !!editing}
           aria-label={t("queue.reminderEditSavedFilter", { name: filter.name })}
           onClick={() => { setError(""); setEditing(filter); }}><Pencil size={15} aria-hidden="true" /></button>
         <button type="button" className="ghost-button" disabled={busy || updating || !!editing}
           aria-label={t("queue.reminderDeleteSavedFilter", { name: filter.name })}
-          onClick={() => void remove(filter.id)}><Trash2 size={15} aria-hidden="true" /></button>
+          onClick={() => void remove(filter)}><Trash2 size={15} aria-hidden="true" /></button>
       </li>)}
     </ul>}
     {editing && renderEditor(editing, {

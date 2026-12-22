@@ -342,6 +342,10 @@ export const api = {
     }),
   deletePartReminderSavedFilter: (id: string) =>
     request<void>(`${PART_REMINDER_SAVED_FILTERS_PATH}/${id}`, { method: "DELETE" }),
+  setPartReminderDefaultFilter: (id: string, isDefault: boolean) =>
+    request<void>(`${PART_REMINDER_SAVED_FILTERS_PATH}/${id}/default`, {
+      method: "PUT", body: JSON.stringify({ is_default: isDefault }),
+    }),
   sendPartReminderBatch: (requestId: string, selection: { targets: PartReminderBatchTarget[] } | { retry_of: string }) =>
     request<PartReminderBatch>("/workshop-queue/part-reminder-batches", {
       method: "POST", body: JSON.stringify({ request_id: requestId, ...selection }),

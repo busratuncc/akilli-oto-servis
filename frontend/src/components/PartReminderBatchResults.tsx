@@ -4,7 +4,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { PartReminderBatch, PartReminderBatchHistory, PartReminderHistoryFilters, PartReminderReadUnit, PartReminderSavedCriteria, PartReminderSender, PartReminderSummary } from "../types";
+import type { PartReminderBatch, PartReminderBatchHistory, PartReminderHistoryFilters, PartReminderReadUnit, PartReminderSavedCriteria, PartReminderSavedFilter, PartReminderSender, PartReminderSummary } from "../types";
 import { formatDate, formatDateOnly, formatNumber, orderCode } from "../utils";
 import { PartReminderSavedFilters, type SavedFilterEditor } from "./PartReminderSavedFilters";
 import { PdfDownloadButton } from "./PdfDownloadButton";
@@ -49,6 +49,20 @@ const sortLabels = {
   read_asc: "queue.reminderSortReadAsc",
   read_desc: "queue.reminderSortReadDesc",
 } as const;
+
+function withHistoryFilters(search: URLSearchParams, filters: PartReminderHistoryFilters, bounds: ReadBounds) {
+  const params = new URLSearchParams(search);
+  for (const [name, value] of Object.entries({ ...filters, search: filters.search.trim() })) {
+    if (value) params.set(name, value);
+    else params.delete(name);
+  }
+  for (const [field, parameter] of readRangeFields) {
+    const { unit } = bounds[field];
+    if (filters[field] && unit !== "seconds") params.set(parameter, unit);
+    else params.delete(parameter);
+  }
+  return params;
+}
 
 function formatReadDelay(seconds: number, language: "tr" | "en") {
   const units = language === "tr" ? ["gün", "sa", "dk", "sn"] : ["d", "h", "min", "s"];
@@ -335,7 +349,14 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
 }) {
   const { language, t } = useI18n();
   const { state } = useLocation();
-  const [search, setSearch] = useSearchParams();
+  const [routeSearch, setSearch] = useSearchParams();
+  const [defaultFilter, setDefaultFilter] = useState<PartReminderSavedFilter | null | undefined>(undefined);
+  const view = routeSearch.get("reminderView");
+  const useDefault = view === "default" ||
+    (view !== "unfiltered" && !Object.keys(emptyFilters).some((key) => routeSearch.has(key)));
+  const awaitingDefault = useDefault && defaultFilter === undefined;
+  const defaultValues = useDefault && defaultFilter ? savedFilterValues(defaultFilter.filters) : null;
+  const search = defaultValues ? withHistoryFilters(routeSearch, defaultValues.filters, defaultValues.readBounds) : routeSearch;
   const start_date = search.get("start_date") ?? "";
   const end_date = search.get("end_date") ?? "";
   const sender_id = search.get("sender_id") ?? "";
@@ -424,9 +445,10 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   }, [filters, requestKey, hasFilters, initialBatch]);
 
   useEffect(() => {
+    if (awaitingDefault) return;
     void load();
     return () => activeRequest.current?.abort();
-  }, [load]);
+  }, [awaitingDefault, load]);
 
   useEffect(() => {
     if (busy || loading || failed || loadedKey !== requestKey || (!batches.length && !refreshInOrder)) return;
@@ -478,17 +500,13 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   }, [busy, loading, failed, loadedKey, requestKey, batches.length, refreshInOrder, filters]);
 
   function applyFilters(filters: PartReminderHistoryFilters, bounds = readBounds) {
-    const params = new URLSearchParams(search);
-    for (const [name, value] of Object.entries({ ...filters, search: filters.search.trim() })) {
-      if (value) params.set(name, value);
-      else params.delete(name);
+    const params = withHistoryFilters(routeSearch, filters, bounds);
+    if (!Object.keys(emptyFilters).some((key) => params.has(key)) && defaultFilter !== null) {
+      params.set("reminderView", "unfiltered");
+    } else {
+      params.delete("reminderView");
     }
-    for (const [field, parameter] of readRangeFields) {
-      const { unit } = bounds[field];
-      if (filters[field] !== "" && unit !== "seconds") params.set(parameter, unit);
-      else params.delete(parameter);
-    }
-    if (params.toString() !== search.toString()) setSearch(params, { replace: true, state });
+    if (params.toString() !== routeSearch.toString()) setSearch(params, { replace: true, state });
   }
 
   function applySavedFilter(criteria: PartReminderSavedCriteria) {
@@ -498,7 +516,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
   }
 
   const refreshing = loadedKey !== requestKey;
-  const pending = loading || refreshing;
+  const pending = awaitingDefault || loading || refreshing;
   const visibleBatches = refreshing ? (!hasFilters && initialBatch ? [initialBatch] : []) : batches;
 
   return <section className="panel queue-reminder-history" aria-label={t("queue.reminderHistory")} aria-busy={busy || pending}>
@@ -511,7 +529,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
         <PdfDownloadButton pdfPath={(locale) => api.partReminderHistoryPdfPath(filters, locale, reportUnits)} />
       </div>}
     </div>
-    <PartReminderSavedFilters filters={filters} units={reportUnits} busy={busy}
+    <PartReminderSavedFilters filters={filters} units={reportUnits} busy={busy} onDefaultChange={setDefaultFilter}
       canSave={hasFilters && !pending && !failed} apply={applySavedFilter}
       renderEditor={(filter, editor) => <HistoryFilters key={filter.id} {...savedFilterValues(filter.filters)}
         senders={senders} technicians={technicians} busy={editor.busy} editor={editor} />} />

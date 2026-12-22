@@ -59,7 +59,7 @@ def test_update_saved_reminder_filter_preserves_id_and_replaces_criteria(clients
     assert checked(owner.get(PATH)) == [second, first]
 
     updated = checked(owner.put(url, json=edited))
-    assert updated == {**edited, "id": first["id"]}
+    assert updated == {**edited, "id": first["id"], "is_default": False}
     assert checked(owner.put(url, json=edited)) == updated
     assert checked(owner.get(PATH)) == [second, updated]
 
@@ -77,3 +77,46 @@ def test_saved_reminder_filters_reject_invalid_names_and_criteria(clients):
     for name in (" ", "a" * 81):
         assert owner.post(PATH, json={"name": name, "filters": {"search": "ARAC-01"}}).status_code == 422
     assert checked(owner.get(PATH)) == []
+
+
+def test_default_reminder_filter_is_unique_personal_and_preserved_on_edit(clients):
+    owner, advisor = clients
+
+    def save(client, name, search):
+        return checked(client.post(PATH, json={"name": name, "filters": {"search": search}}), 201)
+
+    def choose(client, row, is_default=True):
+        return client.put(f"{PATH}/{row['id']}/default", json={"is_default": is_default})
+
+    def defaults(client):
+        return [row["id"] for row in checked(client.get(PATH)) if row["is_default"]]
+
+    first = save(owner, "İlk filtre", "ARAC-01")
+    second = save(owner, "İkinci filtre", "ARAC-02")
+    outsider = save(advisor, "Özel filtre", "ARAC-03")
+    assert defaults(owner) == []
+    assert choose(owner, first).status_code == 204
+    assert choose(owner, first).status_code == 204
+    assert choose(advisor, outsider).status_code == 204
+    assert choose(owner, outsider).status_code == 404
+    assert defaults(owner) == [first["id"]]
+
+    _, invite = create_invite(owner, "shop2@example.com", "advisor")
+    checked(advisor.post("/api/team/accept", json=invite))
+    assert defaults(advisor) == []
+    assert choose(advisor, first).status_code == 404
+    assert choose(advisor, outsider).status_code == 404
+    personal = save(advisor, "Atölye filtrem", "ARAC-04")
+    assert choose(advisor, personal).status_code == 204
+    assert choose(owner, second).status_code == 204
+    assert choose(owner, first, False).status_code == 204
+    assert defaults(owner) == [second["id"]]
+    assert defaults(advisor) == [personal["id"]]
+
+    edited = checked(owner.put(f"{PATH}/{second['id']}", json={"name": "Yeni ad", "filters": {"search": "ARAC-05"}}))
+    assert edited["is_default"]
+    assert choose(owner, second, False).status_code == 204
+    assert defaults(owner) == []
+    assert choose(owner, first).status_code == 204
+    assert owner.delete(f"{PATH}/{first['id']}").status_code == 204
+    assert defaults(owner) == []
