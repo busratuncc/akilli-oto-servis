@@ -341,7 +341,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     pdf_url = f"{history_url}/export.pdf"
     empty_summary = {
         "sent": 0, "skipped": 0, "failed": 0, "read": 0, "unread": 0, "read_late": 0,
-        "average_read_delay_seconds": None,
+        "average_read_delay_seconds": None, "shortest_read_delay_seconds": None, "longest_read_delay_seconds": None,
     }
     mixed_summary = {**empty_summary, "sent": 1, "skipped": 2, "failed": 1, "read": 1, "unread": 1}
     assert checked(colleague.get(history_url)) == {
@@ -494,6 +494,8 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         ["Okunmadı", "1", *empty_summary_cells],
         ["1 saatten geç okunanlar", "0", *empty_summary_cells],
         ["Ortalama okunma süresi", "—", *empty_summary_cells],
+        ["En kısa okunma süresi", "—", *empty_summary_cells],
+        ["En uzun okunma süresi", "—", *empty_summary_cells],
     ]
 
     day = date(2026, 6, 10)
@@ -544,6 +546,8 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         ["Unread", "1", *empty_summary_cells],
         ["Read after more than 1 hour", "0", *empty_summary_cells],
         ["Average time to read", "—", *empty_summary_cells],
+        ["Shortest time to read", "—", *empty_summary_cells],
+        ["Longest time to read", "—", *empty_summary_cells],
     ]
     assert owner.get(export_url, params={**export_filters, "end_date": day - timedelta(days=1)}).status_code == 422
     report = " ".join(" ".join(pdf_pages(
@@ -584,7 +588,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     csv_find = owner.get(export_url, params=search_filters)
     detail, totals = csv_find.content.decode("utf-8-sig").split("\r\n\r\n", 1)
     assert [row["İş emri"] for row in DictReader(StringIO(detail))] == [read_code]
-    assert [row[1] for row in list(csv_reader(StringIO(totals)))[1:]] == ["0", "1", "0", "1", "0", "0", "—"]
+    assert [row[1] for row in list(csv_reader(StringIO(totals)))[1:]] == ["0", "1", "0", "1", "0", "0", "—", "—", "—"]
     pdf_find = " ".join(" ".join(pdf_pages(
         owner.get(pdf_url, params={**search_filters, "search": "BuLk-ReAd"}), "toplu-hatirlatma-gecmisi",
     )).split())
@@ -624,6 +628,8 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         assert totals["Okunmadı"] == ("1" if status == "Okunmadı" else "0")
         assert totals["1 saatten geç okunanlar"] == "0"
         assert totals["Ortalama okunma süresi"] == "—"
+        assert totals["En kısa okunma süresi"] == "—"
+        assert totals["En uzun okunma süresi"] == "—"
         report = " ".join(" ".join(pdf_pages(owner.get(pdf_url, params=args), "toplu-hatirlatma-gecmisi")).split())
         assert order_code in report and f"{status} 1" in report
         assert (sent_code if order_code == read_code else read_code) not in report
@@ -666,6 +672,8 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         assert page["summary"]["read"] == int(matches)
         assert page["summary"]["read_late"] == int(matches)
         assert page["summary"]["average_read_delay_seconds"] == (3600 if matches else None)
+        assert page["summary"]["shortest_read_delay_seconds"] == (3600 if matches else None)
+        assert page["summary"]["longest_read_delay_seconds"] == (3600 if matches else None)
         assert filtered()["summary"]["read_late"] == int(matches)
     delay = timedelta(days=2, hours=3, minutes=4, seconds=17)
     with main.SessionLocal() as db:
@@ -681,6 +689,7 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert [item["results"] for item in late_page["batches"]] == [[read_after_retry]]
     late_summary = {
         **empty_summary, "sent": 1, "read": 1, "read_late": 1, "average_read_delay_seconds": int(delay.total_seconds()),
+        "shortest_read_delay_seconds": int(delay.total_seconds()), "longest_read_delay_seconds": int(delay.total_seconds()),
     }
     assert late_page["summary"] == late_summary
     assert filtered(read_state="read")["summary"] == {**late_summary, "skipped": 11, "read": 12}
@@ -689,9 +698,11 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert not filtered(**late_filters, technician_id=technician["id"])["batches"]
     assert filtered(**late_filters, technician_id=replacement["id"])["batches"] == late_page["batches"]
     assert not filtered(**late_filters, outcome="skipped")["batches"]
-    for language, column, expected, late_label, average_label in (
-        ("tr", "Okunma süresi", "2 gün 3 sa 4 dk 17 sn", "1 saatten geç okunanlar", "Ortalama okunma süresi"),
-        ("en", "Time to read", "2 d 3 h 4 min 17 s", "Read after more than 1 hour", "Average time to read"),
+    for language, column, expected, late_label, duration_labels in (
+        ("tr", "Okunma süresi", "2 gün 3 sa 4 dk 17 sn", "1 saatten geç okunanlar",
+         ("Ortalama okunma süresi", "En kısa okunma süresi", "En uzun okunma süresi")),
+        ("en", "Time to read", "2 d 3 h 4 min 17 s", "Read after more than 1 hour",
+         ("Average time to read", "Shortest time to read", "Longest time to read")),
     ):
         filters = {**late_filters, "language": language}
         detail, totals = owner.get(export_url, params=filters).content.decode("utf-8-sig").split("\r\n\r\n", 1)
@@ -699,17 +710,17 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
         assert list(row.values())[2] == retry_code
         assert row[column] == expected
         totals_rows = list(csv_reader(StringIO(totals)))[1:]
-        assert [row[1] for row in totals_rows] == ["1", "0", "0", "1", "0", "1", expected]
-        assert totals_rows[-2][:2] == [late_label, "1"]
-        assert totals_rows[-1][:2] == [average_label, expected]
+        assert [row[1] for row in totals_rows[:-3]] == ["1", "0", "0", "1", "0", "1"]
+        assert totals_rows[-4][:2] == [late_label, "1"]
+        assert [row[:2] for row in totals_rows[-3:]] == [[label, expected] for label in duration_labels]
         report = " ".join(" ".join(pdf_pages(owner.get(pdf_url, params=filters), "toplu-hatirlatma-gecmisi")).split())
         assert column in report and expected in report and retry_code in report
         assert f"{late_label} 1" in report
-        assert f"{average_label} {expected}" in report
+        assert all(f"{label} {expected}" in report for label in duration_labels)
         assert sent_code not in report and read_code not in report
     detail, totals = owner.get(export_url).content.decode("utf-8-sig").split("\r\n\r\n", 1)
     assert len(list(DictReader(StringIO(detail)))) > 10
-    assert list(csv_reader(StringIO(totals)))[-2][:2] == ["1 saatten geç okunanlar", "1"]
+    assert list(csv_reader(StringIO(totals)))[-4][:2] == ["1 saatten geç okunanlar", "1"]
     # Older batches have no recipient on their row. The matching send event supplies it.
     with main.SessionLocal() as db:
         event = db.get(models.AuditEvent, UUID(retried["id"]))
@@ -736,12 +747,13 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     assert empty_export.status_code == 200
     details, summary = empty_export.content.decode("utf-8-sig").split("\r\n\r\n", 1)
     assert list(DictReader(StringIO(details))) == []
-    assert [row[1] for row in list(csv_reader(StringIO(summary)))[1:]] == ["0", "0", "0", "0", "0", "0", "—"]
+    assert [row[1] for row in list(csv_reader(StringIO(summary)))[1:]] == ["0", "0", "0", "0", "0", "0", "—", "—", "—"]
     empty_pdf = "\n".join(pdf_pages(colleague.get(pdf_url, params=export_filters), "toplu-hatirlatma-gecmisi"))
     assert "Bu filtrelere uyan toplu hatırlatma yok." in empty_pdf
     assert all(value in " ".join(empty_pdf.split()) for value in (
         "Gönderilen 0", "Atlanan 0", "Gönderimi doğrulanamayan 0", "Okundu 0", "Okunmadı 0",
         "1 saatten geç okunanlar 0", "Ortalama okunma süresi —",
+        "En kısa okunma süresi —", "En uzun okunma süresi —",
     ))
     assert all(code not in empty_pdf for code in matching_orders)
     assert checked(colleague.get(history_url, params={"search": "BULK-READ"}))["summary"] == empty_summary
@@ -756,14 +768,25 @@ def test_bulk_part_reminder_history_persists_skips_and_retry_attempts(clients, m
     page = filtered()
     assert page["next_before"] and batch["id"] not in {item["id"] for item in page["batches"]}
     assert page["summary"]["average_read_delay_seconds"] == 91928
+    assert page["summary"]["shortest_read_delay_seconds"] == 0
+    assert page["summary"]["longest_read_delay_seconds"] == int(delay.total_seconds())
     zero_filters = {"search": sent_code, "end_date": oldest_day}
-    assert filtered(**zero_filters)["summary"]["average_read_delay_seconds"] == 0
-    assert filtered(search=read_code)["summary"]["average_read_delay_seconds"] is None
-    for params, expected in (({}, "1 gün 1 sa 32 dk 8 sn"), (zero_filters, "0 sn")):
+    zero_summary = filtered(**zero_filters)["summary"]
+    without_delay = filtered(search=read_code)["summary"]
+    for key in ("average_read_delay_seconds", "shortest_read_delay_seconds", "longest_read_delay_seconds"):
+        assert zero_summary[key] == 0
+        assert without_delay[key] is None
+    for params, average, shortest, longest in (
+        ({}, "1 gün 1 sa 32 dk 8 sn", "0 sn", "2 gün 3 sa 4 dk 17 sn"),
+        (zero_filters, "0 sn", "0 sn", "0 sn"),
+    ):
+        expected = [
+            ["Ortalama okunma süresi", average], ["En kısa okunma süresi", shortest], ["En uzun okunma süresi", longest],
+        ]
         _, totals = owner.get(export_url, params=params).content.decode("utf-8-sig").split("\r\n\r\n", 1)
-        assert list(csv_reader(StringIO(totals)))[-1][:2] == ["Ortalama okunma süresi", expected]
+        assert [row[:2] for row in list(csv_reader(StringIO(totals)))[-3:]] == expected
         report = " ".join(" ".join(pdf_pages(owner.get(pdf_url, params=params), "toplu-hatirlatma-gecmisi")).split())
-        assert f"Ortalama okunma süresi {expected}" in report
+        assert all(f"{label} {value}" in report for label, value in expected)
 
 
 def test_bulk_part_reminder_pdf_includes_all_pages_with_repeated_headers(clients):
@@ -802,6 +825,7 @@ def test_bulk_part_reminder_pdf_includes_all_pages_with_repeated_headers(clients
     assert all(value in " ".join(pages[0].split()) for value in (
         "Gönderim özeti", "Gönderilen 0", "Atlanan 60", "Gönderimi doğrulanamayan 0", "Okundu 0", "Okunmadı 0",
         "1 saatten geç okunanlar 0", "Ortalama okunma süresi —",
+        "En kısa okunma süresi —", "En uzun okunma süresi —",
     ))
     assert "Ayşe Gül Öztürk & Çağrı Şahin" in report
     assert "Sorumlu ustanın aktif bildirim hesabı yok." in report

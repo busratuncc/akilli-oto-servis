@@ -21,6 +21,11 @@ const summaryLabels = {
   unread: "queue.reminderRead.unread",
   read_late: "queue.reminderReadLate",
 } as const;
+const durationMetrics = [
+  ["average_read_delay_seconds", "queue.reminderAverageReadDelay"],
+  ["shortest_read_delay_seconds", "queue.reminderShortestReadDelay"],
+  ["longest_read_delay_seconds", "queue.reminderLongestReadDelay"],
+] as const;
 
 function formatReadDelay(seconds: number, language: "tr" | "en") {
   const units = language === "tr" ? ["gün", "sa", "dk", "sn"] : ["d", "h", "min", "s"];
@@ -309,12 +314,15 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
           <span>{t(summaryLabels[status])}</span>
           <strong>{refreshing ? "—" : formatNumber(summary[status], language)}</strong>
         </button>)}
-        <div className="queue-reminder-summary-metric">
-          <span>{t("queue.reminderAverageReadDelay")}</span>
-          <strong>{refreshing || summary.average_read_delay_seconds == null
-            ? "—"
-            : formatReadDelay(summary.average_read_delay_seconds, language)}</strong>
-        </div>
+      </div>
+      <div className="queue-reminder-summary-cards queue-reminder-duration-metrics">
+        {durationMetrics.map(([key, label]) => {
+          const seconds = summary[key];
+          return <div key={key} className="queue-reminder-summary-metric">
+            <span>{t(label)}</span>
+            <strong>{refreshing || seconds == null ? "—" : formatReadDelay(seconds, language)}</strong>
+          </div>;
+        })}
       </div>
     </section>}
     {visibleBatches.map((batch, index) => <ReminderBatch key={batch.id} batch={batch} open={index === 0}

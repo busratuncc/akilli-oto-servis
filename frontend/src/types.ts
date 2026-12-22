@@ -167,6 +167,8 @@ export type PartReminderResultStatus = "sent" | "skipped" | "failed";
 export type PartReminderReadState = "read" | "unread" | "unavailable" | "reader_unknown" | "other_reader" | "not_sent";
 export type PartReminderSummary = Record<PartReminderResultStatus | "read" | "unread" | "read_late", number> & {
   average_read_delay_seconds: number | null;
+  shortest_read_delay_seconds: number | null;
+  longest_read_delay_seconds: number | null;
 };
 
 export type PartReminderBatchResult = PartReminderBatchTarget & {

@@ -1,5 +1,6 @@
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from datetime import timedelta
 from io import BytesIO
 from typing import NamedTuple
@@ -36,7 +37,10 @@ READ_STATES = {
     "not_sent": ("Hatırlatma gönderilmedi", "Reminder not sent"),
 }
 SUMMARY_TITLE = {"tr": "Gönderim özeti", "en": "Delivery summary"}
-AVERAGE_DELAY_LABEL = {"tr": "Ortalama okunma süresi", "en": "Average time to read"}
+DURATION_LABELS = {
+    "tr": ("Ortalama okunma süresi", "En kısa okunma süresi", "En uzun okunma süresi"),
+    "en": ("Average time to read", "Shortest time to read", "Longest time to read"),
+}
 SUMMARY_LABELS = {
     "sent": ("Gönderilen", "Sent"),
     "skipped": ("Atlanan", "Skipped"),
@@ -97,19 +101,41 @@ def format_read_delay(seconds: int | None, language: schemas.Language) -> str:
     return " ".join(parts) if parts else f"0 {units[-1]}"
 
 
-def average_read_delay(total_seconds: int, count: int) -> int | None:
-    return total_seconds // count if count else None
+@dataclass
+class ReadDelayStats:
+    total: int = 0
+    count: int = 0
+    shortest: int | None = None
+    longest: int | None = None
+
+    @property
+    def average(self) -> int | None:
+        return self.total // self.count if self.count else None
+
+    def add_group(self, total: int, count: int, shortest: int | None, longest: int | None) -> None:
+        if shortest is None or longest is None:
+            return
+        self.total += total
+        self.count += count
+        self.shortest = shortest if self.shortest is None else min(self.shortest, shortest)
+        self.longest = longest if self.longest is None else max(self.longest, longest)
+
+    def add(self, seconds: int | None) -> None:
+        if seconds is not None:
+            self.add_group(seconds, 1, seconds, seconds)
 
 
 def summary_values(
-    counts: Mapping[str, int], duration_total: int, duration_count: int, language: schemas.Language,
+    counts: Mapping[str, int], durations: ReadDelayStats, language: schemas.Language,
 ) -> list[tuple[str, int | str]]:
     locale = 0 if language == "tr" else 1
-    average = average_read_delay(duration_total, duration_count)
     values: list[tuple[str, int | str]] = [
         (labels[locale], counts.get(status, 0)) for status, labels in SUMMARY_LABELS.items()
     ]
-    values.append((AVERAGE_DELAY_LABEL[language], format_read_delay(average, language) or "—"))
+    values.extend(
+        (label, format_read_delay(seconds, language) or "—")
+        for label, seconds in zip(DURATION_LABELS[language], (durations.average, durations.shortest, durations.longest))
+    )
     return values
 
 
@@ -274,18 +300,26 @@ def render_pdf(
     counts = Counter(entry.status for entry in entries)
     counts.update(entry.read_state for entry in entries)
     counts["read_late"] = sum(entry.read_late for entry in entries)
-    durations = [entry.read_delay_seconds for entry in entries if entry.read_delay_seconds is not None]
-    short_column = (width - 164 - 148 - 150 - 83 - 80) / 2
+    durations = ReadDelayStats()
+    for entry in entries:
+        durations.add(entry.read_delay_seconds)
+    summary_cells = [paragraph(f"{label} {value}", summary_body) for label, value in summary_values(counts, durations, language)]
+    count_cells, duration_cells = summary_cells[:len(SUMMARY_LABELS)], summary_cells[len(SUMMARY_LABELS):]
+    narrow_column = (width - 172 - 158) / 4
     summary = Table(
-        [[paragraph(f"{label} {value}", summary_body) for label, value in summary_values(
-            counts, sum(durations), len(durations), language,
-        )]],
-        colWidths=[83, short_column, 164, short_column, 80, 148, 150], hAlign="LEFT",
+        [count_cells, [duration_cells[0], "", duration_cells[1], "", duration_cells[2], ""]],
+        colWidths=[narrow_column, narrow_column, 172, narrow_column, narrow_column, 158], hAlign="LEFT",
     )
     summary.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), PALE),
         ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
         ("LINEAFTER", (0, 0), (-2, 0), 0.5, BORDER),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.5, BORDER),
+        ("SPAN", (0, 1), (1, 1)),
+        ("SPAN", (2, 1), (3, 1)),
+        ("SPAN", (4, 1), (5, 1)),
+        ("LINEAFTER", (1, 1), (1, 1), 0.5, BORDER),
+        ("LINEAFTER", (3, 1), (3, 1), 0.5, BORDER),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 8),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 8),

@@ -2487,24 +2487,30 @@ def part_reminder_history_summary(
         literal(None).cast(BigInteger) if read_state == "unread"
         else part_reminder_read_delay(db, batches.c.id, results.c.value, owner_id)
     )
-    totals = select(result_status, read_status, func.count(), func.sum(duration), func.count(duration)).select_from(
+    matching_results = select(
+        result_status.label("status"), read_status.label("read_status"), duration.label("duration"),
+    ).select_from(
         batches.join(results, true()),
-    ).group_by(text("1, 2"))
-    totals = totals.where(*part_reminder_result_filters(
+    ).where(*part_reminder_result_filters(
         db, batches.c.id, results.c.value, owner_id, search, technician_id, read_state,
-    ))
+    )).subquery()
+    duration = matching_results.c.duration
+    totals = select(
+        matching_results.c.status, matching_results.c.read_status, func.count(), func.sum(duration),
+        func.count(duration), func.min(duration), func.max(duration),
+    ).group_by(matching_results.c.status, matching_results.c.read_status)
     counts: Counter[str] = Counter()
-    duration_total = duration_count = 0
-    for status, read, count, total, timed_count in db.execute(totals):
+    durations = part_reminder_report.ReadDelayStats()
+    for status, read, count, total, timed_count, shortest, longest in db.execute(totals):
         counts[status] += count
         if read:
             counts[read] += count
         if read == "read_late":
             counts["read"] += count
-        duration_total += int(total or 0)
-        duration_count += timed_count
+        durations.add_group(int(total or 0), timed_count, shortest, longest)
     return schemas.PartReminderSummary(
-        **counts, average_read_delay_seconds=part_reminder_report.average_read_delay(duration_total, duration_count),
+        **counts, average_read_delay_seconds=durations.average,
+        shortest_read_delay_seconds=durations.shortest, longest_read_delay_seconds=durations.longest,
     )
 
 
@@ -2560,7 +2566,7 @@ def export_part_reminder_batches(
         writer = csv.writer(output)
         writer.writerow(part_reminder_report.HEADERS[language])
         counts: Counter[str] = Counter()
-        duration_total = duration_count = 0
+        durations = part_reminder_report.ReadDelayStats()
         with SessionLocal() as db:
             query = filtered_part_reminder_batches(db, owner_id, date_range, sender_id, outcome, search, technician_id, read_state)
             batches = db.scalars(query.execution_options(yield_per=100))
@@ -2574,9 +2580,7 @@ def export_part_reminder_batches(
                     counts[entry.status] += 1
                     counts[entry.read_state] += 1
                     counts["read_late"] += entry.read_late
-                    if entry.read_delay_seconds is not None:
-                        duration_total += entry.read_delay_seconds
-                        duration_count += 1
+                    durations.add(entry.read_delay_seconds)
                     writer.writerow([
                         csv_cell(entry.actor), entry.sent_at, entry.order_code, part_reminder_report.result_label(entry.status, language),
                         csv_cell(entry.reason), csv_cell(entry.technician), part_reminder_report.read_state_label(entry.read_state, language),
@@ -2588,7 +2592,7 @@ def export_part_reminder_batches(
         writer.writerow([])
         empty_cells = [""] * (len(part_reminder_report.HEADERS[language]) - 2)
         writer.writerow([part_reminder_report.SUMMARY_TITLE[language], "Adet" if language == "tr" else "Count", *empty_cells])
-        for label, value in part_reminder_report.summary_values(counts, duration_total, duration_count, language):
+        for label, value in part_reminder_report.summary_values(counts, durations, language):
             writer.writerow([label, value, *empty_cells])
         yield output.getvalue()
 

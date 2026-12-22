@@ -323,6 +323,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-history > button, .queue-reminder-result-content > button { justify-self: start; }
 .queue-reminder-summary-panel h4 { margin: 0 0 8px; }
 .queue-reminder-summary-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; }
+.queue-reminder-duration-metrics { margin-top: 8px; }
 .queue-reminder-summary-cards :is(button, .queue-reminder-summary-metric) { display: grid; align-content: space-between; gap: 3px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: inherit; text-align: start; }
 .queue-reminder-summary-cards button:hover:not(:disabled), .queue-reminder-summary-cards button[aria-pressed="true"] { border-color: var(--orange); }
 .queue-reminder-summary-cards button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--orange); }
