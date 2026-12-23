@@ -3307,15 +3307,25 @@ def list_work_order_reserved_parts(
     return stock_allocation.list_for_work_order(db, work_order_id, owner_id)
 
 
+def read_reason_recorded_date_range(
+    recorded_start_date: date | None = None, recorded_end_date: date | None = None,
+) -> DateRange:
+    return read_date_range(recorded_start_date, recorded_end_date)
+
+
 @app.get(f"{settings.api_prefix}/quality/repeat-repairs", response_model=schemas.RepeatRepairQualityPage)
 def list_repeat_repair_quality(
     request: Request, response: Response, date_range: DateRange = Depends(read_date_range),
+    recorded_dates: DateRange = Depends(read_reason_recorded_date_range),
     vehicle_id: uuid.UUID | None = None, reason: str = Query(default="", max_length=repeat_faults.REASON_SEARCH_LIMIT),
     reviewer_id: uuid.UUID | None = None, offset: int = Query(default=0, ge=0),
     limit: int = Query(default=25, ge=1, le=100), db: Session = Depends(get_db),
 ) -> schemas.RepeatRepairQualityPage:
     response.headers["Cache-Control"] = "private, no-store"
-    return repeat_faults.quality_page(db, request.state.owner_id, offset, limit, date_range, vehicle_id, reason.strip(), reviewer_id)
+    return repeat_faults.quality_page(
+        db, request.state.owner_id, offset, limit, date_range, vehicle_id, reason.strip(), reviewer_id,
+        recorded_dates=recorded_dates,
+    )
 
 
 @app.get(f"{settings.api_prefix}/quality/repeat-repairs/reviewers", response_model=list[schemas.RepeatRepairQualityReviewer])
@@ -3327,6 +3337,7 @@ def list_repeat_repair_quality_reviewers(request: Request, response: Response, d
 @app.get(f"{settings.api_prefix}/quality/repeat-repairs/export.{{file_type}}")
 def export_repeat_repair_quality(
     request: Request, file_type: Literal["pdf", "csv"], date_range: DateRange = Depends(read_date_range),
+    recorded_dates: DateRange = Depends(read_reason_recorded_date_range),
     vehicle_id: uuid.UUID | None = None, reason: str = Query(default="", max_length=repeat_faults.REASON_SEARCH_LIMIT),
     reviewer_id: uuid.UUID | None = None, language: schemas.Language = "tr", db: Session = Depends(get_db),
 ) -> Response:
@@ -3346,16 +3357,22 @@ def export_repeat_repair_quality(
     if reviewer_id is not None:
         reviewers = repeat_faults.quality_reviewers(db, owner_id, reviewer_id)
         selected_reviewer = reviewers[0].name if reviewers else quality_report.label("unknown_reviewer", language)
-    data = repeat_faults.quality_export(db, owner_id, date_range, vehicle_id, reason, reviewer_id)
+    data = repeat_faults.quality_export(
+        db, owner_id, date_range, vehicle_id, reason, reviewer_id, recorded_dates=recorded_dates,
+    )
     workshop = workshop_name(db, owner_id) if file_type == "pdf" else None
     db.rollback()
     filename = "kalite-takibi"
     if workshop is not None:
         return pdf_response(quality_report.render_pdf(
-            data, date_range, vehicle_description, workshop, language, reason=reason, selected_reviewer=selected_reviewer,
+            data, date_range, vehicle_description, workshop, language,
+            reason=reason, selected_reviewer=selected_reviewer, recorded_dates=recorded_dates,
         ), filename)
     return Response(
-        quality_report.render_csv(data, date_range, vehicle_description, language, reason=reason, selected_reviewer=selected_reviewer),
+        quality_report.render_csv(
+            data, date_range, vehicle_description, language,
+            reason=reason, selected_reviewer=selected_reviewer, recorded_dates=recorded_dates,
+        ),
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}.csv"', "Cache-Control": "private, no-store"},
     )

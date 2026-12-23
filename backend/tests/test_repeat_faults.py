@@ -362,6 +362,75 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
         assert owner.get(path, params={"reason": "x" * 201}).status_code == 422
 
 
+def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads(clients):
+    owner, _ = clients
+    vehicle = create_vehicle(owner, "QA-RECORDED-DATE")
+    other = create_vehicle(owner, "QA-OTHER-RETURN-DATE")
+    returned_at = datetime(2026, 10, 11, 10, tzinfo=timezone.utc)
+    start = datetime(2026, 10, 13, 21, tzinfo=timezone.utc)
+    end = start + timedelta(days=1)
+
+    def visit(car, returned, recorded, duration, reason):
+        previous = create_order(owner, car, "P0300", status="completed")
+        completed = returned - timedelta(days=duration)
+        set_times(previous, completed - timedelta(days=1), completed)
+        current = create_order(owner, car, "P0300")
+        set_times(current, returned)
+        checked(owner.put(f"/api/work-orders/{current['id']}/repeat-fault", json={
+            "previous_order_id": previous["id"], "decision": "confirmed", "version": None, "repeat_reason": reason,
+        }))
+        visit_id = current["id"]
+        with main.SessionLocal.begin() as db:
+            db.get(models.RepeatFaultReview, UUID(visit_id)).reviewed_at = recorded
+        return visit_id
+
+    before = visit(vehicle, returned_at, start - timedelta(seconds=1), 1, "Kayıt önceki gün.")
+    opening = visit(vehicle, returned_at + timedelta(hours=1), start, 2, "İlk dahil kayıt.")
+    closing = visit(vehicle, returned_at + timedelta(hours=2), end - timedelta(seconds=1), 4, "Son dahil kayıt.")
+    after = visit(vehicle, returned_at + timedelta(hours=3), end, 8, "Kayıt ertesi gün.")
+    missing = visit(vehicle, returned_at + timedelta(hours=4), start, 5, None)
+    other_return = visit(other, returned_at + timedelta(days=1), start, 9, "Dönüş tarihi farklı.")
+
+    path = "/api/quality/repeat-repairs"
+    recorded_dates = {"recorded_start_date": "2026-10-14", "recorded_end_date": "2026-10-14"}
+    return_dates = {"start_date": "2026-10-11", "end_date": "2026-10-11"}
+
+    def ids(**filters):
+        return [row["work_order_id"] for row in checked(owner.get(path, params=filters))["rows"]]
+
+    assert ids(**recorded_dates) == [other_return, closing, opening]
+    assert ids(recorded_start_date=recorded_dates["recorded_start_date"]) == [other_return, after, closing, opening]
+    assert ids(recorded_end_date=recorded_dates["recorded_end_date"]) == [other_return, closing, opening, before]
+    assert ids(**return_dates) == [missing, after, closing, opening, before]
+
+    filters = {**recorded_dates, **return_dates, "limit": 1}
+    listing = checked(owner.get(path, params=filters))
+    assert [row["work_order_id"] for row in listing["rows"]] == [closing]
+    assert listing["has_more"]
+    assert listing["summary"] == {"vehicle_count": 1, "average_days_to_return": 3, "measured_returns": 2}
+
+    csv_response = owner.get(f"{path}/export.csv", params=filters)
+    assert csv_response.status_code == 200
+    rows = list(csv.reader(StringIO(csv_response.content.decode("utf-8-sig"))))
+    assert [row[2] for row in rows[1:3]] == [f"SE-{id_[:6].upper()}" for id_ in (closing, opening)]
+    assert [row[-1] for row in rows[1:3]] == ["Son dahil kayıt.", "İlk dahil kayıt."]
+    assert rows[3] == []
+    metadata = {row[0]: row[1] for row in rows[4:]}
+    assert metadata["Neden kayıt başlangıç tarihi"] == metadata["Neden kayıt bitiş tarihi"] == "14.10.2026"
+    assert metadata["Dönüş başlangıç tarihi"] == metadata["Dönüş bitiş tarihi"] == "11.10.2026"
+    assert metadata["Ortalama dönüş süresi (gün)"] == "3.0"
+
+    pdf = " ".join(" ".join(pdf_pages(owner.get(f"{path}/export.pdf", params=filters), "kalite-takibi")).split())
+    assert "Neden kayıt başlangıç tarihi · 14.10.2026" in pdf
+    assert "Neden kayıt bitiş tarihi · 14.10.2026" in pdf
+    assert "Dönüş başlangıç tarihi · 11.10.2026" in pdf
+    assert "Ortalama dönüş süresi (gün)" in pdf
+    assert all(f"SE-{id_[:6].upper()}" in pdf for id_ in (closing, opening))
+    assert all(f"SE-{id_[:6].upper()}" not in pdf for id_ in (before, after, missing, other_return))
+    for endpoint in (path, f"{path}/export.pdf", f"{path}/export.csv"):
+        assert owner.get(endpoint, params={**recorded_dates, "recorded_end_date": "2026-10-13"}).status_code == 422
+
+
 def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(clients, monkeypatch):
     owner, mechanic = clients
     foreign = create_vehicle(mechanic, "REVIEWER-FOREIGN")

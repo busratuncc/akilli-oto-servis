@@ -22,6 +22,8 @@ LABELS = {
     "start": ("Dönüş başlangıç tarihi", "Return date from"),
     "end": ("Dönüş bitiş tarihi", "Return date through"),
     "dates": ("Dönüş tarih aralığı", "Return date range"),
+    "recorded_start": ("Neden kayıt başlangıç tarihi", "Cause recording date from"),
+    "recorded_end": ("Neden kayıt bitiş tarihi", "Cause recording date through"),
     "selected_vehicle": ("Seçilen araç", "Selected vehicle"),
     "reason_filter": ("Tekrar nedeni filtresi", "Recurrence cause filter"),
     "reviewer_filter": ("Kaydeden usta filtresi", "Recorded by filter"),
@@ -63,6 +65,7 @@ def _order_code(order_id: UUID) -> str:
 
 def _filter_rows(
     dates: DateRange, selected_vehicle: str | None, language: schemas.Language, reason: str, selected_reviewer: str | None,
+    *, recorded_dates: DateRange,
 ) -> list[tuple[str, str]]:
     rows = [
         (label(key, language), display_date(day, language))
@@ -70,6 +73,11 @@ def _filter_rows(
     ]
     if not rows:
         rows.append((label("dates", language), label("all_dates", language)))
+    rows.extend(
+        (label(key, language), display_date(day, language))
+        for key, day in (("recorded_start", recorded_dates.start_date), ("recorded_end", recorded_dates.end_date))
+        if day is not None
+    )
     rows.append((label("selected_vehicle", language), selected_vehicle or label("all_vehicles", language)))
     if reason:
         rows.append((label("reason_filter", language), reason))
@@ -118,7 +126,7 @@ def _row_values(row: schemas.RepeatRepairQualityRow, language: schemas.Language,
 
 def render_csv(
     data: schemas.RepeatRepairQualityPage, dates: DateRange, selected_vehicle: str | None, language: schemas.Language,
-    *, reason: str = "", selected_reviewer: str | None = None,
+    *, reason: str = "", selected_reviewer: str | None = None, recorded_dates: DateRange,
 ) -> str:
     output = StringIO(newline="")
     writer = csv.writer(output)
@@ -128,7 +136,7 @@ def render_csv(
     writer.writerow([])
     for name, value in [
         *_summary_rows(data.summary, language, for_pdf=False),
-        *_filter_rows(dates, selected_vehicle, language, reason, selected_reviewer),
+        *_filter_rows(dates, selected_vehicle, language, reason, selected_reviewer, recorded_dates=recorded_dates),
     ]:
         writer.writerow([name, csv_cell(value), *([""] * (len(CSV_HEADERS) - 2))])
     return "\ufeff" + output.getvalue()
@@ -136,7 +144,8 @@ def render_csv(
 
 def render_pdf(
     data: schemas.RepeatRepairQualityPage, dates: DateRange, selected_vehicle: str | None,
-    workshop: str, language: schemas.Language, *, reason: str = "", selected_reviewer: str | None = None,
+    workshop: str, language: schemas.Language,
+    *, reason: str = "", selected_reviewer: str | None = None, recorded_dates: DateRange,
 ) -> bytes:
     prepare_fonts()
     page_size = landscape(A4)
@@ -156,7 +165,7 @@ def render_pdf(
 
     story = [paragraph(workshop, caption), paragraph(title, heading)]
     story.extend(paragraph(f"{name} · {value}", meta) for name, value in
-                 _filter_rows(dates, selected_vehicle, language, reason, selected_reviewer))
+                 _filter_rows(dates, selected_vehicle, language, reason, selected_reviewer, recorded_dates=recorded_dates))
     stats = [
         [paragraph(name, meta), paragraph(str(value), stat_value)]
         for name, value in _summary_rows(data.summary, language, for_pdf=True)

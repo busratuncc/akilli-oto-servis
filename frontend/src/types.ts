@@ -143,7 +143,15 @@ export type RepeatRepairQualityPage = {
 };
 
 export type RepeatRepairQualityReviewer = { id: string; name: string };
-export type RepeatRepairQualityFilters = { startDate: string; endDate: string; vehicleId: string; reason: string; reviewerId: string };
+export type RepeatRepairQualityFilters = {
+  startDate: string;
+  endDate: string;
+  recordedStartDate: string;
+  recordedEndDate: string;
+  vehicleId: string;
+  reason: string;
+  reviewerId: string;
+};
 
 export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "customer_update_note"> & {
   expected_delivery_time?: string | null;

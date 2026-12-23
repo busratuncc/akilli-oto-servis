@@ -30,6 +30,7 @@ def _return_time(
 
 def _quality_query(
     owner_id: UUID, date_range: DateRange, vehicle_id: UUID | None, reason: str, reviewer_id: UUID | None,
+    *, recorded_dates: DateRange = DateRange(),
 ):
     review, current, vehicle = models.RepeatFaultReview, models.WorkOrder, models.Vehicle
     previous = aliased(models.WorkOrder)
@@ -62,6 +63,11 @@ def _quality_query(
         query = query.where(func.lower(folded).contains(reason.translate(REASON_FOLD).lower(), autoescape=True))
     if reviewer_id is not None:
         query = query.where(review.reviewer_id == reviewer_id, review.repeat_reason.is_not(None))
+    if recorded_dates.start_date is not None or recorded_dates.end_date is not None:
+        query = query.where(
+            review.repeat_reason.is_not(None), review.reviewed_at.is_not(None),
+            *recorded_dates.conditions(review.reviewed_at),
+        )
     return query
 
 
@@ -114,10 +120,10 @@ def _quality_rows(db: Session, query) -> Iterator[tuple[UUID, schemas.RepeatRepa
 
 def quality_page(
     db: Session, owner_id: UUID, offset: int, limit: int, date_range: DateRange, vehicle_id: UUID | None,
-    reason: str, reviewer_id: UUID | None,
+    reason: str, reviewer_id: UUID | None, *, recorded_dates: DateRange,
 ) -> schemas.RepeatRepairQualityPage:
     current = models.WorkOrder
-    filtered = _quality_query(owner_id, date_range, vehicle_id, reason, reviewer_id)
+    filtered = _quality_query(owner_id, date_range, vehicle_id, reason, reviewer_id, recorded_dates=recorded_dates)
 
     # Aggregate every matching visit using the same Istanbul calendar-day rule as each displayed row.
     columns = filtered.selected_columns
@@ -140,9 +146,11 @@ def quality_page(
 
 def quality_export(
     db: Session, owner_id: UUID, date_range: DateRange, vehicle_id: UUID | None, reason: str, reviewer_id: UUID | None,
+    *, recorded_dates: DateRange,
 ) -> schemas.RepeatRepairQualityPage:
     current = models.WorkOrder
-    query = _quality_query(owner_id, date_range, vehicle_id, reason, reviewer_id).order_by(current.created_at.desc(), current.id.desc())
+    query = _quality_query(owner_id, date_range, vehicle_id, reason, reviewer_id, recorded_dates=recorded_dates)
+    query = query.order_by(current.created_at.desc(), current.id.desc())
     records = list(_quality_rows(db, query))
     return schemas.RepeatRepairQualityPage(
         rows=[row for _, row in records], has_more=False,

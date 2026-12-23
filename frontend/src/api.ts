@@ -151,6 +151,8 @@ function vehicleHistoryQuery(startDate: string, endDate: string) {
 
 function qualityQuery(filters: RepeatRepairQualityFilters) {
   const query = vehicleHistoryQuery(filters.startDate, filters.endDate);
+  if (filters.recordedStartDate) query.set("recorded_start_date", filters.recordedStartDate);
+  if (filters.recordedEndDate) query.set("recorded_end_date", filters.recordedEndDate);
   if (filters.vehicleId) query.set("vehicle_id", filters.vehicleId);
   if (filters.reason) query.set("reason", filters.reason);
   if (filters.reviewerId) query.set("reviewer_id", filters.reviewerId);

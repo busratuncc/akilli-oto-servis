@@ -9,7 +9,9 @@ import type { RepeatRepairQualityFilters, RepeatRepairQualityPage, RepeatRepairQ
 import { formatDate, formatNumber, orderCode } from "../utils";
 
 const PAGE_SIZE = 25;
-const EMPTY_FILTERS: RepeatRepairQualityFilters = { startDate: "", endDate: "", vehicleId: "", reason: "", reviewerId: "" };
+const EMPTY_FILTERS: RepeatRepairQualityFilters = {
+  startDate: "", endDate: "", recordedStartDate: "", recordedEndDate: "", vehicleId: "", reason: "", reviewerId: "",
+};
 
 function QualityFilters({ vehicles, reviewers, applied, onApply }: {
   vehicles: Vehicle[];
@@ -19,21 +21,27 @@ function QualityFilters({ vehicles, reviewers, applied, onApply }: {
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(applied);
-  const { startDate, endDate, vehicleId, reason, reviewerId } = draft;
-  const reversed = Boolean(startDate && endDate && startDate > endDate);
+  const { startDate, endDate, recordedStartDate, recordedEndDate, vehicleId, reason, reviewerId } = draft;
+  const reversedReturns = Boolean(startDate && endDate && startDate > endDate);
+  const reversedRecordings = Boolean(recordedStartDate && recordedEndDate && recordedStartDate > recordedEndDate);
+  const invalid = reversedReturns || reversedRecordings;
   const canClear = Object.values(draft).some(Boolean) || Object.values(applied).some(Boolean);
 
   return <form className="panel vehicle-history-filter quality-filters" aria-labelledby="quality-filters"
     onSubmit={(event) => {
       event.preventDefault();
-      if (!reversed) onApply({ ...draft, reason: reason.trim() });
+      if (!invalid) onApply({ ...draft, reason: reason.trim() });
     }}>
     <h3 id="quality-filters">{t("quality.filters")}</h3>
     <div className="vehicle-history-filter-controls">
       <label>{t("quality.startDate")}<input type="date" value={startDate}
-        aria-invalid={reversed} onChange={(event) => setDraft({ ...draft, startDate: event.target.value })} /></label>
+        aria-invalid={reversedReturns} onChange={(event) => setDraft({ ...draft, startDate: event.target.value })} /></label>
       <label>{t("quality.endDate")}<input type="date" value={endDate}
-        aria-invalid={reversed} onChange={(event) => setDraft({ ...draft, endDate: event.target.value })} /></label>
+        aria-invalid={reversedReturns} onChange={(event) => setDraft({ ...draft, endDate: event.target.value })} /></label>
+      <label>{t("quality.recordedStartDate")}<input type="date" value={recordedStartDate} aria-invalid={reversedRecordings}
+        onChange={(event) => setDraft({ ...draft, recordedStartDate: event.target.value })} /></label>
+      <label>{t("quality.recordedEndDate")}<input type="date" value={recordedEndDate} aria-invalid={reversedRecordings}
+        onChange={(event) => setDraft({ ...draft, recordedEndDate: event.target.value })} /></label>
       <label>{t("orders.vehicle")}<select value={vehicleId}
         onChange={(event) => setDraft({ ...draft, vehicleId: event.target.value })}>
         <option value="">{t("quality.allVehicles")}</option>
@@ -50,14 +58,15 @@ function QualityFilters({ vehicles, reviewers, applied, onApply }: {
         {reviewers?.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
       </select></label>
       <div className="vehicle-history-filter-actions">
-        <button type="submit" className="secondary-button" disabled={reversed}>{t("quality.applyFilters")}</button>
+        <button type="submit" className="secondary-button" disabled={invalid}>{t("quality.applyFilters")}</button>
         <button type="button" className="ghost-button" disabled={!canClear} onClick={() => {
           setDraft(EMPTY_FILTERS);
           onApply(EMPTY_FILTERS);
         }}>{t("quality.clearFilters")}</button>
       </div>
     </div>
-    {reversed && <p className="inline-warning" role="alert">{t("vehicleHistory.reversedDates")}</p>}
+    {reversedReturns && <p className="inline-warning" role="alert">{t("quality.reversedReturnDates")}</p>}
+    {reversedRecordings && <p className="inline-warning" role="alert">{t("quality.reversedRecordedDates")}</p>}
     {reviewers === null && <p className="inline-warning" role="alert">{t("quality.reviewersLoadError")}</p>}
   </form>;
 }
