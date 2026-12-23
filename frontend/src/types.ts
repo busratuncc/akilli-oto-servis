@@ -1,3 +1,6 @@
+export type NoticeTone = "success" | "info";
+export type Notify = (message: string, tone?: NoticeTone) => void;
+
 export type Vehicle = {
   id: string;
   anonymous_code: string;

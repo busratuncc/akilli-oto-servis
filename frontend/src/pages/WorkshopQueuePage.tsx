@@ -10,7 +10,7 @@ import { PartReminderBatchResults } from "../components/PartReminderBatchResults
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 import { sendToMobilePanel } from "../mobilePanel";
-import type { PartReminderBatch, PartReminderBatchTarget, PendingPartOrder, WorkshopAction, WorkshopQueue, WorkshopQueueItem } from "../types";
+import type { Notify, PartReminderBatch, PartReminderBatchTarget, PendingPartOrder, WorkshopAction, WorkshopQueue, WorkshopQueueItem } from "../types";
 import { formatCurrency, formatDate, formatDateOnly, formatNumber, orderCode, vehicleSearchKey } from "../utils";
 import { newClientRequestId } from "../workOrderDraft";
 
@@ -67,7 +67,7 @@ function unreadReminderDeadline(order: WorkshopQueueItem) {
   return Date.parse(order.last_part_reminder.reminded_at) + UNREAD_REMINDER_WARNING_AGE_MS;
 }
 
-export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Promise<void>; notify: (message: string) => void }) {
+export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Promise<void>; notify: Notify }) {
   const { language, t } = useI18n();
   const { state } = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -324,7 +324,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
     {failed && <p className="inline-warning" role="alert">{t(queue ? "queue.stale" : "queue.loadError")}</p>}
     {receiptError && <p className="inline-warning" role="alert">{receiptError}</p>}
     {reminderError && <p className="inline-warning" role="alert">{reminderError}</p>}
-    {reminderHistoryOpen && <PartReminderBatchResults historyVersion={historyVersion} initialBatch={reminderBatch}
+    {reminderHistoryOpen && <PartReminderBatchResults historyVersion={historyVersion} initialBatch={reminderBatch} notify={notify}
       busy={sendingReminders || loading || receiving} retry={(id) => void sendSelectedReminders({ retry_of: id })} />}
     {!queue && loading && <p className="loading-card" role="status">{t("common.loading")}</p>}
     {queue && <section className="panel workshop-queue" aria-busy={loading}>

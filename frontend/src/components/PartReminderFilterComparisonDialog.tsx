@@ -19,8 +19,8 @@ export type DescribeReminderFilters = (criteria: PartReminderSavedCriteria) => [
 export function PartReminderFilterComparisonDialog({ filterId, describe, onClose, onSaved, onUnavailable }: {
   filterId: string;
   describe: DescribeReminderFilters;
-  onClose: () => void;
-  onSaved: (filter: PartReminderSavedFilter) => void;
+  onClose: (discarded: boolean) => void;
+  onSaved: (filter: PartReminderSavedFilter, savedOnExit: boolean) => void;
   onUnavailable: () => void;
 }) {
   const { t } = useI18n();
@@ -100,7 +100,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 
   function close() {
     if (unavailable) onUnavailable();
-    onClose();
+    onClose(confirmingDiscard);
   }
 
   function requestClose(trigger?: HTMLElement) {
@@ -131,7 +131,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     try {
       const updated = await api.refreshPartReminderSavedFilter(filterId, comparison, [...selected]);
       dialogRef.current?.close();
-      onSaved(updated);
+      onSaved(updated, confirmingDiscard);
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 409) {
         setStale(true);

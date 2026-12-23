@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Languages, LogOut, Moon, RefreshCw, Server, Sun, X } from "lucide-react";
+import { CheckCircle2, Info, Languages, LogOut, Moon, RefreshCw, Server, Sun, X } from "lucide-react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { api, ApiError } from "./api";
@@ -22,7 +22,7 @@ import { TeamJoinPage, TeamPage } from "./pages/TeamPage";
 import type { IntakeDraft } from "./pages/WorkOrdersPage";
 import { WorkOrdersPage } from "./pages/WorkOrdersPage";
 import { useTheme } from "./theme";
-import type { AuthUser, DashboardSummary, Vehicle, WorkOrder } from "./types";
+import type { AuthUser, DashboardSummary, NoticeTone, Notify, Vehicle, WorkOrder } from "./types";
 
 const AppointmentsPage = lazy(() => import("./pages/AppointmentsPage").then((module) => ({ default: module.AppointmentsPage })));
 const VehiclesPage = lazy(() => import("./pages/VehiclesPage").then((module) => ({ default: module.VehiclesPage })));
@@ -69,9 +69,13 @@ function App() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [healthy, setHealthy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ message: string; tone: NoticeTone } | null>(null);
   const [error, setError] = useState("");
   const [intakeDraft, setIntakeDraft] = useState<IntakeDraft | null>(null);
+
+  const notify = useCallback<Notify>((message, tone = "success") => {
+    setNotice({ message, tone });
+  }, []);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -122,7 +126,7 @@ function App() {
 
   useEffect(() => {
     if (!notice) return;
-    const timeout = window.setTimeout(() => setNotice(""), 4000);
+    const timeout = window.setTimeout(() => setNotice(null), 4000);
     return () => window.clearTimeout(timeout);
   }, [notice]);
 
@@ -215,27 +219,33 @@ function App() {
 
         <main className="page-content">
           {error && <div className="toast error-toast"><X size={18} /><span>{error}</span><button onClick={() => setError("")}><X size={16} /></button></div>}
-          {notice && <div className="toast success-toast"><CheckCircle2 size={18} /><span>{notice}</span><button onClick={() => setNotice("")}><X size={16} /></button></div>}
+          <div className={notice ? `toast ${notice.tone}-toast` : undefined}>
+            {notice && (notice.tone === "info" ? <Info size={18} aria-hidden="true" /> : <CheckCircle2 size={18} aria-hidden="true" />)}
+            <span role="status">{notice?.message}</span>
+            {notice && <button type="button" aria-label={t("common.dismissNotification")} onClick={() => setNotice(null)}>
+              <X size={16} aria-hidden="true" />
+            </button>}
+          </div>
 
           {!canOpenPage(user.role, location.pathname) ? <section className="panel"><p>{t("team.forbidden")}</p></section> : <Suspense fallback={<div className="loading-card">{t("common.loading")}</div>}><Routes>
             <Route path="/" element={<DashboardPage summary={summary} vehicleMap={vehicleMap} />} />
-            <Route path="/vehicles" element={<VehiclesPage canManage={user.role !== "mechanic"} canDelete={user.role === "owner"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
+            <Route path="/vehicles" element={<VehiclesPage canManage={user.role !== "mechanic"} canDelete={user.role === "owner"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={notify} reportError={setError} />} />
             <Route path="/vehicles/:vehicleId" element={<VehicleHistoryPage key={location.pathname} />} />
-            <Route path="/work-orders" element={<WorkOrdersPage key={`${user.id}:${user.workshop_id ?? user.id}`} draftKey={`autoservis:work-order-draft:v1:${user.id}:${user.workshop_id ?? user.id}`} role={user.role} vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={setNotice} reportError={setError} />} />
-            <Route path="/workshop-queue" element={<WorkshopQueuePage onChanged={refresh} notify={setNotice} />} />
-            <Route path="/work-orders/:workOrderId/delivery-plan" element={<DeliveryPlanPage key={location.pathname} onChanged={refresh} notify={setNotice} />} />
+            <Route path="/work-orders" element={<WorkOrdersPage key={`${user.id}:${user.workshop_id ?? user.id}`} draftKey={`autoservis:work-order-draft:v1:${user.id}:${user.workshop_id ?? user.id}`} role={user.role} vehicles={vehicles} orders={orders} initialDraft={intakeDraft} onDraftConsumed={consumeDraft} onChanged={refresh} notify={notify} reportError={setError} />} />
+            <Route path="/workshop-queue" element={<WorkshopQueuePage onChanged={refresh} notify={notify} />} />
+            <Route path="/work-orders/:workOrderId/delivery-plan" element={<DeliveryPlanPage key={location.pathname} onChanged={refresh} notify={notify} />} />
             <Route path="/work-orders/:workOrderId/handover" element={<WorkOrderHandoverPage key={location.pathname} onDelivered={refresh} />} />
-            <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
-            <Route path="/technicians" element={<TechniciansPage user={user} readOnly={user.role !== "owner"} notify={setNotice} reportError={setError} />} />
+            <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={notify} reportError={setError} />} />
+            <Route path="/technicians" element={<TechniciansPage user={user} readOnly={user.role !== "owner"} notify={notify} reportError={setError} />} />
             <Route path="/analytics" element={<AnalyticsPage reportError={setError} />} />
-            <Route path="/inspections" element={<InspectionsPage readOnly={user.role === "advisor"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={setNotice} reportError={setError} />} />
-            <Route path="/estimates" element={<EstimatesPage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
-            <Route path="/inventory" element={<InventoryPage readOnly={user.role === "advisor"} orders={orders} vehicles={vehicles} notify={setNotice} reportError={setError} />} />
-            <Route path="/finance" element={<FinancePage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={setNotice} reportError={setError} />} />
+            <Route path="/inspections" element={<InspectionsPage readOnly={user.role === "advisor"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={notify} reportError={setError} />} />
+            <Route path="/estimates" element={<EstimatesPage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={notify} reportError={setError} />} />
+            <Route path="/inventory" element={<InventoryPage readOnly={user.role === "advisor"} orders={orders} vehicles={vehicles} notify={notify} reportError={setError} />} />
+            <Route path="/finance" element={<FinancePage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={notify} reportError={setError} />} />
             <Route path="/finance/daily-collections" element={<DailyCollectionsPage canSave={user.role === "owner"} />} />
             {testCardPaymentsEnabled && <Route path="/finance/card-payment/:invoiceId" element={<CardPaymentPage reportError={setError} />} />}
-            <Route path="/assistant" element={<AssistantPage onUseDraft={useAssistantDraft} notify={setNotice} reportError={setError} />} />
-            <Route path="/settings" element={<SettingsPage user={user} onUserUpdated={setUser} notify={setNotice} reportError={setError} />} />
+            <Route path="/assistant" element={<AssistantPage onUseDraft={useAssistantDraft} notify={notify} reportError={setError} />} />
+            <Route path="/settings" element={<SettingsPage user={user} onUserUpdated={setUser} notify={notify} reportError={setError} />} />
             <Route path="/team" element={<TeamPage />} />
             <Route path="/team/join" element={<TeamJoinPage user={user} onJoined={(member) => {
               setVehicles([]); setOrders([]); setSummary(null); setIntakeDraft(null);

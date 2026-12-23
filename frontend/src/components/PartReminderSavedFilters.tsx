@@ -3,7 +3,7 @@ import { Copy, Pencil, Star, Trash2, Users } from "lucide-react";
 
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
-import type { PartReminderHistoryFilters, PartReminderReportUnits, PartReminderSavedCriteria, PartReminderSavedFilter } from "../types";
+import type { Notify, PartReminderHistoryFilters, PartReminderReportUnits, PartReminderSavedCriteria, PartReminderSavedFilter } from "../types";
 import { PartReminderFilterComparisonDialog, type DescribeReminderFilters } from "./PartReminderFilterComparisonDialog";
 
 export type SavedFilterEditor = {
@@ -14,7 +14,7 @@ export type SavedFilterEditor = {
   save: (name: string, filters: PartReminderHistoryFilters, units: PartReminderReportUnits) => void;
 };
 
-export function PartReminderSavedFilters({ filters, units, canSave, busy, apply, describe, onDefaultChange, renderEditor }: {
+export function PartReminderSavedFilters({ filters, units, canSave, busy, apply, describe, onDefaultChange, renderEditor, notify }: {
   filters: PartReminderHistoryFilters;
   units: PartReminderReportUnits;
   canSave: boolean;
@@ -23,6 +23,7 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
   describe: DescribeReminderFilters;
   onDefaultChange: (defaultFilter: PartReminderSavedFilter | null) => void;
   renderEditor: (filter: PartReminderSavedFilter, editor: SavedFilterEditor) => ReactNode;
+  notify: Notify;
 }) {
   const { t } = useI18n();
   const headingId = useId();
@@ -212,12 +213,18 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     }
   }
 
-  function finishSourceRefresh(updated: PartReminderSavedFilter) {
+  function closeComparison(discarded: boolean) {
+    setComparingId(null);
+    if (discarded) notify(t("queue.reminderChangesNotSaved"), "info");
+  }
+
+  function finishSourceRefresh(updated: PartReminderSavedFilter, savedOnExit: boolean) {
     setComparingId(null);
     setError("");
     setSaved((current) => current.map((item) => item.id === updated.id ? updated : item));
     if (updated.is_default) onDefaultChange(updated);
     apply(updated.filters);
+    if (savedOnExit) notify(t("queue.reminderFilterUpdated"));
   }
 
   function openComparison(filterId: string) {
@@ -317,7 +324,7 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     {!canSave && !loading && !loadFailed && saved.length === 0 && <p>{t("queue.reminderSaveFilterHint")}</p>}
     {error && <p className="inline-warning" role="alert">{t(error)}</p>}
     {comparingId && <PartReminderFilterComparisonDialog filterId={comparingId} describe={describe}
-      onClose={() => setComparingId(null)} onSaved={finishSourceRefresh}
+      onClose={closeComparison} onSaved={finishSourceRefresh}
       onUnavailable={reloadSavedFilters} />}
   </section>;
 }

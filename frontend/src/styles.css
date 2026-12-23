@@ -565,6 +565,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .toast { position: fixed; right: 26px; top: 86px; z-index: 20; max-width: 420px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 9px; padding: 12px 13px; border-radius: 12px; box-shadow: 0 14px 34px rgba(20,34,49,.18); font-size: .8rem; }
 .toast button { width: 28px; height: 28px; border: 0; display: grid; place-items: center; border-radius: 7px; background: transparent; color: inherit; }
 .success-toast { color: #0b7555; background: #eaf8f3; border: 1px solid #bde6d8; }
+.info-toast { background: var(--surface); border: 1px solid var(--border); }
 .error-toast { color: #a63e33; background: #fff0ed; border: 1px solid #f2c3bc; }
 
 .auth-splash { min-height: 100vh; display: flex; align-items: center; justify-content: center; gap: 12px; background: radial-gradient(circle at 50% 38%, #fff, #edf1f5); }

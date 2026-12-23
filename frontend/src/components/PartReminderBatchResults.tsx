@@ -4,7 +4,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { PartReminderBatch, PartReminderBatchHistory, PartReminderHistoryFilters, PartReminderReadUnit, PartReminderSavedCriteria, PartReminderSavedFilter, PartReminderSender, PartReminderSummary } from "../types";
+import type { Notify, PartReminderBatch, PartReminderBatchHistory, PartReminderHistoryFilters, PartReminderReadUnit, PartReminderSavedCriteria, PartReminderSavedFilter, PartReminderSender, PartReminderSummary } from "../types";
 import { formatDate, formatDateOnly, formatNumber, orderCode } from "../utils";
 import { PartReminderSavedFilters, type SavedFilterEditor } from "./PartReminderSavedFilters";
 import { PdfDownloadButton } from "./PdfDownloadButton";
@@ -356,11 +356,12 @@ function ReminderBatch({ batch, open, busy, retry }: {
   </details>;
 }
 
-export function PartReminderBatchResults({ initialBatch, historyVersion, busy, retry }: {
+export function PartReminderBatchResults({ initialBatch, historyVersion, busy, retry, notify }: {
   initialBatch: PartReminderBatch | null;
   historyVersion: number;
   busy: boolean;
   retry: (id: string) => void;
+  notify: Notify;
 }) {
   const { language, t } = useI18n();
   const { state } = useLocation();
@@ -544,7 +545,7 @@ export function PartReminderBatchResults({ initialBatch, historyVersion, busy, r
         <PdfDownloadButton pdfPath={(locale) => api.partReminderHistoryPdfPath(filters, locale, reportUnits)} />
       </div>}
     </div>
-    <PartReminderSavedFilters filters={filters} units={reportUnits} busy={busy} onDefaultChange={setDefaultFilter}
+    <PartReminderSavedFilters filters={filters} units={reportUnits} busy={busy} onDefaultChange={setDefaultFilter} notify={notify}
       canSave={hasFilters && !pending && !failed} apply={applySavedFilter}
       describe={(criteria) => describeHistoryFilters({ ...savedFilterValues(criteria), senders, technicians, language, t })}
       renderEditor={(filter, editor) => <HistoryFilters key={filter.id} {...savedFilterValues(filter.filters)}
