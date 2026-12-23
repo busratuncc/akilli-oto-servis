@@ -79,8 +79,9 @@ function QualityFilters({ vehicles, reviewers, applied, draft, onDraftChange, on
   </form>;
 }
 
-function QualitySummary({ summary, reasonStatus, onReasonStatusClick }: {
+function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusClick }: {
   summary: RepeatRepairQualitySummary | undefined;
+  reasonCounts: Pick<RepeatRepairQualitySummary, "reason_recorded_count" | "reason_missing_count"> | undefined;
   reasonStatus: RepeatRepairQualityFilters["reasonStatus"];
   onReasonStatusClick: (status: "recorded" | "missing") => void;
 }) {
@@ -106,14 +107,14 @@ function QualitySummary({ summary, reasonStatus, onReasonStatusClick }: {
       onClick={() => onReasonStatusClick("recorded")}>
       <span className="metric-icon green" aria-hidden="true"><ClipboardCheck size={21} /></span>
       <span className="quality-summary-filter-copy">
-        <strong>{formatCount(summary?.reason_recorded_count)}</strong><span>{t("quality.recordedJobs")}</span>
+        <strong>{formatCount(reasonCounts?.reason_recorded_count)}</strong><span>{t("quality.recordedJobs")}</span>
       </span>
     </button>
     <button type="button" className="metric-card quality-summary-filter" aria-pressed={reasonStatus === "missing"}
       onClick={() => onReasonStatusClick("missing")}>
       <span className="metric-icon purple" aria-hidden="true"><ClipboardList size={21} /></span>
       <span className="quality-summary-filter-copy">
-        <strong>{formatCount(summary?.reason_missing_count)}</strong><span>{t("quality.missingJobs")}</span>
+        <strong>{formatCount(reasonCounts?.reason_missing_count)}</strong><span>{t("quality.missingJobs")}</span>
       </span>
     </button>
   </section>;
@@ -185,9 +186,11 @@ export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const requestKey = JSON.stringify([filters, offset, revision]);
-  const [loaded, setLoaded] = useState<{ key: string; result: RepeatRepairQualityPage | null }>();
+  const reasonCountsKey = JSON.stringify([{ ...filters, reasonStatus: "" }, revision]);
+  const [loaded, setLoaded] = useState<{ key: string; reasonCountsKey: string; result: RepeatRepairQualityPage | null }>();
   const [reviewers, setReviewers] = useState<RepeatRepairQualityReviewer[] | null>();
   const result = loaded?.key === requestKey ? loaded.result : undefined;
+  const reasonCounts = loaded?.reasonCountsKey === reasonCountsKey ? loaded.result?.summary : undefined;
   const hasFilters = Object.values(filters).some(Boolean);
 
   useEffect(() => {
@@ -201,10 +204,10 @@ export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
   useEffect(() => {
     const controller = new AbortController();
     void api.repeatRepairQuality(filters, offset, PAGE_SIZE, controller.signal)
-      .then((result) => { if (!controller.signal.aborted) setLoaded({ key: requestKey, result }); })
-      .catch(() => { if (!controller.signal.aborted) setLoaded({ key: requestKey, result: null }); });
+      .then((result) => { if (!controller.signal.aborted) setLoaded({ key: requestKey, reasonCountsKey, result }); })
+      .catch(() => { if (!controller.signal.aborted) setLoaded({ key: requestKey, reasonCountsKey, result: null }); });
     return () => controller.abort();
-  }, [filters, offset, requestKey]);
+  }, [filters, offset, requestKey, reasonCountsKey]);
 
   return <div className="page-stack">
     <section className="page-title-row">
@@ -217,7 +220,7 @@ export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
       setFilters(next);
       setOffset(0);
     }} />
-    {loaded?.result && result !== null && <QualitySummary summary={result?.summary} reasonStatus={filters.reasonStatus}
+    {loaded?.result && result !== null && <QualitySummary summary={result?.summary} reasonCounts={reasonCounts} reasonStatus={filters.reasonStatus}
       onReasonStatusClick={(status) => {
         const reasonStatus = filters.reasonStatus === status ? "" : status;
         setDraft((current) => ({ ...current, reasonStatus }));

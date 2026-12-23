@@ -214,16 +214,18 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
         "rows": [third], "has_more": False, "summary": data["summary"],
     }
 
-    for status, expected_rows, recorded, missing, status_label in (
-        ("recorded", [first, third], 2, 0, "Kaydedildi"),
-        ("missing", [second], 0, 1, "Kaydedilmedi"),
+    for status, expected_rows, recorded, missing, status_label, average in (
+        ("recorded", [first, third], 2, 0, "Kaydedildi", 1),
+        ("missing", [second], 0, 1, "Kaydedilmedi", 0),
     ):
         filters = {"reason_status": status, "vehicle_id": vehicle, "limit": 1}
         filtered = checked(owner.get(endpoint, params=filters))
         assert filtered["rows"] == expected_rows[:1]
         assert filtered["has_more"] == (len(expected_rows) > 1)
-        assert filtered["summary"]["reason_recorded_count"] == recorded
-        assert filtered["summary"]["reason_missing_count"] == missing
+        assert filtered["summary"] == {
+            "vehicle_count": 1, "average_days_to_return": average, "measured_returns": 1,
+            "reason_recorded_count": 2, "reason_missing_count": 1,
+        }
         assert checked(outsider.get(endpoint, params=filters))["summary"] == no_returns
 
         expected_codes = [f"SE-{row['work_order_id'][:6].upper()}" for row in expected_rows]
@@ -245,7 +247,10 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
             for row in data["rows"] if row not in expected_rows
         )
 
-    assert checked(owner.get(endpoint, params={"reason_status": "missing", "reason": "bobin"}))["summary"] == no_returns
+    assert checked(owner.get(endpoint, params={"reason_status": "missing", "reason": "bobin"})) == {
+        "rows": [], "has_more": False,
+        "summary": {**no_returns, "reason_recorded_count": 1},
+    }
     assert checked(owner.get(endpoint, params={"reason_status": "missing", "recorded_start_date": "2026-10-01"}))["rows"] == []
     for path in (endpoint, f"{endpoint}/export.csv", f"{endpoint}/export.pdf"):
         assert owner.get(path, params={"reason_status": "invalid"}).status_code == 422
@@ -460,6 +465,20 @@ def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads
     assert ids(recorded_start_date=recorded_dates["recorded_start_date"]) == [other_return, after, closing, opening]
     assert ids(recorded_end_date=recorded_dates["recorded_end_date"]) == [other_return, closing, opening, before]
     assert ids(**return_dates) == [missing, after, closing, opening, before]
+    on_other_vehicle = checked(owner.get(path, params={
+        **recorded_dates, "vehicle_id": other, "reason_status": "missing",
+    }))
+    assert on_other_vehicle["rows"] == []
+    assert on_other_vehicle["summary"]["reason_recorded_count"] == 1
+    assert on_other_vehicle["summary"]["reason_missing_count"] == 0
+    on_return_date = checked(owner.get(path, params={
+        **return_dates, "vehicle_id": vehicle, "reason_status": "missing",
+    }))
+    assert [row["work_order_id"] for row in on_return_date["rows"]] == [missing]
+    assert on_return_date["summary"] == {
+        "vehicle_count": 1, "average_days_to_return": 5, "measured_returns": 1,
+        "reason_recorded_count": 4, "reason_missing_count": 1,
+    }
 
     filters = {**recorded_dates, **return_dates, "limit": 1}
     listing = checked(owner.get(path, params=filters))
