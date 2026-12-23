@@ -117,11 +117,27 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       case "all": return true;
     }
   });
+  const clearVisibleOnly = view === "updated" || view === "removed";
   const selectionDisabled = saving || stale || unavailable;
   const canConfirm = !selectionDisabled && (!hasDifferences || selected.size > 0);
   const notSet = t("queue.reminderComparisonNotSet");
   const updateLabel = t("queue.reminderComparisonPreview.updatedCount", { count: updateCount });
   const removalLabel = t("queue.reminderComparisonPreview.removedCount", { count: removalCount });
+
+  function clearSelection() {
+    if (clearVisibleOnly) {
+      const viewButton = view === "updated" ? updatedViewButton : removedViewButton;
+      viewButton.current?.focus();
+      setSelected((current) => {
+        const next = new Set(current);
+        for (const { field } of visibleRows) next.delete(field);
+        return next;
+      });
+    } else {
+      setSelected(new Set());
+    }
+    setError("");
+  }
 
   return <dialog ref={dialogRef} className="appointment-dialog queue-reminder-comparison" aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); close(); }}>
@@ -158,9 +174,10 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
             onClick={() => { setSelected(new Set(changedFields)); setError(""); }}>
             {t("queue.reminderComparisonSelectAll")}
           </button>
-          <button type="button" className="ghost-button" disabled={selectionDisabled || selected.size === 0}
-            onClick={() => { setSelected(new Set()); setError(""); }}>
-            {t("queue.reminderComparisonClearSelection")}
+          <button type="button" className="ghost-button"
+            disabled={selectionDisabled || (clearVisibleOnly ? visibleRows.length === 0 : selected.size === 0)}
+            onClick={clearSelection}>
+            {t(clearVisibleOnly ? "queue.reminderComparisonClearVisibleSelection" : "queue.reminderComparisonClearSelection")}
           </button>
         </div>}
         <div className="queue-reminder-comparison-summary" role="group" aria-label={t("queue.reminderComparisonPreviewView")}>
