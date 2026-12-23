@@ -126,6 +126,7 @@ export type RepeatRepairQualityRow = {
   days_to_return: number | null;
   return_clock: "delivery" | "repair_completion" | null;
   repeat_reason: string | null;
+  reviewer_name: string | null;
 };
 
 export type RepeatRepairQualitySummary = {
@@ -140,7 +141,8 @@ export type RepeatRepairQualityPage = {
   summary: RepeatRepairQualitySummary;
 };
 
-export type RepeatRepairQualityFilters = { startDate: string; endDate: string; vehicleId: string; reason: string };
+export type RepeatRepairQualityReviewer = { id: string; name: string };
+export type RepeatRepairQualityFilters = { startDate: string; endDate: string; vehicleId: string; reason: string; reviewerId: string };
 
 export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "customer_update_note"> & {
   expected_delivery_time?: string | null;

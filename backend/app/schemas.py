@@ -741,12 +741,18 @@ class RepeatRepairQualityRow(BaseModel):
     days_to_return: int | None
     return_clock: Literal["delivery", "repair_completion"] | None
     repeat_reason: str | None
+    reviewer_name: str | None = None
 
 
 class RepeatRepairQualitySummary(BaseModel):
     vehicle_count: int
     average_days_to_return: float | None
     measured_returns: int
+
+
+class RepeatRepairQualityReviewer(BaseModel):
+    id: uuid.UUID
+    name: str
 
 
 class RepeatRepairQualityPage(BaseModel):

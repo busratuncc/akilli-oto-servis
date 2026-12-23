@@ -303,7 +303,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     assert saved_csv.headers["cache-control"] == "private, no-store"
     assert saved_csv.content.startswith(b"\xef\xbb\xbf")
     rows = list(csv.reader(StringIO(saved_csv.content.decode("utf-8-sig"))))
-    assert rows[0][4:] == ["Dönüş süresi (gün)", "Hesaplama başlangıcı", "Tekrar nedeni"]
+    assert rows[0][4:] == ["Dönüş süresi (gün)", "Hesaplama başlangıcı", "Kaydeden usta", "Tekrar nedeni"]
     assert [row[2] for row in rows[1:4]] == [missing, second, first]
     assert [row[4] for row in rows[1:4]] == ["", "7", "0"]
     assert rows[2][-1] == "'=2+3"
@@ -317,7 +317,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     pdf_content = " ".join(pdf.split())
     for text in (
         "Kalite takibi", "Geri dönen araç sayısı", "Ortalama dönüş süresi (gün)", "3,5", "Dönüş süresi (gün)",
-        "Hesaplanamadı", "Bobin soketi gevşek", "İkinci satır.", "Tekrar nedeni", "11.10.2026", "QA-EXPORT",
+        "Hesaplanamadı", "Bobin soketi gevşek", "İkinci satır.", "Tekrar nedeni", "Kaydeden usta", "11.10.2026", "QA-EXPORT",
         missing, second, first,
     ):
         assert text in pdf_content
@@ -357,3 +357,69 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     assert checked(owner.get(base, params={**filters, "reason": "   "})) == listing
     for path in (base, f"{base}/export.csv", f"{base}/export.pdf"):
         assert owner.get(path, params={"reason": "x" * 201}).status_code == 422
+
+
+def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(clients):
+    owner, mechanic = clients
+    foreign = create_vehicle(mechanic, "REVIEWER-FOREIGN")
+    vehicle = create_vehicle(owner, "REVIEWER-QUALITY")
+    previous = create_order(owner, vehicle, "P0300", status="completed")
+    foreign_previous = create_order(mechanic, foreign, "P0300", status="completed")
+    returned = datetime(2026, 10, 11, 10, tzinfo=timezone.utc)
+    finished = returned - timedelta(days=2)
+    for order in (previous, foreign_previous):
+        set_times(order, finished - timedelta(days=1), finished)
+
+    def return_visit(client, car, original_order, day_offset, reason):
+        current = create_order(client, car, "P0300")
+        set_times(current, returned + timedelta(days=day_offset))
+        path = f"/api/work-orders/{current['id']}/repeat-fault"
+        checked(client.put(path, json={
+            "previous_order_id": original_order["id"], "decision": "confirmed", "version": None, "repeat_reason": reason,
+        }))
+        return current["id"]
+
+    foreign_visit = return_visit(mechanic, foreign, foreign_previous, 0, "Başka atölyenin nedeni.")
+    owner_visit = return_visit(owner, vehicle, previous, 0, "Bobin bağlantısı gevşek.")
+    unfilled = return_visit(owner, vehicle, previous, 1, None)
+    legacy_visit = return_visit(owner, vehicle, previous, 2, "Usta hesabı bulunmayan eski kayıt.")
+    with main.SessionLocal.begin() as db:
+        db.get(models.RepeatFaultReview, UUID(legacy_visit)).reviewer_id = None
+
+    owner_id = checked(owner.get("/api/auth/me"))["user"]["id"]
+    _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+    mechanic_id = checked(mechanic.post("/api/team/accept", json=invite))["user"]["id"]
+    with main.SessionLocal.begin() as db:
+        db.get(models.User, UUID(owner_id)).full_name = "Atölye Sahibi"
+        db.get(models.User, UUID(mechanic_id)).full_name = "Çağrı Usta"
+    mechanic_visit = return_visit(mechanic, vehicle, previous, 4, "Bobin soketi hasarlı.")
+
+    base = "/api/quality/repeat-repairs"
+    reviewers = checked(owner.get(f"{base}/reviewers"))
+    assert {option["id"]: option["name"] for option in reviewers} == {
+        owner_id: "Atölye Sahibi", mechanic_id: "Çağrı Usta",
+    }
+    assert TestClient(main.app).get(f"{base}/reviewers").status_code == 401
+    listed = checked(owner.get(base))
+    assert {row["work_order_id"]: row["reviewer_name"] for row in listed["rows"]} == {
+        mechanic_visit: "Çağrı Usta", owner_visit: "Atölye Sahibi", legacy_visit: None, unfilled: None,
+    }
+    filters = {"reviewer_id": mechanic_id, "vehicle_id": vehicle, "reason": "bobin", "start_date": "2026-10-11"}
+    filtered = checked(owner.get(base, params=filters))
+    assert [row["work_order_id"] for row in filtered["rows"]] == [mechanic_visit]
+    assert filtered["summary"] == {"vehicle_count": 1, "average_days_to_return": 6, "measured_returns": 1}
+    assert [row["work_order_id"] for row in checked(owner.get(base, params={"reviewer_id": owner_id}))["rows"]] == [owner_visit]
+    assert checked(owner.get(base, params={"reviewer_id": mechanic_id, "end_date": "2026-10-14"}))["rows"] == []
+
+    csv_response = owner.get(f"{base}/export.csv", params=filters)
+    assert csv_response.status_code == 200
+    exported = list(csv.reader(StringIO(csv_response.content.decode("utf-8-sig"))))
+    assert exported[0][-2:] == ["Kaydeden usta", "Tekrar nedeni"]
+    assert exported[1][-2:] == ["Çağrı Usta", "Bobin soketi hasarlı."]
+    assert any(row[:2] == ["Kaydeden usta filtresi", "Çağrı Usta"] for row in exported)
+    pdf = " ".join(" ".join(pdf_pages(owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi")).split())
+    assert "Kaydeden usta filtresi · Çağrı Usta" in pdf
+    assert "Çağrı Usta Bobin soketi hasarlı." in pdf
+    assert "Atölye Sahibi" not in pdf and "Atölye Sahibi" not in csv_response.text
+    assert all(f"SE-{id_[:6].upper()}" not in pdf for id_ in (foreign_visit, legacy_visit, owner_visit, unfilled))
+    assert "Kaydeden bilinmiyor" in owner.get(f"{base}/export.csv").text

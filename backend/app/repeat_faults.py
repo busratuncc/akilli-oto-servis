@@ -28,7 +28,9 @@ def _return_time(
     return None, None
 
 
-def _quality_query(owner_id: UUID, date_range: DateRange, vehicle_id: UUID | None, reason: str):
+def _quality_query(
+    owner_id: UUID, date_range: DateRange, vehicle_id: UUID | None, reason: str, reviewer_id: UUID | None,
+):
     review, current, vehicle = models.RepeatFaultReview, models.WorkOrder, models.Vehicle
     previous = aliased(models.WorkOrder)
     query = (
@@ -58,7 +60,22 @@ def _quality_query(owner_id: UUID, date_range: DateRange, vehicle_id: UUID | Non
         for letter, replacement in zip(REASON_LETTERS, REASON_EQUIVALENTS):
             folded = func.replace(folded, letter, replacement)
         query = query.where(func.lower(folded).contains(reason.translate(REASON_FOLD).lower(), autoescape=True))
+    if reviewer_id is not None:
+        query = query.where(review.reviewer_id == reviewer_id, review.repeat_reason.is_not(None))
     return query
+
+
+def quality_reviewers(db: Session, owner_id: UUID, reviewer_id: UUID | None = None) -> list[schemas.RepeatRepairQualityReviewer]:
+    review, user = models.RepeatFaultReview, models.User
+    query = (
+        _quality_query(owner_id, DateRange(), None, "", reviewer_id)
+        .join(user, user.id == review.reviewer_id)
+        .with_only_columns(user.id, user.full_name)
+        .where(review.repeat_reason.is_not(None), user.full_name.is_not(None))
+        .distinct()
+        .order_by(user.full_name, user.id)
+    )
+    return [schemas.RepeatRepairQualityReviewer(id=id_, name=name) for id_, name in db.execute(query)]
 
 
 def _summarize_returns(
@@ -79,6 +96,10 @@ def _summarize_returns(
 
 
 def _quality_rows(db: Session, query) -> Iterator[tuple[UUID, schemas.RepeatRepairQualityRow]]:
+    review, user = models.RepeatFaultReview, models.User
+    query = query.outerjoin(
+        user, (user.id == review.reviewer_id) & review.repeat_reason.is_not(None),
+    ).add_columns(user.full_name.label("reviewer_name"))
     with db.execute(query.execution_options(yield_per=250)).mappings() as results:
         for record in results:
             days, clock = _return_time(record["returned_at"], record["previous_completed_at"], record["previous_delivered_at"])
@@ -89,10 +110,10 @@ def _quality_rows(db: Session, query) -> Iterator[tuple[UUID, schemas.RepeatRepa
 
 def quality_page(
     db: Session, owner_id: UUID, offset: int, limit: int, date_range: DateRange, vehicle_id: UUID | None,
-    reason: str,
+    reason: str, reviewer_id: UUID | None,
 ) -> schemas.RepeatRepairQualityPage:
     current = models.WorkOrder
-    filtered = _quality_query(owner_id, date_range, vehicle_id, reason)
+    filtered = _quality_query(owner_id, date_range, vehicle_id, reason, reviewer_id)
 
     # Aggregate every matching visit using the same Istanbul calendar-day rule as each displayed row.
     columns = filtered.selected_columns
@@ -114,10 +135,10 @@ def quality_page(
 
 
 def quality_export(
-    db: Session, owner_id: UUID, date_range: DateRange, vehicle_id: UUID | None, reason: str,
+    db: Session, owner_id: UUID, date_range: DateRange, vehicle_id: UUID | None, reason: str, reviewer_id: UUID | None,
 ) -> schemas.RepeatRepairQualityPage:
     current = models.WorkOrder
-    query = _quality_query(owner_id, date_range, vehicle_id, reason).order_by(current.created_at.desc(), current.id.desc())
+    query = _quality_query(owner_id, date_range, vehicle_id, reason, reviewer_id).order_by(current.created_at.desc(), current.id.desc())
     records = list(_quality_rows(db, query))
     return schemas.RepeatRepairQualityPage(
         rows=[row for _, row in records], has_more=False,

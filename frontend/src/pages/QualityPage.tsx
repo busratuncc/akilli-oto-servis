@@ -5,20 +5,21 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { PdfDownloadButton } from "../components/PdfDownloadButton";
 import { useI18n } from "../i18n";
-import type { RepeatRepairQualityFilters, RepeatRepairQualityPage, RepeatRepairQualityRow, RepeatRepairQualitySummary, Vehicle } from "../types";
+import type { RepeatRepairQualityFilters, RepeatRepairQualityPage, RepeatRepairQualityReviewer, RepeatRepairQualityRow, RepeatRepairQualitySummary, Vehicle } from "../types";
 import { formatDate, formatNumber, orderCode } from "../utils";
 
 const PAGE_SIZE = 25;
-const EMPTY_FILTERS: RepeatRepairQualityFilters = { startDate: "", endDate: "", vehicleId: "", reason: "" };
+const EMPTY_FILTERS: RepeatRepairQualityFilters = { startDate: "", endDate: "", vehicleId: "", reason: "", reviewerId: "" };
 
-function QualityFilters({ vehicles, applied, onApply }: {
+function QualityFilters({ vehicles, reviewers, applied, onApply }: {
   vehicles: Vehicle[];
+  reviewers: RepeatRepairQualityReviewer[] | null | undefined;
   applied: RepeatRepairQualityFilters;
   onApply: (filters: RepeatRepairQualityFilters) => void;
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(applied);
-  const { startDate, endDate, vehicleId, reason } = draft;
+  const { startDate, endDate, vehicleId, reason, reviewerId } = draft;
   const reversed = Boolean(startDate && endDate && startDate > endDate);
   const canClear = Object.values(draft).some(Boolean) || Object.values(applied).some(Boolean);
 
@@ -42,6 +43,12 @@ function QualityFilters({ vehicles, applied, onApply }: {
       </select></label>
       <label>{t("quality.reasonFilter")}<input type="search" maxLength={200} value={reason}
         placeholder={t("quality.reasonPlaceholder")} onChange={(event) => setDraft({ ...draft, reason: event.target.value })} /></label>
+      <label>{t("quality.reviewer")}<select value={reviewerId} disabled={!reviewers}
+        onChange={(event) => setDraft({ ...draft, reviewerId: event.target.value })}>
+        <option value="">{t("quality.allReviewers")}</option>
+        {reviewerId && !reviewers?.some(({ id }) => id === reviewerId) && <option value={reviewerId}>{t("quality.unknownReviewer")}</option>}
+        {reviewers?.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
       <div className="vehicle-history-filter-actions">
         <button type="submit" className="secondary-button" disabled={reversed}>{t("quality.applyFilters")}</button>
         <button type="button" className="ghost-button" disabled={!canClear} onClick={() => {
@@ -51,6 +58,7 @@ function QualityFilters({ vehicles, applied, onApply }: {
       </div>
     </div>
     {reversed && <p className="inline-warning" role="alert">{t("vehicleHistory.reversedDates")}</p>}
+    {reviewers === null && <p className="inline-warning" role="alert">{t("quality.reviewersLoadError")}</p>}
   </form>;
 }
 
@@ -123,6 +131,9 @@ function RepairRecord({ row }: { row: RepeatRepairQualityRow }) {
           <div><dt>{t("repeatFault.savedReason")}</dt>
             <dd className={row.repeat_reason ? undefined : "muted-text"}>{row.repeat_reason ?? t("quality.noReason")}</dd>
           </div>
+          {row.repeat_reason && <div><dt>{t("quality.reviewer")}</dt>
+            <dd>{row.reviewer_name ?? t("quality.unknownReviewer")}</dd>
+          </div>}
         </dl>
       </section>
     </div>
@@ -136,8 +147,17 @@ export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
   const [revision, setRevision] = useState(0);
   const requestKey = JSON.stringify([filters, offset, revision]);
   const [loaded, setLoaded] = useState<{ key: string; result: RepeatRepairQualityPage | null }>();
+  const [reviewers, setReviewers] = useState<RepeatRepairQualityReviewer[] | null>();
   const result = loaded?.key === requestKey ? loaded.result : undefined;
   const hasFilters = Object.values(filters).some(Boolean);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void api.repeatRepairQualityReviewers(controller.signal)
+      .then((rows) => { if (!controller.signal.aborted) setReviewers(rows); })
+      .catch(() => { if (!controller.signal.aborted) setReviewers(null); });
+    return () => controller.abort();
+  }, [revision]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -154,7 +174,7 @@ export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
         <RefreshCw size={16} aria-hidden="true" /> {t("common.refresh")}
       </button>
     </section>
-    <QualityFilters vehicles={vehicles} applied={filters} onApply={(next) => {
+    <QualityFilters vehicles={vehicles} reviewers={reviewers} applied={filters} onApply={(next) => {
       setFilters(next);
       setOffset(0);
     }} />

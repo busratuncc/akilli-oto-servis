@@ -23,6 +23,9 @@ LABELS = {
     "dates": ("Dönüş tarih aralığı", "Return date range"),
     "selected_vehicle": ("Seçilen araç", "Selected vehicle"),
     "reason_filter": ("Tekrar nedeni filtresi", "Recurrence cause filter"),
+    "reviewer_filter": ("Kaydeden usta filtresi", "Recorded by filter"),
+    "reviewer": ("Kaydeden usta", "Recorded by"),
+    "unknown_reviewer": ("Kaydeden bilinmiyor", "Recorder unavailable"),
     "all_dates": ("Tüm tarihler", "All dates"),
     "all_vehicles": ("Tüm araçlar", "All vehicles"),
     "unknown_vehicle": ("Araç bulunamadı", "Vehicle unavailable"),
@@ -42,7 +45,7 @@ LABELS = {
     "not_measured": ("Hesaplanamadı", "Unavailable"),
     "no_reason": ("Kaydedilmedi", "Not recorded"),
 }
-HEADERS = ("vehicle", "previous", "visit", "returned", "duration", "baseline", "reason")
+HEADERS = ("vehicle", "previous", "visit", "returned", "duration", "baseline", "reviewer", "reason")
 
 
 def label(name: str, language: schemas.Language) -> str:
@@ -54,7 +57,7 @@ def _order_code(order_id: UUID) -> str:
 
 
 def _filter_rows(
-    dates: DateRange, selected_vehicle: str | None, language: schemas.Language, reason: str,
+    dates: DateRange, selected_vehicle: str | None, language: schemas.Language, reason: str, selected_reviewer: str | None,
 ) -> list[tuple[str, str]]:
     rows = [
         (label(key, language), display_date(day, language))
@@ -65,6 +68,8 @@ def _filter_rows(
     rows.append((label("selected_vehicle", language), selected_vehicle or label("all_vehicles", language)))
     if reason:
         rows.append((label("reason_filter", language), reason))
+    if selected_reviewer is not None:
+        rows.append((label("reviewer_filter", language), selected_reviewer))
     return rows
 
 
@@ -87,6 +92,7 @@ def _row_values(row: schemas.RepeatRepairQualityRow, language: schemas.Language,
     previous = _order_code(row.previous_order_id)
     duration = row.days_to_return
     reason = row.repeat_reason
+    reviewer = row.reviewer_name or (label("unknown_reviewer", language) if reason else "")
     if for_pdf:
         if row.previous_actions or row.previous_diagnosis:
             previous += "\n" + (row.previous_actions or row.previous_diagnosis or "")
@@ -96,13 +102,13 @@ def _row_values(row: schemas.RepeatRepairQualityRow, language: schemas.Language,
             reason = label("no_reason", language)
     return [
         f"{row.vehicle_code} · {row.vehicle_description}", previous, _order_code(row.work_order_id), returned_text,
-        duration, label(row.return_clock, language) if row.return_clock else "", reason,
+        duration, label(row.return_clock, language) if row.return_clock else "", reviewer, reason,
     ]
 
 
 def render_csv(
     data: schemas.RepeatRepairQualityPage, dates: DateRange, selected_vehicle: str | None, language: schemas.Language,
-    *, reason: str = "",
+    *, reason: str = "", selected_reviewer: str | None = None,
 ) -> str:
     output = StringIO(newline="")
     writer = csv.writer(output)
@@ -112,7 +118,7 @@ def render_csv(
     writer.writerow([])
     for name, value in [
         *_summary_rows(data.summary, language, for_pdf=False),
-        *_filter_rows(dates, selected_vehicle, language, reason),
+        *_filter_rows(dates, selected_vehicle, language, reason, selected_reviewer),
     ]:
         writer.writerow([name, csv_cell(value), *([""] * (len(HEADERS) - 2))])
     return "\ufeff" + output.getvalue()
@@ -120,7 +126,7 @@ def render_csv(
 
 def render_pdf(
     data: schemas.RepeatRepairQualityPage, dates: DateRange, selected_vehicle: str | None,
-    workshop: str, language: schemas.Language, *, reason: str = "",
+    workshop: str, language: schemas.Language, *, reason: str = "", selected_reviewer: str | None = None,
 ) -> bytes:
     prepare_fonts()
     page_size = landscape(A4)
@@ -139,7 +145,8 @@ def render_pdf(
     width = page_size[0] - 2 * MARGIN - 12
 
     story = [paragraph(workshop, caption), paragraph(title, heading)]
-    story.extend(paragraph(f"{name} · {value}", meta) for name, value in _filter_rows(dates, selected_vehicle, language, reason))
+    story.extend(paragraph(f"{name} · {value}", meta) for name, value in
+                 _filter_rows(dates, selected_vehicle, language, reason, selected_reviewer))
     stats = [
         [paragraph(name, meta), paragraph(str(value), stat_value)]
         for name, value in _summary_rows(data.summary, language, for_pdf=True)
@@ -157,7 +164,9 @@ def render_pdf(
         rows = [[paragraph(label(key, language), header) for key in HEADERS]]
         rows.extend([paragraph("" if value is None else str(value), body)
                      for value in _row_values(row, language, for_pdf=True)] for row in data.rows)
-        table = LongTable(rows, colWidths=[114, 126, 83, 83, 82, 90, width - 578], repeatRows=1, splitInRow=1, hAlign="LEFT")
+        table = LongTable(
+            rows, colWidths=[94, 104, 72, 77, 82, 73, 89, width - 591], repeatRows=1, splitInRow=1, hAlign="LEFT",
+        )
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), INK),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, PALE]),

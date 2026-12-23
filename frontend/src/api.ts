@@ -28,6 +28,7 @@ import type {
   RepeatFaultReview,
   RepeatRepairQualityPage,
   RepeatRepairQualityFilters,
+  RepeatRepairQualityReviewer,
   SpeechObdCorrection,
   TranscriptionResult,
   AuthMessage,
@@ -152,6 +153,7 @@ function qualityQuery(filters: RepeatRepairQualityFilters) {
   const query = vehicleHistoryQuery(filters.startDate, filters.endDate);
   if (filters.vehicleId) query.set("vehicle_id", filters.vehicleId);
   if (filters.reason) query.set("reason", filters.reason);
+  if (filters.reviewerId) query.set("reviewer_id", filters.reviewerId);
   return query;
 }
 
@@ -315,6 +317,8 @@ export const api = {
     qualityExportPath(filters, language, "pdf"),
   repeatRepairQualityCsvUrl: (filters: RepeatRepairQualityFilters, language: "tr" | "en") =>
     `${API_URL}${qualityExportPath(filters, language, "csv")}`,
+  repeatRepairQualityReviewers: (signal: AbortSignal) =>
+    request<RepeatRepairQualityReviewer[]>("/quality/repeat-repairs/reviewers", { cache: "no-store", signal }),
   saveRepeatFaultReview: (id: string, input: Pick<RepeatFaultReview, "decision" | "previous_order_id"> & { version: string | null; repeat_reason?: string }) =>
     request<RepeatFaultReview>(`/work-orders/${id}/repeat-fault`, {
       method: "PUT", body: JSON.stringify(input),

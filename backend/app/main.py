@@ -3311,18 +3311,24 @@ def list_work_order_reserved_parts(
 def list_repeat_repair_quality(
     request: Request, response: Response, date_range: DateRange = Depends(read_date_range),
     vehicle_id: uuid.UUID | None = None, reason: str = Query(default="", max_length=repeat_faults.REASON_SEARCH_LIMIT),
-    offset: int = Query(default=0, ge=0),
+    reviewer_id: uuid.UUID | None = None, offset: int = Query(default=0, ge=0),
     limit: int = Query(default=25, ge=1, le=100), db: Session = Depends(get_db),
 ) -> schemas.RepeatRepairQualityPage:
     response.headers["Cache-Control"] = "private, no-store"
-    return repeat_faults.quality_page(db, request.state.owner_id, offset, limit, date_range, vehicle_id, reason.strip())
+    return repeat_faults.quality_page(db, request.state.owner_id, offset, limit, date_range, vehicle_id, reason.strip(), reviewer_id)
+
+
+@app.get(f"{settings.api_prefix}/quality/repeat-repairs/reviewers", response_model=list[schemas.RepeatRepairQualityReviewer])
+def list_repeat_repair_quality_reviewers(request: Request, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return repeat_faults.quality_reviewers(db, request.state.owner_id)
 
 
 @app.get(f"{settings.api_prefix}/quality/repeat-repairs/export.{{file_type}}")
 def export_repeat_repair_quality(
     request: Request, file_type: Literal["pdf", "csv"], date_range: DateRange = Depends(read_date_range),
     vehicle_id: uuid.UUID | None = None, reason: str = Query(default="", max_length=repeat_faults.REASON_SEARCH_LIMIT),
-    language: schemas.Language = "tr", db: Session = Depends(get_db),
+    reviewer_id: uuid.UUID | None = None, language: schemas.Language = "tr", db: Session = Depends(get_db),
 ) -> Response:
     owner_id = request.state.owner_id
     vehicle_description = None
@@ -3336,16 +3342,21 @@ def export_repeat_repair_quality(
             if selected else quality_report.label("unknown_vehicle", language)
         )
     reason = reason.strip()
-    data = repeat_faults.quality_export(db, owner_id, date_range, vehicle_id, reason)
+    selected_reviewer = None
+    if reviewer_id is not None:
+        reviewers = repeat_faults.quality_reviewers(db, owner_id, reviewer_id)
+        selected_reviewer = reviewers[0].name if reviewers else quality_report.label("unknown_reviewer", language)
+    data = repeat_faults.quality_export(db, owner_id, date_range, vehicle_id, reason, reviewer_id)
     workshop = workshop_name(db, owner_id) if file_type == "pdf" else None
     db.rollback()
     filename = "kalite-takibi"
     if workshop is not None:
         return pdf_response(quality_report.render_pdf(
-            data, date_range, vehicle_description, workshop, language, reason=reason,
+            data, date_range, vehicle_description, workshop, language, reason=reason, selected_reviewer=selected_reviewer,
         ), filename)
     return Response(
-        quality_report.render_csv(data, date_range, vehicle_description, language, reason=reason), media_type="text/csv",
+        quality_report.render_csv(data, date_range, vehicle_description, language, reason=reason, selected_reviewer=selected_reviewer),
+        media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}.csv"', "Cache-Control": "private, no-store"},
     )
 

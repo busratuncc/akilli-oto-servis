@@ -13,6 +13,7 @@ SHARED = {
     "list_work_orders", "get_work_order", "create_work_order", "update_work_order", "list_work_order_reserved_parts", "list_technicians",
     "get_work_order_review", "inspection_template", "list_inspection_reports", "get_work_order_inspection",
     "preview_repeat_faults", "get_repeat_fault", "list_repeat_repair_quality", "export_repeat_repair_quality",
+    "list_repeat_repair_quality_reviewers",
     "list_work_order_photos", "get_work_order_photo",
     "list_part_orders", "list_part_ready_notifications", "read_part_ready_notification", "list_work_order_part_notifications",
 }
