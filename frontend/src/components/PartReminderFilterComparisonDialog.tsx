@@ -129,8 +129,12 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const notSet = t("queue.reminderComparisonNotSet");
   const updateLabel = t("queue.reminderComparisonPreview.updatedCount", { count: updateCount });
   const removalLabel = t("queue.reminderComparisonPreview.removedCount", { count: removalCount });
-  const lastClearedFields = clearHistory.applied[clearHistory.applied.length - 1];
-  const nextClearFields = clearHistory.undone[clearHistory.undone.length - 1];
+  const undoCount = clearHistory.applied.length;
+  const redoCount = clearHistory.undone.length;
+  const undoLabel = t("queue.reminderComparisonUndoClear", { count: undoCount });
+  const redoLabel = t("queue.reminderComparisonRedoClear", { count: redoCount });
+  const lastClearedFields = clearHistory.applied[undoCount - 1];
+  const nextClearFields = clearHistory.undone[redoCount - 1];
   const clearedLabel = lastClearedFields
     ? t("queue.reminderComparisonVisibleCleared", { count: lastClearedFields.length })
     : nextClearFields ? t("queue.reminderComparisonClearUndone") : "";
@@ -158,7 +162,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 
   function restoreClearedSelection() {
     if (!lastClearedFields) return;
-    if (clearHistory.applied.length === 1) (resultViewButton ?? allViewButton).current?.focus();
+    if (undoCount === 1) (resultViewButton ?? allViewButton).current?.focus();
     setSelected((current) => new Set([...current, ...lastClearedFields]));
     setClearHistory((history) => ({
       applied: history.applied.slice(0, -1),
@@ -169,7 +173,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 
   function repeatClearedSelection() {
     if (!nextClearFields) return;
-    if (clearHistory.undone.length === 1) (resultViewButton ?? allViewButton).current?.focus();
+    if (redoCount === 1) (resultViewButton ?? allViewButton).current?.focus();
     const fields = nextClearFields.filter((field) => selected.has(field));
     removeSelections(fields);
     setClearHistory((history) => ({
@@ -191,6 +195,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
           })}
           {" · "}{updateLabel}{" · "}{removalLabel}
           {clearedLabel && <>{" · "}{clearedLabel}</>}
+          {" · "}{undoLabel}{" · "}{redoLabel}
         </p>
         <div className="queue-reminder-comparison-actions queue-reminder-comparison-views" role="group"
           aria-label={t("queue.reminderComparisonView")}>
@@ -225,9 +230,9 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
           <p>{clearedLabel}</p>
           <div className="queue-reminder-comparison-actions">
             <button type="button" className="ghost-button" disabled={selectionDisabled || !lastClearedFields}
-              onClick={restoreClearedSelection}>{t("queue.reminderComparisonUndoClear")}</button>
+              onClick={restoreClearedSelection}>{undoLabel}</button>
             <button type="button" className="ghost-button" disabled={selectionDisabled || !nextClearFields}
-              onClick={repeatClearedSelection}>{t("queue.reminderComparisonRedoClear")}</button>
+              onClick={repeatClearedSelection}>{redoLabel}</button>
           </div>
         </div>}
         <div className="queue-reminder-comparison-summary" role="group" aria-label={t("queue.reminderComparisonPreviewView")}>
