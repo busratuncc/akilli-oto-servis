@@ -260,13 +260,15 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
               <button type="button" className="ghost-button" aria-keyshortcuts={isMac ? "Meta+Z" : "Control+Z"}
                 disabled={selectionDisabled || !lastClearedFields}
                 onClick={restoreClearedSelection}>{undoLabel}</button>
-              <span aria-hidden="true">{isMac ? "Cmd+Z" : "Ctrl+Z"}</span>
+              <kbd aria-hidden="true">{isMac ? "Cmd+Z" : "Ctrl+Z"}</kbd>
             </div>
             <div className="queue-reminder-comparison-shortcut">
               <button type="button" className="ghost-button" aria-keyshortcuts={isMac ? "Meta+Shift+Z" : "Control+Y Control+Shift+Z"}
                 disabled={selectionDisabled || !nextClearFields}
                 onClick={repeatClearedSelection}>{redoLabel}</button>
-              <span aria-hidden="true">{isMac ? "Cmd+Shift+Z" : <>Ctrl+Y<br />Ctrl+Shift+Z</>}</span>
+              <div className="queue-reminder-comparison-keys" aria-hidden="true">
+                {isMac ? <kbd>Cmd+Shift+Z</kbd> : <><kbd>Ctrl+Y</kbd><kbd>Ctrl+Shift+Z</kbd></>}
+              </div>
             </div>
           </div>
         </div>}
