@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { CheckCircle2, Info, Languages, LogOut, Moon, RefreshCw, Server, Sun, X } from "lucide-react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
@@ -22,7 +22,7 @@ import { TeamJoinPage, TeamPage } from "./pages/TeamPage";
 import type { IntakeDraft } from "./pages/WorkOrdersPage";
 import { WorkOrdersPage } from "./pages/WorkOrdersPage";
 import { useTheme } from "./theme";
-import type { AuthUser, DashboardSummary, NoticeTone, Notify, Vehicle, WorkOrder } from "./types";
+import type { AuthUser, DashboardSummary, NoticeDetail, NoticeTone, Notify, Vehicle, WorkOrder } from "./types";
 
 const AppointmentsPage = lazy(() => import("./pages/AppointmentsPage").then((module) => ({ default: module.AppointmentsPage })));
 const VehiclesPage = lazy(() => import("./pages/VehiclesPage").then((module) => ({ default: module.VehiclesPage })));
@@ -69,12 +69,16 @@ function App() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [healthy, setHealthy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState<{ message: string; tone: NoticeTone } | null>(null);
+  const [notice, setNotice] = useState<{ message: string; tone: NoticeTone; details?: NoticeDetail[] } | null>(null);
+  const [openNoticeDetail, setOpenNoticeDetail] = useState<number | null>(null);
+  const noticeDetailId = useId();
+  const visibleNoticeDetail = openNoticeDetail === null ? undefined : notice?.details?.[openNoticeDetail];
   const [error, setError] = useState("");
   const [intakeDraft, setIntakeDraft] = useState<IntakeDraft | null>(null);
 
-  const notify = useCallback<Notify>((message, tone = "success") => {
-    setNotice({ message, tone });
+  const notify = useCallback<Notify>((message, tone = "success", details) => {
+    setOpenNoticeDetail(null);
+    setNotice({ message, tone, details });
   }, []);
 
   const refresh = useCallback(async () => {
@@ -125,10 +129,14 @@ function App() {
   }, [refresh, user?.id, user?.role]);
 
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || notice.details) return;
     const timeout = window.setTimeout(() => setNotice(null), 4000);
     return () => window.clearTimeout(timeout);
   }, [notice]);
+
+  useEffect(() => {
+    setNotice((current) => current?.details ? null : current);
+  }, [location.pathname, user?.id, user?.workshop_id]);
 
   const vehicleMap = useMemo(
     () => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])),
@@ -221,10 +229,25 @@ function App() {
           {error && <div className="toast error-toast"><X size={18} /><span>{error}</span><button onClick={() => setError("")}><X size={16} /></button></div>}
           <div className={notice ? `toast ${notice.tone}-toast` : undefined}>
             {notice && (notice.tone === "info" ? <Info size={18} aria-hidden="true" /> : <CheckCircle2 size={18} aria-hidden="true" />)}
-            <span role="status">{notice?.message}</span>
+            <span role="status">{notice?.message}{notice?.details && <span className="sr-only">
+              {". " + notice.details.map(({ label }) => label).join(". ")}
+            </span>}</span>
             {notice && <button type="button" aria-label={t("common.dismissNotification")} onClick={() => setNotice(null)}>
               <X size={16} aria-hidden="true" />
             </button>}
+            {notice?.details && <div className="toast-details">
+              <div className="toast-detail-buttons">
+                {notice.details.map(({ label }, index) => <button type="button" key={label}
+                  aria-expanded={openNoticeDetail === index} aria-controls={noticeDetailId}
+                  onClick={() => setOpenNoticeDetail((current) => current === index ? null : index)}>{label}</button>)}
+              </div>
+              <div id={noticeDetailId} className="toast-detail-content" hidden={!visibleNoticeDetail}
+                role="region" aria-label={visibleNoticeDetail?.label} tabIndex={0}>
+                {visibleNoticeDetail && (visibleNoticeDetail.items.length ?
+                  <ul>{visibleNoticeDetail.items.map((item) => <li key={item}>{item}</li>)}</ul>
+                  : <p>{visibleNoticeDetail.emptyMessage}</p>)}
+              </div>
+            </div>}
           </div>
 
           {!canOpenPage(user.role, location.pathname) ? <section className="panel"><p>{t("team.forbidden")}</p></section> : <Suspense fallback={<div className="loading-card">{t("common.loading")}</div>}><Routes>

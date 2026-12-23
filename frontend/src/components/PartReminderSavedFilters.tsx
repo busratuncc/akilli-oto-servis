@@ -4,7 +4,7 @@ import { Copy, Pencil, Star, Trash2, Users } from "lucide-react";
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
 import type { Notify, PartReminderHistoryFilters, PartReminderReportUnits, PartReminderSavedCriteria, PartReminderSavedFilter } from "../types";
-import { PartReminderFilterComparisonDialog, type ComparisonExitCounts, type DescribeReminderFilters } from "./PartReminderFilterComparisonDialog";
+import { PartReminderFilterComparisonDialog, type DescribeReminderFilters, type SavedComparisonChanges } from "./PartReminderFilterComparisonDialog";
 
 export type SavedFilterEditor = {
   name: string;
@@ -218,13 +218,26 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     if (discarded) notify(t("queue.reminderChangesNotSaved"), "info");
   }
 
-  function finishSourceRefresh(updated: PartReminderSavedFilter, exitCounts?: ComparisonExitCounts) {
+  function finishSourceRefresh(updated: PartReminderSavedFilter, savedChanges?: SavedComparisonChanges) {
     setComparingId(null);
     setError("");
     setSaved((current) => current.map((item) => item.id === updated.id ? updated : item));
     if (updated.is_default) onDefaultChange(updated);
     apply(updated.filters);
-    if (exitCounts) notify(t("queue.reminderFilterUpdated", exitCounts));
+    if (savedChanges) {
+      notify(t("queue.reminderFilterUpdated"), "success", [
+        {
+          label: t("queue.reminderFilterUpdatedCount", { count: savedChanges.updated.length }),
+          items: savedChanges.updated,
+          emptyMessage: t("queue.reminderFilterNoneUpdated"),
+        },
+        {
+          label: t("queue.reminderFilterRemovedCount", { count: savedChanges.removed.length }),
+          items: savedChanges.removed,
+          emptyMessage: t("queue.reminderFilterNoneRemoved"),
+        },
+      ]);
+    }
   }
 
   function openComparison(filterId: string) {

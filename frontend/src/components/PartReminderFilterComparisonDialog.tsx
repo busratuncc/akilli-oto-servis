@@ -15,13 +15,13 @@ const emptyViewMessages: Record<ComparisonView, string> = {
   removed: "queue.reminderComparisonNoRemovals",
 };
 export type DescribeReminderFilters = (criteria: PartReminderSavedCriteria) => [FilterField, string, string][];
-export type ComparisonExitCounts = { updated: number; removed: number };
+export type SavedComparisonChanges = { updated: string[]; removed: string[] };
 
 export function PartReminderFilterComparisonDialog({ filterId, describe, onClose, onSaved, onUnavailable }: {
   filterId: string;
   describe: DescribeReminderFilters;
   onClose: (discarded: boolean) => void;
-  onSaved: (filter: PartReminderSavedFilter, exitCounts?: ComparisonExitCounts) => void;
+  onSaved: (filter: PartReminderSavedFilter, savedChanges?: SavedComparisonChanges) => void;
   onUnavailable: () => void;
 }) {
   const { t } = useI18n();
@@ -132,11 +132,13 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     try {
       const updated = await api.refreshPartReminderSavedFilter(filterId, comparison, [...selected]);
       dialogRef.current?.close();
-      const changesSaved = updated.revision !== comparison.personal.revision;
-      onSaved(updated, confirmingDiscard ? {
-        updated: changesSaved ? updateCount : 0,
-        removed: changesSaved ? removalCount : 0,
-      } : undefined);
+      const savedChanges: SavedComparisonChanges | undefined = confirmingDiscard ? { updated: [], removed: [] } : undefined;
+      if (savedChanges && updated.revision !== comparison.personal.revision) {
+        for (const { label, previewChange } of differences) {
+          if (previewChange) savedChanges[previewChange].push(t(label));
+        }
+      }
+      onSaved(updated, savedChanges);
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 409) {
         setStale(true);
@@ -159,7 +161,8 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     const after = sourceValues.get(field) ?? "";
     const different = before !== after || comparison?.personal.filters[field] !== comparison?.source.filters[field];
     const removesCondition = !after && field !== "sort";
-    const previewChange = selected.has(field) ? (removesCondition ? "removed" : "updated") : undefined;
+    const previewChange: keyof SavedComparisonChanges | undefined = selected.has(field)
+      ? (removesCondition ? "removed" : "updated") : undefined;
     const fallback = field === "sort" ? defaultSort : notSet;
     return { field, label, before: before || fallback, after: after || fallback, different, previewChange, hasValue: Boolean(before || after) };
   }).filter(({ field, hasValue }) => hasValue || field === "sort");
