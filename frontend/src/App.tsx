@@ -40,6 +40,19 @@ const DailyCollectionsPage = lazy(() => import("./pages/DailyCollectionsPage"));
 
 type NoticeDetailView = number | "all";
 
+function focusNoticePage(list: HTMLDivElement, items: HTMLLIElement[], direction: -1 | 1) {
+  list.scrollTop += direction * list.clientHeight;
+  const top = list.getBoundingClientRect().top + list.clientTop;
+  const bottom = top + list.clientHeight;
+  const visible = items.map((item) => ({ item, bounds: item.getBoundingClientRect() }))
+    .filter(({ bounds }) => bounds.bottom > top && bounds.top < bottom);
+  const atEnd = list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
+  const target = direction > 0 && atEnd
+    ? visible.at(-1)
+    : visible.find(({ bounds }) => bounds.top >= top && bounds.bottom <= bottom) ?? visible[0];
+  target?.item.focus({ preventScroll: true });
+}
+
 const PAGE_TITLE_KEYS: Record<string, string> = {
   "/": "nav.dashboard",
   "/vehicles": "nav.vehicles",
@@ -175,10 +188,16 @@ function App() {
   function moveNoticeListFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const { key, currentTarget } = event;
-    if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+    const isPageKey = key === "PageUp" || key === "PageDown";
+    if (isPageKey) event.preventDefault();
+    if (!isPageKey && key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
 
     const items = Array.from(currentTarget.querySelectorAll<HTMLLIElement>("li[tabindex]"));
     if (items.length === 0) return;
+    if (isPageKey) {
+      focusNoticePage(currentTarget, items, key === "PageDown" ? 1 : -1);
+      return;
+    }
     event.preventDefault();
 
     const currentIndex = items.findIndex((item) => item === document.activeElement);
