@@ -70,9 +70,10 @@ function App() {
   const [healthy, setHealthy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ message: string; tone: NoticeTone; details?: NoticeDetail[] } | null>(null);
-  const [openNoticeDetail, setOpenNoticeDetail] = useState<number | null>(null);
+  const [openNoticeDetail, setOpenNoticeDetail] = useState<number | "all" | null>(null);
   const noticeDetailId = useId();
-  const visibleNoticeDetail = openNoticeDetail === null ? undefined : notice?.details?.[openNoticeDetail];
+  const showAllNoticeDetails = openNoticeDetail === "all";
+  const visibleNoticeDetails = notice?.details?.filter((_, index) => showAllNoticeDetails || openNoticeDetail === index) ?? [];
   const [error, setError] = useState("");
   const [intakeDraft, setIntakeDraft] = useState<IntakeDraft | null>(null);
 
@@ -240,11 +241,17 @@ function App() {
                 {notice.details.map(({ label }, index) => <button type="button" key={label}
                   aria-expanded={openNoticeDetail === index} aria-controls={noticeDetailId}
                   onClick={() => setOpenNoticeDetail((current) => current === index ? null : index)}>{label}</button>)}
+                {notice.details.length > 1 && <button type="button" aria-expanded={showAllNoticeDetails}
+                  aria-controls={noticeDetailId}
+                  onClick={() => setOpenNoticeDetail((current) => current === "all" ? null : "all")}>
+                  {t("common.showAll")}
+                </button>}
               </div>
-              <div id={noticeDetailId} className="toast-detail-content" hidden={!visibleNoticeDetail}
-                role="region" aria-label={visibleNoticeDetail?.label} tabIndex={0}>
-                {visibleNoticeDetail && (visibleNoticeDetail.items.length ?
-                  <ul>{visibleNoticeDetail.items.map(({ id, label, before, after }) => <li key={id}>
+              <div key={openNoticeDetail} id={noticeDetailId} className="toast-detail-content" hidden={visibleNoticeDetails.length === 0}
+                role="region" aria-label={showAllNoticeDetails ? t("common.allChanges") : visibleNoticeDetails[0]?.label} tabIndex={0}>
+                {visibleNoticeDetails.map((detail) => <div className="toast-detail-group" key={detail.label}>
+                  {showAllNoticeDetails && <h3>{detail.label}</h3>}
+                  {detail.items.length ? <ul>{detail.items.map(({ id, label, before, after }) => <li key={id}>
                     <strong>{label}</strong>
                     <dl>
                       <div>
@@ -257,7 +264,8 @@ function App() {
                       </div>}
                     </dl>
                   </li>)}</ul>
-                  : <p>{visibleNoticeDetail.emptyMessage}</p>)}
+                  : <p>{detail.emptyMessage}</p>}
+                </div>)}
               </div>
             </div>}
           </div>

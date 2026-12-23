@@ -570,6 +570,8 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .toast-detail-buttons button:hover, .toast-detail-buttons button[aria-expanded="true"] { background: color-mix(in srgb, currentColor 10%, transparent); }
 .toast button:focus-visible, .toast-detail-content:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .toast-detail-content { margin-top: 8px; padding: 8px 0 0; border-top: 1px solid currentColor; max-height: min(12rem, 35vh); overflow-y: auto; overflow-wrap: anywhere; }
+.toast-detail-group + .toast-detail-group { border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent); margin-top: 8px; padding-top: 8px; }
+.toast-detail-group h3 { font-size: inherit; margin: 0 0 5px; }
 .toast-detail-content ul { margin: 0; padding-inline-start: 20px; }
 .toast-detail-content li + li { margin-top: 8px; }
 .toast-detail-content dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 4px 10px; margin: 3px 0 0; }
