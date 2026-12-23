@@ -15,12 +15,13 @@ const emptyViewMessages: Record<ComparisonView, string> = {
   removed: "queue.reminderComparisonNoRemovals",
 };
 export type DescribeReminderFilters = (criteria: PartReminderSavedCriteria) => [FilterField, string, string][];
+export type ComparisonExitCounts = { updated: number; removed: number };
 
 export function PartReminderFilterComparisonDialog({ filterId, describe, onClose, onSaved, onUnavailable }: {
   filterId: string;
   describe: DescribeReminderFilters;
   onClose: (discarded: boolean) => void;
-  onSaved: (filter: PartReminderSavedFilter, savedOnExit: boolean) => void;
+  onSaved: (filter: PartReminderSavedFilter, exitCounts?: ComparisonExitCounts) => void;
   onUnavailable: () => void;
 }) {
   const { t } = useI18n();
@@ -131,7 +132,11 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     try {
       const updated = await api.refreshPartReminderSavedFilter(filterId, comparison, [...selected]);
       dialogRef.current?.close();
-      onSaved(updated, confirmingDiscard);
+      const changesSaved = updated.revision !== comparison.personal.revision;
+      onSaved(updated, confirmingDiscard ? {
+        updated: changesSaved ? updateCount : 0,
+        removed: changesSaved ? removalCount : 0,
+      } : undefined);
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 409) {
         setStale(true);
