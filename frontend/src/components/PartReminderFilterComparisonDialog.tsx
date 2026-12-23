@@ -35,12 +35,14 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const titleId = useId();
   const discardTitleId = useId();
   const discardDescriptionId = useId();
+  const discardListId = useId();
   const [comparison, setComparison] = useState<PartReminderFilterComparison | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  const [discardView, setDiscardView] = useState<"all" | "updated" | "removed">("all");
   const [selected, setSelected] = useState<Set<FilterField>>(() => new Set());
   const [clearHistory, setClearHistory] = useState<{ applied: FilterField[][]; undone: FilterField[][] }>({
     applied: [],
@@ -99,6 +101,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     }
     const activeElement = document.activeElement;
     focusBeforeDiscard.current = activeElement instanceof HTMLElement ? activeElement : null;
+    setDiscardView("all");
     setConfirmingDiscard(true);
   }
 
@@ -156,6 +159,8 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const notSet = t("queue.reminderComparisonNotSet");
   const updateLabel = t("queue.reminderComparisonPreview.updatedCount", { count: updateCount });
   const removalLabel = t("queue.reminderComparisonPreview.removedCount", { count: removalCount });
+  const discardRows = confirmingDiscard ? differences.filter(({ previewChange }) =>
+    previewChange && (discardView === "all" || discardView === previewChange)) : [];
   const undoCount = clearHistory.applied.length;
   const redoCount = clearHistory.undone.length;
   const undoLabel = t("queue.reminderComparisonUndoClear", { count: undoCount });
@@ -408,21 +413,25 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     </div>
     {confirmingDiscard && <div className="queue-reminder-comparison-body">
       <h3 id={discardTitleId}>{t("queue.reminderDiscardTitle")}</h3>
-      <div id={discardDescriptionId} className="queue-reminder-comparison-discard-description">
-        <p>{t("queue.reminderConfirmDiscardSelection", { count: selected.size })}</p>
-        <div className="queue-reminder-comparison-summary">
-          <span className="queue-reminder-comparison-discard-badge" data-change="updated">{updateLabel}</span>
-          <span className="queue-reminder-comparison-discard-badge" data-change="removed">{removalLabel}</span>
-        </div>
+      <p id={discardDescriptionId}>{t("queue.reminderConfirmDiscardSelection", { count: selected.size })}</p>
+      <div className="queue-reminder-comparison-summary" role="group" aria-label={t("queue.reminderDiscardView")}>
+        <button type="button" className="ghost-button" aria-pressed={discardView === "all"} aria-controls={discardListId}
+          onClick={() => setDiscardView("all")}>{t("common.all")}</button>
+        <button type="button" className="ghost-button" data-change="updated" aria-pressed={discardView === "updated"}
+          aria-controls={discardListId} onClick={() => setDiscardView("updated")}>{updateLabel}</button>
+        <button type="button" className="ghost-button" data-change="removed" aria-pressed={discardView === "removed"}
+          aria-controls={discardListId} onClick={() => setDiscardView("removed")}>{removalLabel}</button>
       </div>
-      <ul className="queue-reminder-comparison-discard-list">
-        {differences.map(({ field, label, previewChange }) => previewChange && <li key={field}>
-          <span>{t(label)}</span>
-          <span className="queue-reminder-comparison-discard-badge" data-change={previewChange}>
-            {t(`queue.reminderComparisonPreview.${previewChange}`)}
-          </span>
-        </li>)}
-      </ul>
+      <div id={discardListId}>
+        {discardRows.length > 0 ? <ul className="queue-reminder-comparison-discard-list">
+          {discardRows.map(({ field, label, previewChange }) => <li key={field}>
+            <span>{t(label)}</span>
+            <span className="queue-reminder-comparison-discard-badge" data-change={previewChange}>
+              {t(`queue.reminderComparisonPreview.${previewChange}`)}
+            </span>
+          </li>)}
+        </ul> : <p>{t(emptyViewMessages[discardView])}</p>}
+      </div>
       <div className="appointment-dialog-actions">
         <button ref={returnToComparisonButton} type="button" className="ghost-button" aria-keyshortcuts="Escape"
           onClick={() => setConfirmingDiscard(false)}>{t("queue.reminderReturnToComparison")}</button>

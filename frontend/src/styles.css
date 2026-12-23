@@ -1132,7 +1132,6 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-comparison { width: min(760px, calc(100% - 16px)); }
 .queue-reminder-comparison-body { display: grid; gap: 14px; padding: clamp(12px, 3vw, 22px); }
 .queue-reminder-comparison-body[hidden] { display: none; }
-.queue-reminder-comparison-discard-description { display: grid; gap: 8px; }
 .queue-reminder-comparison-discard-list {
   display: grid;
   gap: 6px;
