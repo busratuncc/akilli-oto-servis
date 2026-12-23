@@ -1,4 +1,4 @@
-import { CarFront, ClipboardCheck, ClipboardList, Clock3, Download, RefreshCw, ShieldCheck } from "lucide-react";
+import { CarFront, Clipboard, ClipboardCheck, ClipboardList, Clock3, Download, RefreshCw, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -83,10 +83,16 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
   summary: RepeatRepairQualitySummary | undefined;
   reasonCounts: Pick<RepeatRepairQualitySummary, "reason_recorded_count" | "reason_missing_count"> | undefined;
   reasonStatus: RepeatRepairQualityFilters["reasonStatus"];
-  onReasonStatusClick: (status: "recorded" | "missing") => void;
+  onReasonStatusClick: (status: RepeatRepairQualityFilters["reasonStatus"]) => void;
 }) {
   const { language, t } = useI18n();
   const formatCount = (count: number | undefined) => count === undefined ? "—" : formatNumber(count, language);
+  const totalJobs = reasonCounts && reasonCounts.reason_recorded_count + reasonCounts.reason_missing_count;
+  const statusCards = [
+    { status: "", label: "quality.allJobs", count: totalJobs, icon: Clipboard, color: "blue" },
+    { status: "recorded", label: "quality.recordedJobs", count: reasonCounts?.reason_recorded_count, icon: ClipboardCheck, color: "green" },
+    { status: "missing", label: "quality.missingJobs", count: reasonCounts?.reason_missing_count, icon: ClipboardList, color: "purple" },
+  ] as const;
   return <section className="quality-summary" aria-label={t("quality.summary")} aria-busy={summary === undefined}>
     <article className="metric-card">
       <span className="metric-icon blue" aria-hidden="true"><CarFront size={21} /></span>
@@ -103,20 +109,16 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
           : t("quality.measuredReturns", { count: formatNumber(summary.measured_returns, language) })}</small>}
       </div>
     </article>
-    <button type="button" className="metric-card quality-summary-filter" aria-pressed={reasonStatus === "recorded"}
-      onClick={() => onReasonStatusClick("recorded")}>
-      <span className="metric-icon green" aria-hidden="true"><ClipboardCheck size={21} /></span>
-      <span className="quality-summary-filter-copy">
-        <strong>{formatCount(reasonCounts?.reason_recorded_count)}</strong><span>{t("quality.recordedJobs")}</span>
-      </span>
-    </button>
-    <button type="button" className="metric-card quality-summary-filter" aria-pressed={reasonStatus === "missing"}
-      onClick={() => onReasonStatusClick("missing")}>
-      <span className="metric-icon purple" aria-hidden="true"><ClipboardList size={21} /></span>
-      <span className="quality-summary-filter-copy">
-        <strong>{formatCount(reasonCounts?.reason_missing_count)}</strong><span>{t("quality.missingJobs")}</span>
-      </span>
-    </button>
+    <div className="quality-summary-filters">
+      {statusCards.map(({ status, label, count, icon: Icon, color }) => <button key={status} type="button"
+        className="metric-card quality-summary-filter" aria-pressed={reasonStatus === status}
+        onClick={() => onReasonStatusClick(status)}>
+        <span className={`metric-icon ${color}`} aria-hidden="true"><Icon size={21} /></span>
+        <span className="quality-summary-filter-copy">
+          <strong>{formatCount(count)}</strong><span>{t(label)}</span>
+        </span>
+      </button>)}
+    </div>
   </section>;
 }
 
@@ -224,8 +226,10 @@ export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
       onReasonStatusClick={(status) => {
         const reasonStatus = filters.reasonStatus === status ? "" : status;
         setDraft((current) => ({ ...current, reasonStatus }));
-        setFilters({ ...filters, reasonStatus });
-        setOffset(0);
+        if (reasonStatus !== filters.reasonStatus) {
+          setFilters({ ...filters, reasonStatus });
+          setOffset(0);
+        }
       }} />}
     {result &&
       <div className="quality-export">

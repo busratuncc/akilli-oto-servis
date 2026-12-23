@@ -483,7 +483,9 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .repeat-fault-reason dt { font-weight: 700; }
 .repeat-fault-reason dd { margin: 0; white-space: pre-wrap; }
 .quality-records { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
-.quality-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
+.quality-summary { display: flex; flex-wrap: wrap; gap: 14px; }
+.quality-summary > .metric-card { flex: 1 1 200px; min-width: 0; }
+.quality-summary-filters { display: grid; flex: 3 1 570px; min-width: 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 14px; }
 .quality-summary .metric-card div > span { margin-top: 5px; color: var(--muted); font-size: .79rem; }
 .quality-summary .metric-card small { margin-top: 4px; }
 .quality-summary-filter { color: inherit; text-align: start; }
