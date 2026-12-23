@@ -1,6 +1,6 @@
 import csv
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO, StringIO
 from uuid import UUID
 
@@ -29,6 +29,8 @@ LABELS = {
     "reason_status": ("Tekrar nedeni durumu", "Cause recording status"),
     "recorded_count": ("Nedeni kaydedilen işler", "Jobs with a recorded cause"),
     "missing_count": ("Nedeni kaydedilmeyen işler", "Jobs without a recorded cause"),
+    "recorded_rate": ("Nedeni kaydedilen iş oranı (%)", "Jobs with a recorded cause (%)"),
+    "missing_rate": ("Nedeni kaydedilmeyen iş oranı (%)", "Jobs without a recorded cause (%)"),
     "has_reason": ("Kaydedildi", "Recorded"),
     "reviewer_filter": ("Kaydeden usta filtresi", "Recorded by filter"),
     "reviewer": ("Kaydeden usta", "Recorded by"),
@@ -96,17 +98,30 @@ def _filter_rows(
 
 def _summary_rows(data: schemas.RepeatRepairQualityPage, language: schemas.Language, *, for_pdf: bool):
     summary = data.summary
+    total_jobs = len(data.rows)
     average: float | str | None = summary.average_days_to_return
     if for_pdf:
         average = label("not_measured", language) if average is None else number(Decimal(str(average)), language, money=False)
-    return [
-        (label("total_jobs", language), len(data.rows)),
+    rows = [
+        (label("total_jobs", language), total_jobs),
         (label("vehicles", language), summary.vehicle_count),
         (label("average", language), average),
         (label("measured", language), summary.measured_returns),
-        (label("recorded_count", language), summary.reason_recorded_count),
-        (label("missing_count", language), summary.reason_missing_count),
     ]
+    for count_label, rate_label, count in (
+        ("recorded_count", "recorded_rate", summary.reason_recorded_count),
+        ("missing_count", "missing_rate", summary.reason_missing_count),
+    ):
+        rate = (Decimal(100 * count) / total_jobs if total_jobs else Decimal(0)).quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP,
+        )
+        if for_pdf:
+            value = number(rate, language, money=False)
+            formatted_rate = f"%{value}" if language == "tr" else f"{value}%"
+            rows.append((label(count_label, language), f"{count} · {formatted_rate}"))
+        else:
+            rows.extend(((label(count_label, language), count), (label(rate_label, language), rate)))
+    return rows
 
 
 def _report_timestamp(value: datetime, language: schemas.Language, *, for_pdf: bool) -> str:

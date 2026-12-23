@@ -87,6 +87,9 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
 }) {
   const { language, t } = useI18n();
   const formatCount = (count: number | undefined) => count === undefined ? "—" : formatNumber(count, language);
+  const percentFormat = new Intl.NumberFormat(language === "tr" ? "tr-TR" : "en-GB", {
+    style: "percent", maximumFractionDigits: 1,
+  });
   const totalJobs = reasonCounts && reasonCounts.reason_recorded_count + reasonCounts.reason_missing_count;
   const statusCards = [
     { status: "", label: "quality.allJobs", count: totalJobs, icon: Clipboard, color: "blue" },
@@ -115,7 +118,11 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
         onClick={() => onReasonStatusClick(status)}>
         <span className={`metric-icon ${color}`} aria-hidden="true"><Icon size={21} /></span>
         <span className="quality-summary-filter-copy">
-          <strong>{formatCount(count)}</strong><span>{t(label)}</span>
+          <span className="quality-summary-filter-value">
+            <strong>{formatCount(count)}</strong>
+            {status && count !== undefined && <small>{percentFormat.format(totalJobs ? count / totalJobs : 0)}</small>}
+          </span>
+          <span>{t(label)}</span>
         </span>
       </button>)}
     </div>

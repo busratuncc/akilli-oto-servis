@@ -490,6 +490,8 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .quality-summary .metric-card small { margin-top: 4px; }
 .quality-summary-filter { color: inherit; text-align: start; }
 .quality-summary .metric-card > .quality-summary-filter-copy { display: grid; margin: 0; color: inherit; font-size: inherit; }
+.quality-summary-filter-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.quality-summary .quality-summary-filter-value small { margin: 0; color: var(--muted); font-size: .8rem; font-weight: 700; }
 .quality-summary-filter:hover, .quality-summary-filter[aria-pressed="true"] { border-color: var(--orange); }
 .quality-summary-filter[aria-pressed="true"] { outline: 1px solid var(--orange); outline-offset: -2px; }
 .quality-summary-filter:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }

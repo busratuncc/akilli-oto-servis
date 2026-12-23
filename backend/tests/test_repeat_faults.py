@@ -214,6 +214,17 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
         "rows": [third], "has_more": False, "summary": data["summary"],
     }
 
+    unfiltered_csv = owner.get(f"{endpoint}/export.csv", params={"vehicle_id": vehicle})
+    assert unfiltered_csv.status_code == 200
+    unfiltered_rows = list(csv.reader(StringIO(unfiltered_csv.content.decode("utf-8-sig"))))
+    unfiltered_summary = {row[0]: row[1] for row in unfiltered_rows[unfiltered_rows.index([]) + 1:]}
+    assert unfiltered_summary["Nedeni kaydedilen iş oranı (%)"] == "66.7"
+    assert unfiltered_summary["Nedeni kaydedilmeyen iş oranı (%)"] == "33.3"
+    unfiltered_pdf = " ".join(" ".join(pdf_pages(
+        owner.get(f"{endpoint}/export.pdf", params={"vehicle_id": vehicle}), "kalite-takibi",
+    )).split())
+    assert "2 · %66,7 1 · %33,3" in unfiltered_pdf
+
     for status, expected_rows, recorded, missing, status_label, average in (
         ("recorded", [first, third], 2, 0, "Kaydedildi", 1),
         ("missing", [second], 0, 1, "Kaydedilmedi", 0),
@@ -238,11 +249,15 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
         assert csv_summary["Tekrar nedeni durumu"] == status_label
         assert csv_summary["Nedeni kaydedilen işler"] == str(recorded)
         assert csv_summary["Nedeni kaydedilmeyen işler"] == str(missing)
+        recorded_rate, missing_rate = (100, 0) if status == "recorded" else (0, 100)
+        assert csv_summary["Nedeni kaydedilen iş oranı (%)"] == f"{recorded_rate}.0"
+        assert csv_summary["Nedeni kaydedilmeyen iş oranı (%)"] == f"{missing_rate}.0"
 
         pdf = " ".join(" ".join(pdf_pages(owner.get(f"{endpoint}/export.pdf", params=filters), "kalite-takibi")).split())
         assert f"Tekrar nedeni durumu · {status_label}" in pdf
         assert "Toplam iş sayısı" in pdf
-        assert f"Nedeni kaydedilmeyen işler {len(expected_rows)} 1 {average} 1 {recorded} {missing}" in pdf
+        assert (f"Nedeni kaydedilmeyen işler {len(expected_rows)} 1 {average} 1 "
+                f"{recorded} · %{recorded_rate} {missing} · %{missing_rate}") in pdf
         assert all(code in pdf for code in expected_codes)
         assert all(
             f"SE-{row['work_order_id'][:6].upper()}" not in pdf
@@ -376,12 +391,13 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
         "Toplam iş sayısı": "3",
         "Geri dönen araç sayısı": "1", "Ortalama dönüş süresi (gün)": "3.5", "Süresi hesaplanan dönüşler": "2",
         "Nedeni kaydedilen işler": "3", "Nedeni kaydedilmeyen işler": "0",
+        "Nedeni kaydedilen iş oranı (%)": "100.0", "Nedeni kaydedilmeyen iş oranı (%)": "0.0",
         "Dönüş başlangıç tarihi": "11.10.2026", "Dönüş bitiş tarihi": "11.10.2026", "Seçilen araç": "QA-EXPORT · Test Car",
     }
 
     pdf = "\n".join(pdf_pages(owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi"))
     pdf_content = " ".join(pdf.split())
-    assert "Nedeni kaydedilmeyen işler 3 1 3,5 2 3 0" in pdf_content
+    assert "Nedeni kaydedilmeyen işler 3 1 3,5 2 3 · %100 0 · %0" in pdf_content
     for text in (
         "Kalite takibi", "Geri dönen araç sayısı", "Ortalama dönüş süresi (gün)", "3,5", "Dönüş süresi (gün)",
         "Hesaplanamadı", "Bobin soketi gevşek", "İkinci satır.", "Tekrar nedeni", "Kaydeden usta", "11.10.2026", "QA-EXPORT",
@@ -401,10 +417,13 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     empty_rows = list(csv.reader(StringIO(empty_csv.content.decode("utf-8-sig"))))
     assert empty_rows[1] == []
     assert empty_rows[2][:2] == ["Total work orders", "0"]
+    empty_summary = {row[0]: row[1] for row in empty_rows[2:]}
+    assert empty_summary["Jobs with a recorded cause (%)"] == "0.0"
+    assert empty_summary["Jobs without a recorded cause (%)"] == "0.0"
     empty_pdf = "\n".join(pdf_pages(outsider.get(f"{base}/export.pdf", params=empty_filters), "kalite-takibi"))
     empty_pdf_content = " ".join(empty_pdf.split())
     assert "Total work orders" in empty_pdf_content
-    assert "Jobs without a recorded cause 0 0 Unavailable 0 0 0" in empty_pdf_content
+    assert "Jobs without a recorded cause 0 0 Unavailable 0 0 · 0% 0 · 0%" in empty_pdf_content
     assert "No return visits match the selected filters." in empty_pdf
     assert "QA-EXPORT" not in empty_pdf
 
