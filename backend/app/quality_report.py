@@ -1,0 +1,169 @@
+import csv
+from decimal import Decimal
+from io import BytesIO, StringIO
+from uuid import UUID
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.platypus import LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from app import scheduling, schemas
+from app.csv_export import csv_cell
+from app.date_range import DateRange
+from app.pdf_documents import (
+    ACCENT, BOLD, BORDER, INK, MARGIN, MUTED, PALE, REGULAR, build_document, display_date, number, paragraph,
+    prepare_fonts,
+)
+
+LABELS = {
+    "title": ("Kalite takibi", "Quality tracking"),
+    "start": ("Dönüş başlangıç tarihi", "Return date from"),
+    "end": ("Dönüş bitiş tarihi", "Return date through"),
+    "dates": ("Dönüş tarih aralığı", "Return date range"),
+    "selected_vehicle": ("Seçilen araç", "Selected vehicle"),
+    "all_dates": ("Tüm tarihler", "All dates"),
+    "all_vehicles": ("Tüm araçlar", "All vehicles"),
+    "unknown_vehicle": ("Araç bulunamadı", "Vehicle unavailable"),
+    "vehicles": ("Geri dönen araç sayısı", "Vehicles that returned"),
+    "average": ("Ortalama dönüş süresi (gün)", "Average time to return (days)"),
+    "measured": ("Süresi hesaplanan dönüşler", "Returns with known intervals"),
+    "vehicle": ("Araç", "Vehicle"),
+    "previous": ("Önceki onarım", "Previous repair"),
+    "visit": ("Dönüş iş emri", "Return work order"),
+    "returned": ("Dönüş tarihi", "Return date"),
+    "duration": ("Dönüş süresi (gün)", "Time to return (days)"),
+    "baseline": ("Hesaplama başlangıcı", "Measured from"),
+    "reason": ("Tekrar nedeni", "Cause of recurrence"),
+    "delivery": ("Önceki teslim", "Previous handover"),
+    "repair_completion": ("Onarım bitişi", "Repair completion"),
+    "no_records": ("Seçili filtrelere uygun dönüş kaydı yok.", "No return visits match the selected filters."),
+    "not_measured": ("Hesaplanamadı", "Unavailable"),
+    "no_reason": ("Kaydedilmedi", "Not recorded"),
+}
+HEADERS = ("vehicle", "previous", "visit", "returned", "duration", "baseline", "reason")
+
+
+def label(name: str, language: schemas.Language) -> str:
+    return LABELS[name][0 if language == "tr" else 1]
+
+
+def _order_code(order_id: UUID) -> str:
+    return f"SE-{order_id.hex[:6].upper()}"
+
+
+def _filter_rows(
+    dates: DateRange, selected_vehicle: str | None, language: schemas.Language,
+) -> list[tuple[str, str]]:
+    rows = [
+        (label(key, language), display_date(day, language))
+        for key, day in (("start", dates.start_date), ("end", dates.end_date)) if day is not None
+    ]
+    if not rows:
+        rows.append((label("dates", language), label("all_dates", language)))
+    rows.append((label("selected_vehicle", language), selected_vehicle or label("all_vehicles", language)))
+    return rows
+
+
+def _summary_rows(summary: schemas.RepeatRepairQualitySummary, language: schemas.Language, *, for_pdf: bool):
+    average: float | str | None = summary.average_days_to_return
+    if for_pdf:
+        average = label("not_measured", language) if average is None else number(Decimal(str(average)), language, money=False)
+    return [
+        (label("vehicles", language), summary.vehicle_count),
+        (label("average", language), average),
+        (label("measured", language), summary.measured_returns),
+    ]
+
+
+def _row_values(row: schemas.RepeatRepairQualityRow, language: schemas.Language, *, for_pdf: bool):
+    returned = row.returned_at.astimezone(scheduling.WORKSHOP_TIMEZONE)
+    returned_text = (
+        f"{display_date(returned.date(), language)} {returned:%H:%M}" if for_pdf else returned.isoformat(timespec="seconds")
+    )
+    previous = _order_code(row.previous_order_id)
+    duration = row.days_to_return
+    reason = row.repeat_reason
+    if for_pdf:
+        if row.previous_actions or row.previous_diagnosis:
+            previous += "\n" + (row.previous_actions or row.previous_diagnosis or "")
+        if duration is None:
+            duration = label("not_measured", language)
+        if not reason:
+            reason = label("no_reason", language)
+    return [
+        f"{row.vehicle_code} · {row.vehicle_description}", previous, _order_code(row.work_order_id), returned_text,
+        duration, label(row.return_clock, language) if row.return_clock else "", reason,
+    ]
+
+
+def render_csv(
+    data: schemas.RepeatRepairQualityPage, dates: DateRange, selected_vehicle: str | None, language: schemas.Language,
+) -> str:
+    output = StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow([label(key, language) for key in HEADERS])
+    for row in data.rows:
+        writer.writerow([csv_cell(value) for value in _row_values(row, language, for_pdf=False)])
+    writer.writerow([])
+    for name, value in [
+        *_summary_rows(data.summary, language, for_pdf=False),
+        *_filter_rows(dates, selected_vehicle, language),
+    ]:
+        writer.writerow([name, csv_cell(value), *([""] * (len(HEADERS) - 2))])
+    return "\ufeff" + output.getvalue()
+
+
+def render_pdf(
+    data: schemas.RepeatRepairQualityPage, dates: DateRange, selected_vehicle: str | None,
+    workshop: str, language: schemas.Language,
+) -> bytes:
+    prepare_fonts()
+    page_size = landscape(A4)
+    buffer = BytesIO()
+    title = label("title", language)
+    doc = SimpleDocTemplate(
+        buffer, pagesize=page_size, leftMargin=MARGIN, rightMargin=MARGIN,
+        topMargin=48, bottomMargin=48, title=title, author=workshop,
+    )
+    body = ParagraphStyle("qualityBody", fontName=REGULAR, fontSize=8, leading=11, textColor=INK)
+    caption = ParagraphStyle("qualityCaption", parent=body, fontName=BOLD, textColor=ACCENT, spaceAfter=4)
+    heading = ParagraphStyle("qualityTitle", parent=body, fontName=BOLD, fontSize=23, leading=29, spaceAfter=7)
+    meta = ParagraphStyle("qualityMeta", parent=body, textColor=MUTED, spaceAfter=3)
+    header = ParagraphStyle("qualityHeader", parent=body, fontName=BOLD, textColor=colors.white)
+    stat_value = ParagraphStyle("qualityStat", parent=body, fontName=BOLD, fontSize=14, leading=18)
+    width = page_size[0] - 2 * MARGIN - 12
+
+    story = [paragraph(workshop, caption), paragraph(title, heading)]
+    story.extend(paragraph(f"{name} · {value}", meta) for name, value in _filter_rows(dates, selected_vehicle, language))
+    stats = [
+        [paragraph(name, meta), paragraph(str(value), stat_value)]
+        for name, value in _summary_rows(data.summary, language, for_pdf=True)
+    ]
+    cards = Table(list(zip(*stats)), colWidths=[width / len(stats)] * len(stats), hAlign="LEFT")
+    cards.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), PALE),
+        ("LINEBELOW", (0, -1), (-1, -1), 0.4, BORDER),
+        ("TOPPADDING", (0, 0), (-1, 0), 8),
+        ("BOTTOMPADDING", (0, -1), (-1, -1), 8),
+    ]))
+    story.extend([Spacer(1, 6), cards, Spacer(1, 14)])
+
+    if data.rows:
+        rows = [[paragraph(label(key, language), header) for key in HEADERS]]
+        rows.extend([paragraph("" if value is None else str(value), body)
+                     for value in _row_values(row, language, for_pdf=True)] for row in data.rows)
+        table = LongTable(rows, colWidths=[114, 126, 83, 83, 82, 90, width - 578], repeatRows=1, splitInRow=1, hAlign="LEFT")
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), INK),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, PALE]),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ("LINEBELOW", (0, 1), (-1, -1), 0.35, BORDER),
+        ]))
+        story.append(table)
+    else:
+        story.append(paragraph(label("no_records", language), body))
+    build_document(doc, story, reference=title, language=language)
+    return buffer.getvalue()

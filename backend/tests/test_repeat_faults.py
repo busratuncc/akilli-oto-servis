@@ -1,9 +1,12 @@
+import csv
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from uuid import UUID
 
 from fastapi.testclient import TestClient
 
 from app import main, models
+from test_financial_pdf import pdf_pages
 from test_team_and_photos import checked, create_invite
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
 
@@ -260,3 +263,74 @@ def test_quality_filters_by_istanbul_return_date_and_vehicle_before_aggregating(
         "rows": [], "has_more": False,
         "summary": {"vehicle_count": 0, "average_days_to_return": None, "measured_returns": 0},
     }
+
+
+def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
+    owner, outsider = clients
+    vehicle = create_vehicle(owner, "QA-EXPORT")
+    other_vehicle = create_vehicle(owner, "QA-EXCLUDED")
+    foreign = create_vehicle(outsider, "QA-FOREIGN")
+    returned = datetime(2026, 10, 11, 9, tzinfo=timezone.utc)
+
+    def visit(client, vehicle_id, return_at, days, reason):
+        previous = create_order(client, vehicle_id, "P0300", status="completed", actions="Bobin değiştirildi.")
+        completed = return_at - timedelta(days=days) if days is not None else None
+        set_times(previous, (completed or return_at) - timedelta(days=1), completed)
+        current = create_order(client, vehicle_id, "P0300")
+        set_times(current, return_at)
+        checked(client.put(f"/api/work-orders/{current['id']}/repeat-fault", json={
+            "previous_order_id": previous["id"], "decision": "confirmed", "repeat_reason": reason, "version": None,
+        }))
+        return f"SE-{current['id'][:6].upper()}"
+
+    first = visit(owner, vehicle, returned, 0, "Bobin soketi gevşek, ölçüm tekrarlandı.\nİkinci satır.")
+    second = visit(owner, vehicle, returned + timedelta(hours=1), 7, "=2+3")
+    missing = visit(owner, vehicle, returned + timedelta(hours=2), None, "Eski kayıtta onarım saati yok.")
+    outside_date = visit(owner, vehicle, returned + timedelta(days=1), 18, "Filtre dışı tarih.")
+    outside_vehicle = visit(owner, other_vehicle, returned, 11, "Filtre dışı araç.")
+    outside_owner = visit(outsider, foreign, returned, 21, "Başka atölye.")
+    checked(owner.patch(f"/api/vehicles/{vehicle}/archive", json={"archived": True}))
+    base = "/api/quality/repeat-repairs"
+    filters = {"start_date": "2026-10-11", "end_date": "2026-10-11", "vehicle_id": vehicle, "limit": 1}
+    listing = checked(owner.get(base, params=filters))
+    assert len(listing["rows"]) == 1 and listing["has_more"]
+    assert listing["summary"] == {"vehicle_count": 1, "average_days_to_return": 3.5, "measured_returns": 2}
+
+    saved_csv = owner.get(f"{base}/export.csv", params=filters)
+    assert saved_csv.status_code == 200
+    assert saved_csv.headers["content-type"] == "text/csv; charset=utf-8"
+    assert saved_csv.headers["content-disposition"] == 'attachment; filename="kalite-takibi.csv"'
+    assert saved_csv.headers["cache-control"] == "private, no-store"
+    assert saved_csv.content.startswith(b"\xef\xbb\xbf")
+    rows = list(csv.reader(StringIO(saved_csv.content.decode("utf-8-sig"))))
+    assert rows[0][4:] == ["Dönüş süresi (gün)", "Hesaplama başlangıcı", "Tekrar nedeni"]
+    assert [row[2] for row in rows[1:4]] == [missing, second, first]
+    assert [row[4] for row in rows[1:4]] == ["", "7", "0"]
+    assert rows[2][-1] == "'=2+3"
+    assert rows[3][-1] == "Bobin soketi gevşek, ölçüm tekrarlandı.\nİkinci satır."
+    assert {row[0]: row[1] for row in rows[5:]} == {
+        "Geri dönen araç sayısı": "1", "Ortalama dönüş süresi (gün)": "3.5", "Süresi hesaplanan dönüşler": "2",
+        "Dönüş başlangıç tarihi": "11.10.2026", "Dönüş bitiş tarihi": "11.10.2026", "Seçilen araç": "QA-EXPORT · Test Car",
+    }
+
+    pdf = "\n".join(pdf_pages(owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi"))
+    pdf_content = " ".join(pdf.split())
+    for text in (
+        "Kalite takibi", "Geri dönen araç sayısı", "Ortalama dönüş süresi (gün)", "3,5", "Dönüş süresi (gün)",
+        "Hesaplanamadı", "Bobin soketi gevşek", "İkinci satır.", "Tekrar nedeni", "11.10.2026", "QA-EXPORT",
+        missing, second, first,
+    ):
+        assert text in pdf_content
+    for excluded in (outside_date, outside_vehicle, outside_owner, "QA-EXCLUDED", "QA-FOREIGN"):
+        assert excluded not in pdf and excluded not in saved_csv.text
+    for format in ("csv", "pdf"):
+        path = f"{base}/export.{format}"
+        assert TestClient(main.app).get(path).status_code == 401
+        assert outsider.get(path, params=filters).status_code == 200
+        assert "QA-EXPORT" not in outsider.get(path, params=filters).text
+        assert owner.get(path, params={"start_date": "2026-10-12", "end_date": "2026-10-11"}).status_code == 422
+    empty_pdf = "\n".join(pdf_pages(outsider.get(f"{base}/export.pdf", params={
+        **filters, "language": "en",
+    }), "kalite-takibi"))
+    assert "No return visits match the selected filters." in empty_pdf
+    assert "QA-EXPORT" not in empty_pdf

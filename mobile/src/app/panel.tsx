@@ -13,7 +13,7 @@ import { useSession } from "../session";
 import { shareReport } from "../shareReport";
 import { Button, Center, IconButton, Notice } from "../ui";
 
-const exportPath = /^\/api\/(?:inventory\/movements\/export\.(?:csv|pdf)|workshop-queue\/part-reminder-batches\/export\.(?:csv|pdf)|work-orders\/reviews\/export\.csv|work-orders\/[\da-f-]{36}\/handover\/pdf|vehicles\/[\da-f-]{36}\/history\/pdf|(?:estimates|invoices)\/[\da-f-]{36}\/pdf)$/i;
+const exportPath = /^\/api\/(?:(?:inventory\/movements|workshop-queue\/part-reminder-batches|quality\/repeat-repairs)\/export\.(?:csv|pdf)|work-orders\/reviews\/export\.csv|work-orders\/[\da-f-]{36}\/handover\/pdf|vehicles\/[\da-f-]{36}\/history\/pdf|(?:estimates|invoices)\/[\da-f-]{36}\/pdf)$/i;
 
 function getUrl(value: string) {
   try { return new URL(value, siteUrl); } catch { return null; }

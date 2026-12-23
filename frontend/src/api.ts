@@ -148,6 +148,18 @@ function vehicleHistoryQuery(startDate: string, endDate: string) {
   return query;
 }
 
+function qualityQuery(filters: RepeatRepairQualityFilters) {
+  const query = vehicleHistoryQuery(filters.startDate, filters.endDate);
+  if (filters.vehicleId) query.set("vehicle_id", filters.vehicleId);
+  return query;
+}
+
+function qualityExportPath(filters: RepeatRepairQualityFilters, language: "tr" | "en", format: "pdf" | "csv") {
+  const query = qualityQuery(filters);
+  query.set("language", language);
+  return `/quality/repeat-repairs/export.${format}?${query}`;
+}
+
 function stockMovementQuery(filters: StockMovementFilters) {
   const query = vehicleHistoryQuery(filters.startDate, filters.endDate);
   if (filters.partId) query.set("part_id", filters.partId);
@@ -293,12 +305,15 @@ export const api = {
   getRepeatFault: (id: string, signal?: AbortSignal) =>
     request<RepeatFault>(`/work-orders/${id}/repeat-fault`, { signal }),
   repeatRepairQuality: (filters: RepeatRepairQualityFilters, offset: number, limit: number, signal: AbortSignal) => {
-    const query = vehicleHistoryQuery(filters.startDate, filters.endDate);
-    if (filters.vehicleId) query.set("vehicle_id", filters.vehicleId);
+    const query = qualityQuery(filters);
     query.set("offset", String(offset));
     query.set("limit", String(limit));
     return request<RepeatRepairQualityPage>(`/quality/repeat-repairs?${query}`, { cache: "no-store", signal });
   },
+  repeatRepairQualityPdfPath: (filters: RepeatRepairQualityFilters, language: "tr" | "en") =>
+    qualityExportPath(filters, language, "pdf"),
+  repeatRepairQualityCsvUrl: (filters: RepeatRepairQualityFilters, language: "tr" | "en") =>
+    `${API_URL}${qualityExportPath(filters, language, "csv")}`,
   saveRepeatFaultReview: (id: string, input: Pick<RepeatFaultReview, "decision" | "previous_order_id"> & { version: string | null; repeat_reason?: string }) =>
     request<RepeatFaultReview>(`/work-orders/${id}/repeat-fault`, {
       method: "PUT", body: JSON.stringify(input),

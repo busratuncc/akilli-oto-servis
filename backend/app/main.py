@@ -26,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
 from app import access, customer_tracking, financial_pdf, handover_pdf, obd, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
-from app import delivery_suggestions, part_reminder_report
+from app import delivery_suggestions, part_reminder_report, quality_report
 from app.config import settings
 from app.csv_export import csv_cell
 from app.database import SessionLocal, get_db
@@ -3315,6 +3315,34 @@ def list_repeat_repair_quality(
 ) -> schemas.RepeatRepairQualityPage:
     response.headers["Cache-Control"] = "private, no-store"
     return repeat_faults.quality_page(db, request.state.owner_id, offset, limit, date_range, vehicle_id)
+
+
+@app.get(f"{settings.api_prefix}/quality/repeat-repairs/export.{{file_type}}")
+def export_repeat_repair_quality(
+    request: Request, file_type: Literal["pdf", "csv"], date_range: DateRange = Depends(read_date_range),
+    vehicle_id: uuid.UUID | None = None, language: schemas.Language = "tr", db: Session = Depends(get_db),
+) -> Response:
+    owner_id = request.state.owner_id
+    vehicle_description = None
+    if vehicle_id is not None:
+        vehicle = models.Vehicle
+        selected = db.execute(select(vehicle.anonymous_code, vehicle.brand, vehicle.model).where(
+            vehicle.id == vehicle_id, vehicle.owner_id == owner_id,
+        )).one_or_none()
+        vehicle_description = (
+            f"{selected.anonymous_code} · {selected.brand} {selected.model}"
+            if selected else quality_report.label("unknown_vehicle", language)
+        )
+    data = repeat_faults.quality_export(db, owner_id, date_range, vehicle_id)
+    workshop = workshop_name(db, owner_id) if file_type == "pdf" else None
+    db.rollback()
+    filename = "kalite-takibi"
+    if workshop is not None:
+        return pdf_response(quality_report.render_pdf(data, date_range, vehicle_description, workshop, language), filename)
+    return Response(
+        quality_report.render_csv(data, date_range, vehicle_description, language), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.csv"', "Cache-Control": "private, no-store"},
+    )
 
 
 @app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/repeat-faults", response_model=list[schemas.RepeatFaultCandidate])

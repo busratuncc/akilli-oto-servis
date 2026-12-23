@@ -1,8 +1,9 @@
-import { CarFront, Clock3, RefreshCw, ShieldCheck } from "lucide-react";
+import { CarFront, Clock3, Download, RefreshCw, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api";
+import { PdfDownloadButton } from "../components/PdfDownloadButton";
 import { useI18n } from "../i18n";
 import type { RepeatRepairQualityFilters, RepeatRepairQualityPage, RepeatRepairQualityRow, RepeatRepairQualitySummary, Vehicle } from "../types";
 import { formatDate, formatNumber, orderCode } from "../utils";
@@ -155,7 +156,15 @@ export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
       setFilters(next);
       setOffset(0);
     }} />
-    {result && <QualitySummary summary={result.summary} />}
+    {result && <>
+      <QualitySummary summary={result.summary} />
+      <div className="quality-export">
+        <PdfDownloadButton key={JSON.stringify(filters)} pdfPath={(locale) => api.repeatRepairQualityPdfPath(filters, locale)} />
+        <a className="ghost-button" href={api.repeatRepairQualityCsvUrl(filters, language)}>
+          <Download size={16} aria-hidden="true" /> {t("inventory.exportMovements")}
+        </a>
+      </div>
+    </>}
     {result === undefined ? <p className="loading-card" role="status">{t("common.loading")}</p>
       : result === null ? <p className="inline-warning" role="alert">{t("quality.loadError")}</p>
         : result.rows.length ? <ul className="quality-records">{result.rows.map((row) => <RepairRecord key={row.work_order_id} row={row} />)}</ul>
