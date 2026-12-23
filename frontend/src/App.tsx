@@ -244,7 +244,13 @@ function App() {
               <div id={noticeDetailId} className="toast-detail-content" hidden={!visibleNoticeDetail}
                 role="region" aria-label={visibleNoticeDetail?.label} tabIndex={0}>
                 {visibleNoticeDetail && (visibleNoticeDetail.items.length ?
-                  <ul>{visibleNoticeDetail.items.map((item) => <li key={item}>{item}</li>)}</ul>
+                  <ul>{visibleNoticeDetail.items.map(({ id, label, before, after }) => <li key={id}>
+                    <strong>{label}</strong>
+                    <dl>
+                      <div><dt>{t("common.previousValue")}</dt><dd>{before}</dd></div>
+                      {after !== undefined && <div><dt>{t("common.newValue")}</dt><dd>{after}</dd></div>}
+                    </dl>
+                  </li>)}</ul>
                   : <p>{visibleNoticeDetail.emptyMessage}</p>)}
               </div>
             </div>}

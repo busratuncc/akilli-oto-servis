@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
-import type { PartReminderFilterComparison, PartReminderHistoryFilters, PartReminderSavedCriteria, PartReminderSavedFilter } from "../types";
+import type { NoticeDetailItem, PartReminderFilterComparison, PartReminderHistoryFilters, PartReminderSavedCriteria, PartReminderSavedFilter } from "../types";
 
 type FilterField = keyof PartReminderHistoryFilters;
 type ComparisonView = "all" | "different" | "unselected" | "selected" | "updated" | "removed";
@@ -15,7 +15,7 @@ const emptyViewMessages: Record<ComparisonView, string> = {
   removed: "queue.reminderComparisonNoRemovals",
 };
 export type DescribeReminderFilters = (criteria: PartReminderSavedCriteria) => [FilterField, string, string][];
-export type SavedComparisonChanges = { updated: string[]; removed: string[] };
+export type SavedComparisonChanges = { updated: NoticeDetailItem[]; removed: NoticeDetailItem[] };
 
 export function PartReminderFilterComparisonDialog({ filterId, describe, onClose, onSaved, onUnavailable }: {
   filterId: string;
@@ -134,8 +134,14 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       dialogRef.current?.close();
       const savedChanges: SavedComparisonChanges | undefined = confirmingDiscard ? { updated: [], removed: [] } : undefined;
       if (savedChanges && updated.revision !== comparison.personal.revision) {
-        for (const { label, previewChange } of differences) {
-          if (previewChange) savedChanges[previewChange].push(t(label));
+        const savedValues = new Map(describe(updated.filters).map(([field, , value]) => [field, value]));
+        for (const { field, label, before, previewChange } of differences) {
+          const item = { id: field, label: t(label), before };
+          if (previewChange === "removed") savedChanges.removed.push(item);
+          if (previewChange === "updated") {
+            const after = savedValues.get(field) || (field === "sort" ? defaultSort : notSet);
+            savedChanges.updated.push({ ...item, after });
+          }
         }
       }
       onSaved(updated, savedChanges);
@@ -487,8 +493,8 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
               {t(`queue.reminderComparisonPreview.${previewChange}`)}
             </span>
             <dl className="queue-reminder-comparison-discard-values">
-              <div><dt>{t("queue.reminderDiscardPreviousValue")}</dt><dd className="queue-reminder-comparison-discard-old">{before}</dd></div>
-              <div><dt>{t("queue.reminderDiscardNewValue")}</dt><dd className="queue-reminder-comparison-discard-new">{after}</dd></div>
+              <div><dt>{t("common.previousValue")}</dt><dd className="queue-reminder-comparison-discard-old">{before}</dd></div>
+              <div><dt>{t("common.newValue")}</dt><dd className="queue-reminder-comparison-discard-new">{after}</dd></div>
             </dl>
           </li>)}
         </ul> : <p>{t(emptyViewMessages[discardView])}</p>}

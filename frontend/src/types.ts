@@ -1,5 +1,6 @@
 export type NoticeTone = "success" | "info";
-export type NoticeDetail = { label: string; items: string[]; emptyMessage: string };
+export type NoticeDetailItem = { id: string; label: string; before: string; after?: string };
+export type NoticeDetail = { label: string; items: NoticeDetailItem[]; emptyMessage: string };
 export type Notify = (message: string, tone?: NoticeTone, details?: NoticeDetail[]) => void;
 
 export type Vehicle = {
