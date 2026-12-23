@@ -74,6 +74,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 
   function close() {
     if (saving) return;
+    if (selected.size > 0 && !window.confirm(t("queue.reminderConfirmDiscardSelection"))) return;
     if (unavailable) onUnavailable();
     onClose();
   }
