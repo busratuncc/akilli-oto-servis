@@ -274,6 +274,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     onKeyDown={handleShortcut}
     onCancel={(event) => {
       event.preventDefault();
+      if (saving) return;
       if (confirmingDiscard) setConfirmingDiscard(false);
       else requestClose();
     }}>
@@ -437,10 +438,14 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
           </li>)}
         </ul> : <p>{t(emptyViewMessages[discardView])}</p>}
       </div>
+      {error && <p className="inline-warning" role="alert">{t(error)}</p>}
       <div className="appointment-dialog-actions">
-        <button ref={returnToComparisonButton} type="button" className="ghost-button" aria-keyshortcuts="Escape"
+        <button ref={returnToComparisonButton} type="button" className="ghost-button" aria-keyshortcuts="Escape" disabled={saving}
           onClick={() => setConfirmingDiscard(false)}>{t("queue.reminderReturnToComparison")}</button>
-        <button type="button" className="primary-button" onClick={close}>{t("queue.reminderExitWithoutSaving")}</button>
+        <button type="button" className="ghost-button" disabled={saving} onClick={close}>{t("queue.reminderExitWithoutSaving")}</button>
+        <button type="button" className="primary-button" disabled={!canConfirm} onClick={() => void confirm()}>
+          {t(saving ? "common.saving" : "queue.reminderSaveAndExit")}
+        </button>
       </div>
     </div>}
   </dialog>;
