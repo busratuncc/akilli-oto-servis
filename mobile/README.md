@@ -42,14 +42,15 @@ Windows’ta Gradle veya CMake uzun ya da Türkçe karakter içeren yollarda hat
 ```powershell
 $env:GRADLE_USER_HOME = "C:\Temp\akilli-gradle"
 $env:EXPO_PUBLIC_LOCAL_PREVIEW = "1"
-$env:EXPO_PUBLIC_API_URL = "http://10.0.2.2:8000/api"
+$env:EXPO_PUBLIC_API_URL = "http://127.0.0.1:5174/api"
 npx expo prebuild --platform android --no-install
 cd android
 .\gradlew.bat :app:assembleRelease -PreactNativeArchitectures=x86_64 --max-workers=2
+adb reverse tcp:5174 tcp:5174
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-APK, Expo Go ve Metro olmadan başlar. `x86_64` derlemesi bu mimarideki Android emülatörleri içindir. Test paketi `tr.com.akilliotoservis.app.local` kimliğini ve yerel Docker API’sini kullanır. Play sürümünü ayrı bir derlemede, yerel önizleme ayarı kapalıyken ve Play için kullanılan imzayla üretin.
+APK, Expo Go ve Metro olmadan başlar. `x86_64` derlemesi bu mimarideki Android emülatörleri içindir. Test paketi `tr.com.akilliotoservis.app.local` kimliğini kullanır. Docker’daki web paneli ve API, emülatöre yönlendirilen 5174 portundan açılır. Emülatörü yeniden başlattıktan sonra `adb reverse tcp:5174 tcp:5174` komutunu tekrar çalıştırın. Birden çok cihaz bağlıysa ADB komutlarına `-s` ile ilgili cihazın seri numarasını ekleyin. Play sürümünü ayrı bir derlemede, yerel önizleme ayarı kapalıyken ve Play için kullanılan imzayla üretin.
 
 ## Google Play paketi
 

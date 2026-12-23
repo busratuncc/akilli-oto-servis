@@ -32,11 +32,13 @@ export type IntakeHistory = {
 export type IntakeSchedule = { appointments: IntakeAppointment[]; histories: IntakeHistory[] };
 
 const productionOrigin = "https://akilliotoservis.com.tr";
-const localPreview = __DEV__ || process.env.EXPO_PUBLIC_LOCAL_PREVIEW === "1";
-const configured = localPreview ? process.env.EXPO_PUBLIC_API_URL ?? `${productionOrigin}/api` : `${productionOrigin}/api`;
+const localPreview = process.env.EXPO_PUBLIC_LOCAL_PREVIEW === "1";
+const defaultApiUrl = localPreview ? "http://127.0.0.1:5174/api" : `${productionOrigin}/api`;
+const allowLocalApi = __DEV__ || localPreview;
+const configured = allowLocalApi ? process.env.EXPO_PUBLIC_API_URL ?? defaultApiUrl : defaultApiUrl;
 const base = new URL(configured);
 if (base.href !== `${base.origin}/api` || (base.origin !== productionOrigin && (
-  !localPreview || base.protocol !== "http:" || !["10.0.2.2", "127.0.0.1", "localhost"].includes(base.hostname)
+  !allowLocalApi || base.protocol !== "http:" || !["10.0.2.2", "127.0.0.1", "localhost"].includes(base.hostname)
 ))) {
   throw new Error("Geçersiz API adresi. Canlı sunucuyu veya yerel geliştirme adresini kullanın.");
 }
@@ -135,7 +137,7 @@ export const api = {
     const delivery = response.data as AuthMessage;
     return {
       auth: delivery.user ? { user: delivery.user, session: sessionFrom(response.headers) } : null,
-      localCode: localPreview && base.origin !== productionOrigin ? delivery.local_code : null,
+      localCode: allowLocalApi && base.origin !== productionOrigin ? delivery.local_code : null,
       needsPasswordSetup: delivery.needs_password_setup,
     };
   },
