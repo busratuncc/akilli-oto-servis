@@ -247,8 +247,14 @@ function App() {
                   <ul>{visibleNoticeDetail.items.map(({ id, label, before, after }) => <li key={id}>
                     <strong>{label}</strong>
                     <dl>
-                      <div><dt>{t("common.previousValue")}</dt><dd>{before}</dd></div>
-                      {after !== undefined && <div><dt>{t("common.newValue")}</dt><dd>{after}</dd></div>}
+                      <div>
+                        <dt>{t("common.previousValue")}</dt>
+                        <dd className={after === undefined ? "toast-detail-value-removed" : undefined}>{before}</dd>
+                      </div>
+                      {after !== undefined && <div>
+                        <dt>{t("common.newValue")}</dt>
+                        <dd className="toast-detail-value-new">{after}</dd>
+                      </div>}
                     </dl>
                   </li>)}</ul>
                   : <p>{visibleNoticeDetail.emptyMessage}</p>)}
