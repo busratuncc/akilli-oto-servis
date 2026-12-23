@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Info, Languages, LogOut, Moon, RefreshCw, Server, Sun, X } from "lucide-react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
@@ -71,9 +71,11 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ message: string; tone: NoticeTone; details?: NoticeDetail[] } | null>(null);
   const [openNoticeDetail, setOpenNoticeDetail] = useState<number | "all" | null>(null);
+  const noticeDetailsRef = useRef<HTMLDivElement>(null);
   const noticeDetailId = useId();
   const showAllNoticeDetails = openNoticeDetail === "all";
   const visibleNoticeDetails = notice?.details?.filter((_, index) => showAllNoticeDetails || openNoticeDetail === index) ?? [];
+  const noticeDetailsExpanded = visibleNoticeDetails.length > 0;
   const [error, setError] = useState("");
   const [intakeDraft, setIntakeDraft] = useState<IntakeDraft | null>(null);
 
@@ -138,6 +140,20 @@ function App() {
   useEffect(() => {
     setNotice((current) => current?.details ? null : current);
   }, [location.pathname, user?.id, user?.workshop_id]);
+
+  useEffect(() => {
+    if (!noticeDetailsExpanded) return;
+    function closeNoticeDetails(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || document.querySelector("dialog:modal")) return;
+      event.preventDefault();
+      if (document.getElementById(noticeDetailId)?.contains(document.activeElement)) {
+        noticeDetailsRef.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus();
+      }
+      setOpenNoticeDetail(null);
+    }
+    window.addEventListener("keydown", closeNoticeDetails);
+    return () => window.removeEventListener("keydown", closeNoticeDetails);
+  }, [noticeDetailId, noticeDetailsExpanded]);
 
   const vehicleMap = useMemo(
     () => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])),
@@ -236,7 +252,7 @@ function App() {
             {notice && <button type="button" aria-label={t("common.dismissNotification")} onClick={() => setNotice(null)}>
               <X size={16} aria-hidden="true" />
             </button>}
-            {notice?.details && <div className="toast-details">
+            {notice?.details && <div className="toast-details" ref={noticeDetailsRef}>
               <div className="toast-detail-buttons">
                 {notice.details.map(({ label }, index) => <button type="button" key={label}
                   aria-expanded={openNoticeDetail === index} aria-controls={noticeDetailId}
@@ -247,7 +263,7 @@ function App() {
                   {t(showAllNoticeDetails ? "common.hideAll" : "common.showAll")}
                 </button>}
               </div>
-              <div key={openNoticeDetail} id={noticeDetailId} className="toast-detail-content" hidden={visibleNoticeDetails.length === 0}
+              <div key={openNoticeDetail} id={noticeDetailId} className="toast-detail-content" hidden={!noticeDetailsExpanded}
                 role="region" aria-label={showAllNoticeDetails ? t("common.allChanges") : visibleNoticeDetails[0]?.label} tabIndex={0}>
                 {visibleNoticeDetails.map((detail) => <div className="toast-detail-group" key={detail.label}>
                   {showAllNoticeDetails && <h3>{detail.label}</h3>}
