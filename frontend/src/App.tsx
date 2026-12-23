@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Info, Languages, LogOut, Moon, RefreshCw, Server, Sun, X } from "lucide-react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
@@ -73,7 +73,8 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ message: string; tone: NoticeTone; details?: NoticeDetail[] } | null>(null);
   const [openNoticeDetail, setOpenNoticeDetail] = useState<NoticeDetailView | null>(null);
-  const noticeDetailsRef = useRef<HTMLDivElement>(null);
+  const noticeListRef = useRef<HTMLDivElement>(null);
+  const noticeListTriggerRef = useRef<HTMLButtonElement>(null);
   const noticeDetailId = useId();
   const showAllNoticeDetails = openNoticeDetail === "all";
   const noticeDetailButtons: { view: NoticeDetailView; label: string }[] =
@@ -148,19 +149,21 @@ function App() {
     setNotice((current) => current?.details ? null : current);
   }, [location.pathname, user?.id, user?.workshop_id]);
 
+  useLayoutEffect(() => {
+    if (noticeDetailsExpanded) noticeListRef.current?.focus({ preventScroll: true });
+  }, [openNoticeDetail, noticeDetailsExpanded]);
+
   useEffect(() => {
     if (!noticeDetailsExpanded) return;
     function closeNoticeDetails(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || document.querySelector("dialog:modal")) return;
       event.preventDefault();
-      if (document.getElementById(noticeDetailId)?.contains(document.activeElement)) {
-        noticeDetailsRef.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus();
-      }
       setOpenNoticeDetail(null);
+      noticeListTriggerRef.current?.focus({ preventScroll: true });
     }
     window.addEventListener("keydown", closeNoticeDetails);
     return () => window.removeEventListener("keydown", closeNoticeDetails);
-  }, [noticeDetailId, noticeDetailsExpanded]);
+  }, [noticeDetailsExpanded]);
 
   const vehicleMap = useMemo(
     () => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])),
@@ -259,18 +262,21 @@ function App() {
             {notice && <button type="button" aria-label={t("common.dismissNotification")} onClick={() => setNotice(null)}>
               <X size={16} aria-hidden="true" />
             </button>}
-            {notice?.details && <div className="toast-details" ref={noticeDetailsRef}>
+            {notice?.details && <div className="toast-details">
               <div className="toast-detail-buttons">
                 {noticeDetailButtons.map(({ view, label }) => <div className="toast-detail-shortcut" key={view}>
                   <button type="button" aria-expanded={openNoticeDetail === view} aria-controls={noticeDetailId}
                     aria-keyshortcuts={openNoticeDetail === view ? "Escape" : undefined}
-                    onClick={() => setOpenNoticeDetail((current) => current === view ? null : view)}>
+                    onClick={(event) => {
+                      noticeListTriggerRef.current = event.currentTarget;
+                      setOpenNoticeDetail((current) => current === view ? null : view);
+                    }}>
                     {label}
                   </button>
                   {openNoticeDetail === view && <kbd aria-hidden="true">Esc</kbd>}
                 </div>)}
               </div>
-              <div key={openNoticeDetail} id={noticeDetailId} className="toast-detail-content" hidden={!noticeDetailsExpanded}
+              <div key={openNoticeDetail} ref={noticeListRef} id={noticeDetailId} className="toast-detail-content" hidden={!noticeDetailsExpanded}
                 role="region" aria-label={showAllNoticeDetails ? t("common.allChanges") : visibleNoticeDetails[0]?.label} tabIndex={0}>
                 {visibleNoticeDetails.map((detail) => <div className="toast-detail-group" key={detail.label}>
                   {showAllNoticeDetails && <h3>{detail.label}</h3>}
