@@ -1132,6 +1132,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-comparison { width: min(760px, calc(100% - 16px)); }
 .queue-reminder-comparison-body { display: grid; gap: 14px; padding: clamp(12px, 3vw, 22px); }
 .queue-reminder-comparison-body[hidden] { display: none; }
+.queue-reminder-comparison-discard-description { display: grid; gap: 8px; }
 .queue-reminder-comparison-discard-list {
   display: grid;
   gap: 6px;
@@ -1139,9 +1140,9 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
   padding-inline-start: 24px;
   overflow-wrap: anywhere;
 }
+.queue-reminder-comparison-discard-list .queue-reminder-comparison-discard-badge { margin-inline-start: 8px; }
 .queue-reminder-comparison-discard-badge {
   display: inline-block;
-  margin-inline-start: 8px;
   padding: 2px 7px;
   border-radius: 6px;
   font-size: .8rem;

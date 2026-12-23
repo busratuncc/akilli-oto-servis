@@ -408,7 +408,13 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     </div>
     {confirmingDiscard && <div className="queue-reminder-comparison-body">
       <h3 id={discardTitleId}>{t("queue.reminderDiscardTitle")}</h3>
-      <p id={discardDescriptionId}>{t("queue.reminderConfirmDiscardSelection", { count: selected.size })}</p>
+      <div id={discardDescriptionId} className="queue-reminder-comparison-discard-description">
+        <p>{t("queue.reminderConfirmDiscardSelection", { count: selected.size })}</p>
+        <div className="queue-reminder-comparison-summary">
+          <span className="queue-reminder-comparison-discard-badge" data-change="updated">{updateLabel}</span>
+          <span className="queue-reminder-comparison-discard-badge" data-change="removed">{removalLabel}</span>
+        </div>
+      </div>
       <ul className="queue-reminder-comparison-discard-list">
         {differences.map(({ field, label, previewChange }) => previewChange && <li key={field}>
           <span>{t(label)}</span>
