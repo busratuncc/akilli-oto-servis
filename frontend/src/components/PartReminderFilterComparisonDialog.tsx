@@ -109,6 +109,14 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     setConfirmingDiscard(true);
   }
 
+  function handleEscape() {
+    if (confirmingDiscard) {
+      if (!saving) setConfirmingDiscard(false);
+    } else {
+      requestClose();
+    }
+  }
+
   async function confirm() {
     if (!comparison || !canConfirm) return;
     setSaving(true);
@@ -227,6 +235,12 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   }
 
   function handleShortcut(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      if (!event.repeat) handleEscape();
+      return;
+    }
+
     const hasShortcutModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     if (event.defaultPrevented || saving || !hasShortcutModifier ||
       event.altKey || event.nativeEvent.isComposing) return;
@@ -285,9 +299,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     onKeyDown={handleShortcut}
     onCancel={(event) => {
       event.preventDefault();
-      if (saving) return;
-      if (confirmingDiscard) setConfirmingDiscard(false);
-      else requestClose();
+      handleEscape();
     }}>
     <div className="queue-reminder-comparison-body" hidden={confirmingDiscard}>
       <h3 id={titleId}>{t("queue.reminderComparisonTitle")}</h3>
@@ -451,8 +463,11 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       </div>
       {error && <p className="inline-warning" role="alert">{t(error)}</p>}
       <div className="appointment-dialog-actions">
-        <button ref={returnToComparisonButton} type="button" className="ghost-button" aria-keyshortcuts="Escape" disabled={saving}
-          onClick={() => setConfirmingDiscard(false)}>{t("queue.reminderReturnToComparison")}</button>
+        <div className="queue-reminder-comparison-shortcut">
+          <button ref={returnToComparisonButton} type="button" className="ghost-button" aria-keyshortcuts="Escape" disabled={saving}
+            onClick={handleEscape}>{t("queue.reminderReturnToComparison")}</button>
+          <kbd aria-hidden="true">Esc</kbd>
+        </div>
         <div className="queue-reminder-comparison-shortcut">
           <button type="button" className="ghost-button" aria-keyshortcuts={`${ariaModifier}+Shift+Enter`}
             disabled={saving} onClick={close}>{t("queue.reminderExitWithoutSaving")}</button>
