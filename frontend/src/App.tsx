@@ -257,11 +257,14 @@ function App() {
                 {notice.details.map(({ label }, index) => <button type="button" key={label}
                   aria-expanded={openNoticeDetail === index} aria-controls={noticeDetailId}
                   onClick={() => setOpenNoticeDetail((current) => current === index ? null : index)}>{label}</button>)}
-                {notice.details.length > 1 && <button type="button" aria-expanded={showAllNoticeDetails}
-                  aria-controls={noticeDetailId}
-                  onClick={() => setOpenNoticeDetail((current) => current === "all" ? null : "all")}>
-                  {t(showAllNoticeDetails ? "common.hideAll" : "common.showAll")}
-                </button>}
+                {notice.details.length > 1 && <div className="toast-detail-shortcut">
+                  <button type="button" aria-expanded={showAllNoticeDetails} aria-controls={noticeDetailId}
+                    aria-keyshortcuts={showAllNoticeDetails ? "Escape" : undefined}
+                    onClick={() => setOpenNoticeDetail((current) => current === "all" ? null : "all")}>
+                    {t(showAllNoticeDetails ? "common.hideAll" : "common.showAll")}
+                  </button>
+                  {showAllNoticeDetails && <kbd aria-hidden="true">Esc</kbd>}
+                </div>}
               </div>
               <div key={openNoticeDetail} id={noticeDetailId} className="toast-detail-content" hidden={!noticeDetailsExpanded}
                 role="region" aria-label={showAllNoticeDetails ? t("common.allChanges") : visibleNoticeDetails[0]?.label} tabIndex={0}>
