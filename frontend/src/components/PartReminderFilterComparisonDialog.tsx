@@ -196,11 +196,12 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     if (event.defaultPrevented || selectionDisabled || !hasShortcutModifier || event.altKey || event.nativeEvent.isComposing) return;
 
     const key = event.key.toLowerCase();
+    const isConfirm = key === "enter" && !event.shiftKey;
     const isSelectAll = key === "a" && !event.shiftKey;
     const isClearVisible = key === "backspace" && !event.shiftKey && resultViewButton !== null;
     const isUndo = key === "z" && !event.shiftKey;
     const isRedo = (key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey && !isMac);
-    if (!isSelectAll && !isClearVisible && !isUndo && !isRedo) return;
+    if (!isConfirm && !isSelectAll && !isClearVisible && !isUndo && !isRedo) return;
 
     const target = event.target;
     if (target instanceof HTMLElement && (target.isContentEditable ||
@@ -208,6 +209,10 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 
     event.preventDefault();
     if (event.repeat) return;
+    if (isConfirm) {
+      void confirm();
+      return;
+    }
     if (isSelectAll) {
       if (canSelectAll) {
         if (view === "unselected") unselectedViewButton.current?.focus();
@@ -356,11 +361,18 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       {!comparison && !error && <p role="status">{t("common.loading")}</p>}
       {error && <p className="inline-warning" role="alert">{t(error)}</p>}
       <div className="appointment-dialog-actions">
-        <button type="button" className="ghost-button" disabled={saving} onClick={close}>{t("common.cancel")}</button>
+        <div className="queue-reminder-comparison-shortcut">
+          <button type="button" className="ghost-button" aria-keyshortcuts="Escape" disabled={saving}
+            onClick={close}>{t("common.cancel")}</button>
+          <kbd aria-hidden="true">Esc</kbd>
+        </div>
         {(stale || (!comparison && !!error && !unavailable)) &&
           <button type="button" className="secondary-button" onClick={reload}>{t("queue.reminderReloadComparison")}</button>}
-        {comparison && !stale && !unavailable && <button type="button" className="primary-button" disabled={!canConfirm}
-          onClick={() => void confirm()}>{t("queue.reminderApproveSourceRefresh")}</button>}
+        {comparison && !stale && !unavailable && <div className="queue-reminder-comparison-shortcut">
+          <button type="button" className="primary-button" aria-keyshortcuts={isMac ? "Meta+Enter" : "Control+Enter"}
+            disabled={!canConfirm} onClick={() => void confirm()}>{t("queue.reminderApproveSourceRefresh")}</button>
+          <kbd aria-hidden="true">{isMac ? "Cmd+Enter" : "Ctrl+Enter"}</kbd>
+        </div>}
       </div>
     </div>
   </dialog>;
