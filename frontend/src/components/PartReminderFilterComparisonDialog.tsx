@@ -25,6 +25,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 }) {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const allViewButton = useRef<HTMLButtonElement>(null);
   const selectedViewButton = useRef<HTMLButtonElement>(null);
   const unselectedViewButton = useRef<HTMLButtonElement>(null);
   const updatedViewButton = useRef<HTMLButtonElement>(null);
@@ -36,6 +37,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const [selected, setSelected] = useState<Set<FilterField>>(() => new Set());
+  const [clearedFields, setClearedFields] = useState<FilterField[]>([]);
   const [view, setView] = useState<ComparisonView>("all");
   const unavailable = error === "queue.reminderSourceUnavailable";
 
@@ -61,6 +63,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     setComparison(null);
     setStale(false);
     setSelected(new Set());
+    setClearedFields([]);
     setError("");
     setLoadVersion((version) => version + 1);
   }
@@ -117,25 +120,36 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       case "all": return true;
     }
   });
-  const clearVisibleOnly = view === "updated" || view === "removed";
+  const resultViewButton = view === "updated" ? updatedViewButton : view === "removed" ? removedViewButton : null;
   const selectionDisabled = saving || stale || unavailable;
   const canConfirm = !selectionDisabled && (!hasDifferences || selected.size > 0);
   const notSet = t("queue.reminderComparisonNotSet");
   const updateLabel = t("queue.reminderComparisonPreview.updatedCount", { count: updateCount });
   const removalLabel = t("queue.reminderComparisonPreview.removedCount", { count: removalCount });
+  const clearedLabel = clearedFields.length
+    ? t("queue.reminderComparisonVisibleCleared", { count: clearedFields.length }) : "";
 
   function clearSelection() {
-    if (clearVisibleOnly) {
-      const viewButton = view === "updated" ? updatedViewButton : removedViewButton;
-      viewButton.current?.focus();
+    if (resultViewButton) {
+      const fields = visibleRows.map(({ field }) => field);
+      resultViewButton.current?.focus();
       setSelected((current) => {
         const next = new Set(current);
-        for (const { field } of visibleRows) next.delete(field);
+        for (const field of fields) next.delete(field);
         return next;
       });
+      setClearedFields(fields);
     } else {
       setSelected(new Set());
+      setClearedFields([]);
     }
+    setError("");
+  }
+
+  function restoreClearedSelection() {
+    (resultViewButton ?? allViewButton).current?.focus();
+    setSelected((current) => new Set([...current, ...clearedFields]));
+    setClearedFields([]);
     setError("");
   }
 
@@ -150,10 +164,11 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
             different: changedFields.length, unselected: unselectedCount, selected: selected.size,
           })}
           {" · "}{updateLabel}{" · "}{removalLabel}
+          {clearedLabel && <>{" · "}{clearedLabel}</>}
         </p>
         <div className="queue-reminder-comparison-actions queue-reminder-comparison-views" role="group"
           aria-label={t("queue.reminderComparisonView")}>
-          <button type="button" className="ghost-button" aria-pressed={view === "all"} onClick={() => setView("all")}>
+          <button ref={allViewButton} type="button" className="ghost-button" aria-pressed={view === "all"} onClick={() => setView("all")}>
             {t("common.all")}
           </button>
           <button type="button" className="ghost-button" aria-pressed={view === "different"} onClick={() => setView("different")}>
@@ -175,9 +190,15 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
             {t("queue.reminderComparisonSelectAll")}
           </button>
           <button type="button" className="ghost-button"
-            disabled={selectionDisabled || (clearVisibleOnly ? visibleRows.length === 0 : selected.size === 0)}
+            disabled={selectionDisabled || (resultViewButton ? visibleRows.length === 0 : selected.size === 0)}
             onClick={clearSelection}>
-            {t(clearVisibleOnly ? "queue.reminderComparisonClearVisibleSelection" : "queue.reminderComparisonClearSelection")}
+            {t(resultViewButton ? "queue.reminderComparisonClearVisibleSelection" : "queue.reminderComparisonClearSelection")}
+          </button>
+        </div>}
+        {clearedLabel && <div className="queue-reminder-comparison-actions queue-reminder-comparison-undo">
+          <p>{clearedLabel}</p>
+          <button type="button" className="ghost-button" disabled={selectionDisabled} onClick={restoreClearedSelection}>
+            {t("queue.reminderComparisonUndoClear")}
           </button>
         </div>}
         <div className="queue-reminder-comparison-summary" role="group" aria-label={t("queue.reminderComparisonPreviewView")}>
