@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { CheckCircle2, Info, Languages, LogOut, Moon, RefreshCw, Server, Sun, X } from "lucide-react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
@@ -172,6 +172,24 @@ function App() {
 
   const consumeDraft = useCallback(() => setIntakeDraft(null), []);
 
+  function moveNoticeListFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const { key, currentTarget } = event;
+    if (key !== "ArrowDown" && key !== "ArrowUp") return;
+
+    const items = Array.from(currentTarget.querySelectorAll<HTMLLIElement>("li[tabindex]"));
+    if (items.length === 0) return;
+    event.preventDefault();
+
+    const currentIndex = items.findIndex((item) => item === document.activeElement);
+    const nextIndex = key === "ArrowDown"
+      ? Math.min(currentIndex + 1, items.length - 1)
+      : currentIndex < 0 ? items.length - 1 : Math.max(currentIndex - 1, 0);
+    const nextItem = items[nextIndex];
+    nextItem.focus({ preventScroll: true });
+    nextItem.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
   function useAssistantDraft(draft: IntakeDraft) {
     setIntakeDraft(draft);
     navigate("/work-orders");
@@ -277,10 +295,11 @@ function App() {
                 </div>)}
               </div>
               <div key={openNoticeDetail} ref={noticeListRef} id={noticeDetailId} className="toast-detail-content" hidden={!noticeDetailsExpanded}
-                role="region" aria-label={showAllNoticeDetails ? t("common.allChanges") : visibleNoticeDetails[0]?.label} tabIndex={0}>
+                role="region" aria-label={showAllNoticeDetails ? t("common.allChanges") : visibleNoticeDetails[0]?.label}
+                tabIndex={0} onKeyDown={moveNoticeListFocus}>
                 {visibleNoticeDetails.map((detail) => <div className="toast-detail-group" key={detail.label}>
                   {showAllNoticeDetails && <h3>{detail.label}</h3>}
-                  {detail.items.length ? <ul>{detail.items.map(({ id, label, before, after }) => <li key={id}>
+                  {detail.items.length ? <ul>{detail.items.map(({ id, label, before, after }) => <li key={id} tabIndex={-1}>
                     <strong>{label}</strong>
                     <dl>
                       <div>

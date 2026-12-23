@@ -576,6 +576,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .toast-detail-group h3 { font-size: inherit; margin: 0 0 5px; }
 .toast-detail-content ul { margin: 0; padding-inline-start: 20px; }
 .toast-detail-content li + li { margin-top: 8px; }
+.toast-detail-content li:focus { outline: 2px solid #244ca5; outline-offset: -2px; border-radius: 5px; background: #dce8fa; }
 .toast-detail-content dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 4px 10px; margin: 3px 0 0; }
 .toast-detail-content dt { font-size: .72rem; }
 .toast-detail-content dd { margin: 0; font-weight: 600; }
