@@ -364,7 +364,7 @@ function App() {
             <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={notify} reportError={setError} />} />
             <Route path="/technicians" element={<TechniciansPage user={user} readOnly={user.role !== "owner"} notify={notify} reportError={setError} />} />
             <Route path="/analytics" element={<AnalyticsPage reportError={setError} />} />
-            <Route path="/quality" element={<QualityPage key={user.workshop_id ?? user.id} />} />
+            <Route path="/quality" element={<QualityPage key={user.workshop_id ?? user.id} vehicles={vehicles} />} />
             <Route path="/inspections" element={<InspectionsPage readOnly={user.role === "advisor"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={notify} reportError={setError} />} />
             <Route path="/estimates" element={<EstimatesPage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={notify} reportError={setError} />} />
             <Route path="/inventory" element={<InventoryPage readOnly={user.role === "advisor"} orders={orders} vehicles={vehicles} notify={notify} reportError={setError} />} />

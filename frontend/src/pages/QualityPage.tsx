@@ -1,13 +1,76 @@
-import { RefreshCw, ShieldCheck } from "lucide-react";
+import { CarFront, Clock3, RefreshCw, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { RepeatRepairQualityPage, RepeatRepairQualityRow } from "../types";
+import type { RepeatRepairQualityFilters, RepeatRepairQualityPage, RepeatRepairQualityRow, RepeatRepairQualitySummary, Vehicle } from "../types";
 import { formatDate, formatNumber, orderCode } from "../utils";
 
 const PAGE_SIZE = 25;
+const EMPTY_FILTERS: RepeatRepairQualityFilters = { startDate: "", endDate: "", vehicleId: "" };
+
+function QualityFilters({ vehicles, applied, onApply }: {
+  vehicles: Vehicle[];
+  applied: RepeatRepairQualityFilters;
+  onApply: (filters: RepeatRepairQualityFilters) => void;
+}) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState(applied);
+  const { startDate, endDate, vehicleId } = draft;
+  const reversed = Boolean(startDate && endDate && startDate > endDate);
+  const canClear = Object.values(draft).some(Boolean) || Object.values(applied).some(Boolean);
+
+  return <form className="panel vehicle-history-filter quality-filters" aria-labelledby="quality-filters"
+    onSubmit={(event) => {
+      event.preventDefault();
+      if (!reversed) onApply(draft);
+    }}>
+    <h3 id="quality-filters">{t("quality.filters")}</h3>
+    <div className="vehicle-history-filter-controls">
+      <label>{t("quality.startDate")}<input type="date" value={startDate}
+        aria-invalid={reversed} onChange={(event) => setDraft({ ...draft, startDate: event.target.value })} /></label>
+      <label>{t("quality.endDate")}<input type="date" value={endDate}
+        aria-invalid={reversed} onChange={(event) => setDraft({ ...draft, endDate: event.target.value })} /></label>
+      <label>{t("orders.vehicle")}<select value={vehicleId}
+        onChange={(event) => setDraft({ ...draft, vehicleId: event.target.value })}>
+        <option value="">{t("quality.allVehicles")}</option>
+        {vehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>
+          {vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}{vehicle.archived_at ? ` · ${t("vehicles.archivedList")}` : ""}
+        </option>)}
+      </select></label>
+      <div className="vehicle-history-filter-actions">
+        <button type="submit" className="secondary-button" disabled={reversed}>{t("quality.applyFilters")}</button>
+        <button type="button" className="ghost-button" disabled={!canClear} onClick={() => {
+          setDraft(EMPTY_FILTERS);
+          onApply(EMPTY_FILTERS);
+        }}>{t("quality.clearFilters")}</button>
+      </div>
+    </div>
+    {reversed && <p className="inline-warning" role="alert">{t("vehicleHistory.reversedDates")}</p>}
+  </form>;
+}
+
+function QualitySummary({ summary }: { summary: RepeatRepairQualitySummary }) {
+  const { language, t } = useI18n();
+  return <section className="quality-summary" aria-label={t("quality.summary")}>
+    <article className="metric-card">
+      <span className="metric-icon blue" aria-hidden="true"><CarFront size={21} /></span>
+      <div><strong>{formatNumber(summary.vehicle_count, language)}</strong><span>{t("quality.returnedVehicles")}</span></div>
+    </article>
+    <article className="metric-card">
+      <span className="metric-icon orange" aria-hidden="true"><Clock3 size={21} /></span>
+      <div>
+        <strong>{summary.average_days_to_return === null
+          ? "—" : t("quality.averageValue", { count: formatNumber(summary.average_days_to_return, language) })}</strong>
+        <span>{t("quality.averageDays")}</span>
+        <small className="muted-text">{summary.measured_returns === 0
+          ? t("quality.noMeasuredReturns")
+          : t("quality.measuredReturns", { count: formatNumber(summary.measured_returns, language) })}</small>
+      </div>
+    </article>
+  </section>;
+}
 
 function RepairRecord({ row }: { row: RepeatRepairQualityRow }) {
   const { language, t } = useI18n();
@@ -63,20 +126,23 @@ function RepairRecord({ row }: { row: RepeatRepairQualityRow }) {
   </li>;
 }
 
-export default function QualityPage() {
+export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
   const { language, t } = useI18n();
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
-  const [loaded, setLoaded] = useState<{ offset: number; revision: number; result: RepeatRepairQualityPage | null }>();
-  const result = loaded?.offset === offset && loaded.revision === revision ? loaded.result : undefined;
+  const requestKey = JSON.stringify([filters, offset, revision]);
+  const [loaded, setLoaded] = useState<{ key: string; result: RepeatRepairQualityPage | null }>();
+  const result = loaded?.key === requestKey ? loaded.result : undefined;
+  const hasFilters = Object.values(filters).some(Boolean);
 
   useEffect(() => {
     const controller = new AbortController();
-    void api.repeatRepairQuality(offset, PAGE_SIZE, controller.signal)
-      .then((result) => { if (!controller.signal.aborted) setLoaded({ offset, revision, result }); })
-      .catch(() => { if (!controller.signal.aborted) setLoaded({ offset, revision, result: null }); });
+    void api.repeatRepairQuality(filters, offset, PAGE_SIZE, controller.signal)
+      .then((result) => { if (!controller.signal.aborted) setLoaded({ key: requestKey, result }); })
+      .catch(() => { if (!controller.signal.aborted) setLoaded({ key: requestKey, result: null }); });
     return () => controller.abort();
-  }, [offset, revision]);
+  }, [filters, offset, requestKey]);
 
   return <div className="page-stack">
     <section className="page-title-row">
@@ -85,10 +151,16 @@ export default function QualityPage() {
         <RefreshCw size={16} aria-hidden="true" /> {t("common.refresh")}
       </button>
     </section>
+    <QualityFilters vehicles={vehicles} applied={filters} onApply={(next) => {
+      setFilters(next);
+      setOffset(0);
+    }} />
+    {result && <QualitySummary summary={result.summary} />}
     {result === undefined ? <p className="loading-card" role="status">{t("common.loading")}</p>
       : result === null ? <p className="inline-warning" role="alert">{t("quality.loadError")}</p>
         : result.rows.length ? <ul className="quality-records">{result.rows.map((row) => <RepairRecord key={row.work_order_id} row={row} />)}</ul>
-          : <div className="panel empty-state"><ShieldCheck size={26} aria-hidden="true" /><p>{t("quality.empty")}</p></div>}
+          : <div className="panel empty-state"><ShieldCheck size={26} aria-hidden="true" />
+            <p>{t(hasFilters ? "quality.noFilterMatches" : "quality.empty")}</p></div>}
     {result && (offset > 0 || result.has_more) && <nav className="quality-pagination" aria-label={t("quality.title")}>
       <button type="button" className="ghost-button" disabled={offset === 0} onClick={() => setOffset((current) => current - PAGE_SIZE)}>
         {t("quality.previousPage")}

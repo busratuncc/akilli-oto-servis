@@ -128,7 +128,19 @@ export type RepeatRepairQualityRow = {
   repeat_reason: string | null;
 };
 
-export type RepeatRepairQualityPage = { rows: RepeatRepairQualityRow[]; has_more: boolean };
+export type RepeatRepairQualitySummary = {
+  vehicle_count: number;
+  average_days_to_return: number | null;
+  measured_returns: number;
+};
+
+export type RepeatRepairQualityPage = {
+  rows: RepeatRepairQualityRow[];
+  has_more: boolean;
+  summary: RepeatRepairQualitySummary;
+};
+
+export type RepeatRepairQualityFilters = { startDate: string; endDate: string; vehicleId: string };
 
 export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "customer_update_note"> & {
   expected_delivery_time?: string | null;

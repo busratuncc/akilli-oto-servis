@@ -180,11 +180,14 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
 
     endpoint = "/api/quality/repeat-repairs"
     assert TestClient(main.app).get(endpoint).status_code == 401
-    assert checked(outsider.get(endpoint)) == {"rows": [], "has_more": False}
+    no_returns = {"vehicle_count": 0, "average_days_to_return": None, "measured_returns": 0}
+    assert checked(outsider.get(endpoint)) == {"rows": [], "has_more": False, "summary": no_returns}
     assert owner.get(endpoint, params={"limit": 0}).status_code == 422
     response = owner.get(endpoint)
     assert response.headers["cache-control"] == "private, no-store"
-    first, second, third = checked(response)["rows"]
+    data = checked(response)
+    first, second, third = data["rows"]
+    assert data["summary"] == {"vehicle_count": 1, "average_days_to_return": 0.5, "measured_returns": 2}
     assert [row["work_order_id"] for row in (first, second, third)] == [legacy_return["id"], same_day["id"], linked["id"]]
     assert all(row["work_order_id"] not in {cancelled["id"], separate["id"]} for row in (first, second, third))
     assert (first["days_to_return"], first["return_clock"], first["repeat_reason"]) == (None, None, "Eski kablo hasarı.")
@@ -194,11 +197,66 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
     assert (third["previous_order_id"], third["previous_diagnosis"], third["previous_actions"]) == (
         previous["id"], "Bobin arızası", "Bobin yenilendi.",
     )
-    assert checked(owner.get(endpoint, params={"limit": 2})) == {"rows": [first, second], "has_more": True}
-    assert checked(owner.get(endpoint, params={"offset": 2, "limit": 2})) == {"rows": [third], "has_more": False}
+    assert checked(owner.get(endpoint, params={"limit": 2})) == {
+        "rows": [first, second], "has_more": True, "summary": data["summary"],
+    }
+    assert checked(owner.get(endpoint, params={"offset": 2, "limit": 2})) == {
+        "rows": [third], "has_more": False, "summary": data["summary"],
+    }
 
     _, invitation = create_invite(owner, "shop2@example.com", "advisor")
     accepted = checked(outsider.post("/api/team/accept", json=invitation))
     assert checked(outsider.get(endpoint)) == checked(response)
     checked(owner.patch(f"/api/team/members/{accepted['user']['id']}", json={"role": "mechanic"}), 204)
     assert checked(outsider.get(endpoint)) == checked(response)
+
+
+def test_quality_filters_by_istanbul_return_date_and_vehicle_before_aggregating(clients):
+    owner, outsider = clients
+    first = create_vehicle(owner, "QUALITY-ONE")
+    second = create_vehicle(owner, "QUALITY-TWO")
+    foreign = create_vehicle(outsider, "QUALITY-OTHER")
+    day_start = datetime(2026, 10, 10, 21, tzinfo=timezone.utc)
+    day_end = day_start + timedelta(days=1)
+
+    def record_return(client, vehicle, returned, duration):
+        repair = create_order(client, vehicle, "P0300", status="completed")
+        completed = returned - timedelta(days=duration)
+        set_times(repair, completed - timedelta(days=1), completed)
+        current = create_order(client, vehicle, "P0300")
+        set_times(current, returned)
+        checked(client.put(f"/api/work-orders/{current['id']}/repeat-fault", json={
+            "previous_order_id": repair["id"], "decision": "confirmed", "version": None,
+        }))
+        return current["id"]
+
+    before = record_return(owner, first, day_start - timedelta(seconds=1), 5)
+    opening = record_return(owner, first, day_start, 2)
+    closing = record_return(owner, first, day_end - timedelta(seconds=1), 4)
+    across = record_return(owner, second, day_start + timedelta(hours=1), 6)
+    after = record_return(owner, second, day_end, 8)
+    outsider_visit = record_return(outsider, foreign, day_start, 9)
+    checked(owner.patch(f"/api/vehicles/{first}/archive", json={"archived": True}))
+
+    path = "/api/quality/repeat-repairs"
+    date_filters = {"start_date": "2026-10-11", "end_date": "2026-10-11"}
+    selected = checked(owner.get(path, params=date_filters))
+    assert [row["work_order_id"] for row in selected["rows"]] == [closing, across, opening]
+    assert selected["summary"] == {"vehicle_count": 2, "average_days_to_return": 4, "measured_returns": 3}
+    paged = checked(owner.get(path, params={**date_filters, "limit": 1}))
+    assert paged["rows"] == [selected["rows"][0]] and paged["has_more"]
+    assert paged["summary"] == selected["summary"]
+
+    archived = checked(owner.get(path, params={**date_filters, "vehicle_id": first}))
+    assert [row["work_order_id"] for row in archived["rows"]] == [closing, opening]
+    assert archived["summary"] == {"vehicle_count": 1, "average_days_to_return": 3, "measured_returns": 2}
+    from_only = checked(owner.get(path, params={"start_date": date_filters["start_date"]}))
+    assert [row["work_order_id"] for row in from_only["rows"]] == [after, closing, across, opening]
+    until_only = checked(owner.get(path, params={"end_date": date_filters["end_date"], "vehicle_id": first}))
+    assert [row["work_order_id"] for row in until_only["rows"]] == [closing, opening, before]
+    assert owner.get(path, params={"start_date": "2026-10-12", "end_date": "2026-10-11"}).status_code == 422
+    assert checked(outsider.get(path, params=date_filters))["rows"][0]["work_order_id"] == outsider_visit
+    assert checked(owner.get(path, params={**date_filters, "vehicle_id": foreign})) == {
+        "rows": [], "has_more": False,
+        "summary": {"vehicle_count": 0, "average_days_to_return": None, "measured_returns": 0},
+    }

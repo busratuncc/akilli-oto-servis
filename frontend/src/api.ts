@@ -27,6 +27,7 @@ import type {
   RepeatFaultCandidate,
   RepeatFaultReview,
   RepeatRepairQualityPage,
+  RepeatRepairQualityFilters,
   SpeechObdCorrection,
   TranscriptionResult,
   AuthMessage,
@@ -291,8 +292,13 @@ export const api = {
   },
   getRepeatFault: (id: string, signal?: AbortSignal) =>
     request<RepeatFault>(`/work-orders/${id}/repeat-fault`, { signal }),
-  repeatRepairQuality: (offset: number, limit: number, signal: AbortSignal) =>
-    request<RepeatRepairQualityPage>(`/quality/repeat-repairs?offset=${offset}&limit=${limit}`, { cache: "no-store", signal }),
+  repeatRepairQuality: (filters: RepeatRepairQualityFilters, offset: number, limit: number, signal: AbortSignal) => {
+    const query = vehicleHistoryQuery(filters.startDate, filters.endDate);
+    if (filters.vehicleId) query.set("vehicle_id", filters.vehicleId);
+    query.set("offset", String(offset));
+    query.set("limit", String(limit));
+    return request<RepeatRepairQualityPage>(`/quality/repeat-repairs?${query}`, { cache: "no-store", signal });
+  },
   saveRepeatFaultReview: (id: string, input: Pick<RepeatFaultReview, "decision" | "previous_order_id"> & { version: string | null; repeat_reason?: string }) =>
     request<RepeatFaultReview>(`/work-orders/${id}/repeat-fault`, {
       method: "PUT", body: JSON.stringify(input),

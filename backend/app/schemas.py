@@ -743,9 +743,16 @@ class RepeatRepairQualityRow(BaseModel):
     repeat_reason: str | None
 
 
+class RepeatRepairQualitySummary(BaseModel):
+    vehicle_count: int
+    average_days_to_return: float | None
+    measured_returns: int
+
+
 class RepeatRepairQualityPage(BaseModel):
     rows: list[RepeatRepairQualityRow]
     has_more: bool
+    summary: RepeatRepairQualitySummary
 
 
 class WorkOrderPhotoRead(BaseModel):

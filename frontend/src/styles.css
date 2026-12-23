@@ -483,6 +483,10 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .repeat-fault-reason dt { font-weight: 700; }
 .repeat-fault-reason dd { margin: 0; white-space: pre-wrap; }
 .quality-records { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.quality-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
+.quality-summary .metric-card div > span { margin-top: 5px; color: var(--muted); font-size: .79rem; }
+.quality-summary .metric-card small { margin-top: 4px; }
+.quality-filters select { width: 100%; }
 .quality-record { display: grid; gap: 15px; overflow-wrap: anywhere; }
 .quality-record-header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 10px 20px; }
 .quality-record-header :is(h3, p), .quality-visit :is(h4, dl, dd) { margin: 0; }

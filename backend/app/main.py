@@ -3309,11 +3309,12 @@ def list_work_order_reserved_parts(
 
 @app.get(f"{settings.api_prefix}/quality/repeat-repairs", response_model=schemas.RepeatRepairQualityPage)
 def list_repeat_repair_quality(
-    request: Request, response: Response, offset: int = Query(default=0, ge=0),
+    request: Request, response: Response, date_range: DateRange = Depends(read_date_range),
+    vehicle_id: uuid.UUID | None = None, offset: int = Query(default=0, ge=0),
     limit: int = Query(default=25, ge=1, le=100), db: Session = Depends(get_db),
 ) -> schemas.RepeatRepairQualityPage:
     response.headers["Cache-Control"] = "private, no-store"
-    return repeat_faults.quality_page(db, request.state.owner_id, offset, limit)
+    return repeat_faults.quality_page(db, request.state.owner_id, offset, limit, date_range, vehicle_id)
 
 
 @app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/repeat-faults", response_model=list[schemas.RepeatFaultCandidate])
