@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
@@ -62,7 +62,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     return () => dialog?.close();
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (confirmingDiscard) {
       returnToComparisonButton.current?.focus();
     } else {
@@ -462,7 +462,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
         </ul> : <p>{t(emptyViewMessages[discardView])}</p>}
       </div>
       {error && <p className="inline-warning" role="alert">{t(error)}</p>}
-      <div className="appointment-dialog-actions">
+      <div className="appointment-dialog-actions queue-reminder-comparison-discard-actions">
         <div className="queue-reminder-comparison-shortcut">
           <button ref={returnToComparisonButton} type="button" className="ghost-button" aria-keyshortcuts="Escape" disabled={saving}
             onClick={handleEscape}>{t("queue.reminderReturnToComparison")}</button>
