@@ -32,6 +32,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const removedViewButton = useRef<HTMLButtonElement>(null);
   const returnToComparisonButton = useRef<HTMLButtonElement>(null);
   const discardBody = useRef<HTMLDivElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
   const focusBeforeDiscard = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const discardTitleId = useId();
@@ -67,8 +68,12 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     if (confirmingDiscard) {
       returnToComparisonButton.current?.focus();
     } else {
-      focusBeforeDiscard.current?.focus();
+      const previous = focusBeforeDiscard.current;
       focusBeforeDiscard.current = null;
+      if (previous) {
+        previous.focus();
+        if (document.activeElement !== previous) cancelButton.current?.focus();
+      }
     }
   }, [confirmingDiscard]);
 
@@ -98,14 +103,15 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     onClose();
   }
 
-  function requestClose() {
+  function requestClose(trigger?: HTMLElement) {
     if (saving) return;
     if (selected.size === 0) {
       close();
       return;
     }
-    const activeElement = document.activeElement;
-    focusBeforeDiscard.current = activeElement instanceof HTMLElement ? activeElement : null;
+    const activeElement = trigger ?? document.activeElement;
+    focusBeforeDiscard.current = activeElement instanceof HTMLElement && dialogRef.current?.contains(activeElement)
+      ? activeElement : cancelButton.current;
     setDiscardView("all");
     setConfirmingDiscard(true);
   }
@@ -441,8 +447,8 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       {error && <p className="inline-warning" role="alert">{t(error)}</p>}
       <div className="appointment-dialog-actions">
         <div className="queue-reminder-comparison-shortcut">
-          <button type="button" className="ghost-button" aria-keyshortcuts="Escape" disabled={saving}
-            onClick={requestClose}>{t("common.cancel")}</button>
+          <button ref={cancelButton} type="button" className="ghost-button" aria-keyshortcuts="Escape" disabled={saving}
+            onClick={(event) => requestClose(event.currentTarget)}>{t("common.cancel")}</button>
           <kbd aria-hidden="true">Esc</kbd>
         </div>
         {(stale || (!comparison && !!error && !unavailable)) &&
