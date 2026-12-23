@@ -318,8 +318,17 @@ function App() {
                   {openNoticeDetail === view && <kbd aria-hidden="true">Esc</kbd>}
                 </div>)}
               </div>
+              {noticeDetailsExpanded && <div className="toast-detail-keys" aria-hidden="true">
+                <kbd>↑</kbd>
+                <kbd>↓</kbd>
+                <kbd>Home</kbd>
+                <kbd>End</kbd>
+                <kbd>Page Up</kbd>
+                <kbd>Page Down</kbd>
+              </div>}
               <div key={openNoticeDetail} ref={noticeListRef} id={noticeDetailId} className="toast-detail-content" hidden={!noticeDetailsExpanded}
                 role="region" aria-label={showAllNoticeDetails ? t("common.allChanges") : visibleNoticeDetails[0]?.label}
+                aria-keyshortcuts={noticeDetailsExpanded ? "ArrowUp ArrowDown Home End PageUp PageDown" : undefined}
                 tabIndex={0} onKeyDown={moveNoticeListFocus}>
                 {visibleNoticeDetails.map((detail) => <div className="toast-detail-group" key={detail.label}>
                   {showAllNoticeDetails && <h3>{detail.label}</h3>}

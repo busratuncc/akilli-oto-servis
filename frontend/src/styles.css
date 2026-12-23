@@ -569,7 +569,8 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .toast-detail-buttons button { width: auto; height: auto; min-height: 32px; padding: 6px 9px; border: 1px solid currentColor; font-weight: 650; text-align: start; }
 .toast-detail-buttons button:hover, .toast-detail-buttons button[aria-expanded="true"] { background: color-mix(in srgb, currentColor 10%, transparent); }
 .toast-detail-shortcut { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
-.toast-detail-shortcut kbd { padding: 2px 5px; border: 1px solid currentColor; border-radius: 5px; font-size: .75rem; line-height: 1.1; }
+.toast-detail-keys { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.toast-detail-shortcut kbd, .toast-detail-keys kbd { padding: 2px 5px; border: 1px solid currentColor; border-radius: 5px; font-size: .75rem; line-height: 1.1; white-space: nowrap; }
 .toast button:focus-visible, .toast-detail-content:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .toast-detail-content { margin-top: 8px; padding: 8px 0 0; border-top: 1px solid currentColor; max-height: min(12rem, 35vh); overflow-y: auto; overflow-wrap: anywhere; }
 .toast-detail-group + .toast-detail-group { border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent); margin-top: 8px; padding-top: 8px; }
