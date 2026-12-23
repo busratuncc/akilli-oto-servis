@@ -175,16 +175,21 @@ function App() {
   function moveNoticeListFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const { key, currentTarget } = event;
-    if (key !== "ArrowDown" && key !== "ArrowUp") return;
+    if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
 
     const items = Array.from(currentTarget.querySelectorAll<HTMLLIElement>("li[tabindex]"));
     if (items.length === 0) return;
     event.preventDefault();
 
     const currentIndex = items.findIndex((item) => item === document.activeElement);
-    const nextIndex = key === "ArrowDown"
-      ? Math.min(currentIndex + 1, items.length - 1)
-      : currentIndex < 0 ? items.length - 1 : Math.max(currentIndex - 1, 0);
+    const lastIndex = items.length - 1;
+    let nextIndex: number;
+    switch (key) {
+      case "Home": nextIndex = 0; break;
+      case "End": nextIndex = lastIndex; break;
+      case "ArrowDown": nextIndex = Math.min(currentIndex + 1, lastIndex); break;
+      case "ArrowUp": nextIndex = currentIndex < 0 ? lastIndex : Math.max(currentIndex - 1, 0); break;
+    }
     const nextItem = items[nextIndex];
     nextItem.focus({ preventScroll: true });
     nextItem.scrollIntoView({ block: "nearest", inline: "nearest" });
