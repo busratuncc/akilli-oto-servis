@@ -425,14 +425,14 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       </div>
       <div id={discardListId}>
         {discardRows.length > 0 ? <ul className="queue-reminder-comparison-discard-list">
-          {discardRows.map(({ field, label, before, after, previewChange }) => <li key={field}>
+          {discardRows.map(({ field, label, before, after, previewChange }) => <li key={field} data-change={previewChange}>
             <span>{t(label)}</span>
             <span className="queue-reminder-comparison-discard-badge" data-change={previewChange}>
               {t(`queue.reminderComparisonPreview.${previewChange}`)}
             </span>
             <dl className="queue-reminder-comparison-discard-values">
-              <div><dt>{t("queue.reminderDiscardPreviousValue")}</dt><dd>{before}</dd></div>
-              <div><dt>{t("queue.reminderDiscardNewValue")}</dt><dd>{after}</dd></div>
+              <div><dt>{t("queue.reminderDiscardPreviousValue")}</dt><dd className="queue-reminder-comparison-discard-old">{before}</dd></div>
+              <div><dt>{t("queue.reminderDiscardNewValue")}</dt><dd className="queue-reminder-comparison-discard-new">{after}</dd></div>
             </dl>
           </li>)}
         </ul> : <p>{t(emptyViewMessages[discardView])}</p>}

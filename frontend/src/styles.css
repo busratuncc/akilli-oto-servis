@@ -1149,6 +1149,9 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 }
 .queue-reminder-comparison-discard-values dt { color: var(--muted); }
 .queue-reminder-comparison-discard-values dd { margin: 0; font-weight: 600; }
+.queue-reminder-comparison-discard-list [data-change="removed"] .queue-reminder-comparison-discard-old {
+  text-decoration: line-through;
+}
 .queue-reminder-comparison-discard-badge {
   display: inline-block;
   padding: 2px 7px;
@@ -1193,7 +1196,8 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
   background: color-mix(in srgb, var(--blue) 8%, var(--surface));
   font-weight: 700;
 }
-.queue-reminder-comparison :is(.queue-reminder-comparison-preview, .queue-reminder-comparison-summary button, .queue-reminder-comparison-discard-badge)[data-change="updated"] {
+.queue-reminder-comparison :is(.queue-reminder-comparison-preview, .queue-reminder-comparison-summary button, .queue-reminder-comparison-discard-badge)[data-change="updated"],
+.queue-reminder-comparison-discard-list [data-change="updated"] .queue-reminder-comparison-discard-new {
   color: light-dark(#244ca5, #a8c8ff);
   background: color-mix(in srgb, var(--blue) 20%, var(--surface));
 }
