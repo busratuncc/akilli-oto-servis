@@ -38,6 +38,8 @@ const EstimateApprovalPage = lazy(() => import("./pages/EstimateApprovalPage").t
 const ServiceTrackingPage = lazy(() => import("./pages/ServiceTrackingPage"));
 const DailyCollectionsPage = lazy(() => import("./pages/DailyCollectionsPage"));
 
+type NoticeDetailView = number | "all";
+
 const PAGE_TITLE_KEYS: Record<string, string> = {
   "/": "nav.dashboard",
   "/vehicles": "nav.vehicles",
@@ -70,10 +72,15 @@ function App() {
   const [healthy, setHealthy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ message: string; tone: NoticeTone; details?: NoticeDetail[] } | null>(null);
-  const [openNoticeDetail, setOpenNoticeDetail] = useState<number | "all" | null>(null);
+  const [openNoticeDetail, setOpenNoticeDetail] = useState<NoticeDetailView | null>(null);
   const noticeDetailsRef = useRef<HTMLDivElement>(null);
   const noticeDetailId = useId();
   const showAllNoticeDetails = openNoticeDetail === "all";
+  const noticeDetailButtons: { view: NoticeDetailView; label: string }[] =
+    notice?.details?.map(({ label }, index) => ({ view: index, label })) ?? [];
+  if (noticeDetailButtons.length > 1) {
+    noticeDetailButtons.push({ view: "all", label: t(showAllNoticeDetails ? "common.hideAll" : "common.showAll") });
+  }
   const visibleNoticeDetails = notice?.details?.filter((_, index) => showAllNoticeDetails || openNoticeDetail === index) ?? [];
   const noticeDetailsExpanded = visibleNoticeDetails.length > 0;
   const [error, setError] = useState("");
@@ -254,17 +261,14 @@ function App() {
             </button>}
             {notice?.details && <div className="toast-details" ref={noticeDetailsRef}>
               <div className="toast-detail-buttons">
-                {notice.details.map(({ label }, index) => <button type="button" key={label}
-                  aria-expanded={openNoticeDetail === index} aria-controls={noticeDetailId}
-                  onClick={() => setOpenNoticeDetail((current) => current === index ? null : index)}>{label}</button>)}
-                {notice.details.length > 1 && <div className="toast-detail-shortcut">
-                  <button type="button" aria-expanded={showAllNoticeDetails} aria-controls={noticeDetailId}
-                    aria-keyshortcuts={showAllNoticeDetails ? "Escape" : undefined}
-                    onClick={() => setOpenNoticeDetail((current) => current === "all" ? null : "all")}>
-                    {t(showAllNoticeDetails ? "common.hideAll" : "common.showAll")}
+                {noticeDetailButtons.map(({ view, label }) => <div className="toast-detail-shortcut" key={view}>
+                  <button type="button" aria-expanded={openNoticeDetail === view} aria-controls={noticeDetailId}
+                    aria-keyshortcuts={openNoticeDetail === view ? "Escape" : undefined}
+                    onClick={() => setOpenNoticeDetail((current) => current === view ? null : view)}>
+                    {label}
                   </button>
-                  {showAllNoticeDetails && <kbd aria-hidden="true">Esc</kbd>}
-                </div>}
+                  {openNoticeDetail === view && <kbd aria-hidden="true">Esc</kbd>}
+                </div>)}
               </div>
               <div key={openNoticeDetail} id={noticeDetailId} className="toast-detail-content" hidden={!noticeDetailsExpanded}
                 role="region" aria-label={showAllNoticeDetails ? t("common.allChanges") : visibleNoticeDetails[0]?.label} tabIndex={0}>
