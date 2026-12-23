@@ -1,5 +1,5 @@
 import { CarFront, Clipboard, ClipboardCheck, ClipboardList, Clock3, Download, RefreshCw, ShieldCheck } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api";
@@ -87,7 +87,20 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
 }) {
   const { language, t } = useI18n();
   const tooltipId = useId();
+  const reasonTrack = useRef<HTMLDivElement>(null);
+  const touchActivation = useRef(false);
   const [dismissedTooltip, setDismissedTooltip] = useState<"recorded" | "missing">();
+  const [touchedTooltip, setTouchedTooltip] = useState<"recorded" | "missing">();
+  useEffect(() => {
+    if (!touchedTooltip) return;
+    function dismissOnOutsidePress(event: PointerEvent) {
+      if (event.target instanceof Node && !reasonTrack.current?.contains(event.target)) {
+        setTouchedTooltip(undefined);
+      }
+    }
+    document.addEventListener("pointerdown", dismissOnOutsidePress);
+    return () => document.removeEventListener("pointerdown", dismissOnOutsidePress);
+  }, [touchedTooltip]);
   const formatCount = (count: number | undefined) => count === undefined ? "—" : formatNumber(count, language);
   const percentFormat = new Intl.NumberFormat(language === "tr" ? "tr-TR" : "en-GB", {
     style: "percent", maximumFractionDigits: 1,
@@ -137,15 +150,38 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
       </button>)}
     </div>
     <div className="quality-reason-distribution">
-      <div className="quality-reason-track" role="group" aria-label={t("quality.reasonStatus")}>
+      <div ref={reasonTrack} className="quality-reason-track" role="group" aria-label={t("quality.reasonStatus")}>
         {distribution.filter(({ share }) => share > 0).map(({ status, label, share, count, midpoint }) => <button key={status}
           type="button" className={`quality-reason-segment quality-reason-${status}`} style={{ width: `${share * 100}%` }}
           aria-label={`${label} ${percentFormat.format(share)}`} aria-pressed={reasonStatus === status}
           data-tooltip-dismissed={dismissedTooltip === status}
+          data-tooltip-touched={touchedTooltip === status && reasonStatus === status}
           aria-describedby={`${tooltipId}-${status}-count`}
-          onMouseEnter={() => setDismissedTooltip(undefined)} onFocus={() => setDismissedTooltip(undefined)}
-          onKeyDown={(event) => { if (event.key === "Escape") setDismissedTooltip(status); }}
-          onClick={() => onReasonStatusClick(status)}>
+          onPointerLeave={(event) => {
+            if (event.pointerType === "mouse") setDismissedTooltip(undefined);
+          }}
+          onPointerDown={(event) => { touchActivation.current = event.pointerType === "touch"; }}
+          onPointerCancel={() => { touchActivation.current = false; }}
+          onPointerEnter={(event) => {
+            if (event.pointerType === "mouse") {
+              setTouchedTooltip(undefined);
+              setDismissedTooltip(undefined);
+            }
+          }}
+          onFocus={() => setDismissedTooltip(undefined)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              setTouchedTooltip(undefined);
+              setDismissedTooltip(status);
+            }
+          }}
+          onClick={(event) => {
+            const tapped = touchActivation.current && event.detail > 0;
+            touchActivation.current = false;
+            setDismissedTooltip(tapped && reasonStatus === status ? status : undefined);
+            setTouchedTooltip(tapped && reasonStatus !== status ? status : undefined);
+            onReasonStatusClick(status);
+          }}>
           <span className="quality-reason-tooltip" role="tooltip"
             style={{ insetInlineStart: `clamp(0px, calc(${midpoint * 100}% - 5rem), calc(100% - 10rem))` }}>
             <strong>{label}</strong>

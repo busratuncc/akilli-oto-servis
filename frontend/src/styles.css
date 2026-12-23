@@ -499,10 +499,9 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .quality-reason-track { position: relative; display: flex; min-height: 24px; border-radius: 999px; background: var(--border); }
 .quality-reason-recorded { background: var(--green); }
 .quality-reason-missing { background: var(--purple); }
-.quality-reason-segment { min-width: 0; border: 0; padding: 0; }
+.quality-reason-segment { min-width: 0; border: 0; padding: 0; touch-action: manipulation; }
 .quality-reason-segment:first-child { border-start-start-radius: 999px; border-end-start-radius: 999px; }
 .quality-reason-segment:last-child { border-start-end-radius: 999px; border-end-end-radius: 999px; }
-.quality-reason-segment:hover { box-shadow: inset 0 0 0 24px rgba(255, 255, 255, .12); }
 .quality-reason-segment[aria-pressed="true"], .quality-reason-segment:focus-visible {
   outline: 2px solid #fff; outline-offset: -4px;
 }
@@ -515,8 +514,12 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 }
 .quality-reason-tooltip strong { grid-column: 1 / -1; }
 .quality-reason-tooltip > span:last-child { font-weight: 750; }
-.quality-reason-segment:is(:hover, :focus-visible):not([data-tooltip-dismissed="true"]) .quality-reason-tooltip { visibility: visible; }
-.quality-reason-track:has(.quality-reason-segment:hover) .quality-reason-segment:not(:hover) .quality-reason-tooltip { visibility: hidden; }
+.quality-reason-segment:is(:focus-visible, [data-tooltip-touched="true"]):not([data-tooltip-dismissed="true"]) .quality-reason-tooltip { visibility: visible; }
+@media (hover: hover) {
+  .quality-reason-segment:hover { box-shadow: inset 0 0 0 24px rgba(255, 255, 255, .12); }
+  .quality-reason-segment:hover:not([data-tooltip-dismissed="true"]) .quality-reason-tooltip { visibility: visible; }
+  .quality-reason-track:has(.quality-reason-segment:hover) .quality-reason-segment:not(:hover) .quality-reason-tooltip { visibility: hidden; }
+}
 .quality-reason-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: .79rem; }
 .quality-reason-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .quality-reason-legend i { width: 9px; height: 9px; border-radius: 2px; }
