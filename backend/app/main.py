@@ -52,7 +52,7 @@ PART_NOTIFICATION_REMINDER_INTERVAL = timedelta(minutes=5)
 PART_NOTIFICATION_OVERDUE_AGE = timedelta(hours=1)
 MOBILE_WEB_PAGES = frozenset({
     "/", "/vehicles", "/work-orders", "/workshop-queue", "/appointments", "/technicians",
-    "/analytics", "/inspections", "/estimates", "/inventory", "/finance", "/assistant", "/settings", "/team",
+    "/analytics", "/quality", "/inspections", "/estimates", "/inventory", "/finance", "/assistant", "/settings", "/team",
 })
 
 
@@ -3305,6 +3305,15 @@ def list_work_order_reserved_parts(
     get_work_order_or_404(work_order_id, owner_id, db)
     response.headers["Cache-Control"] = "private, no-store"
     return stock_allocation.list_for_work_order(db, work_order_id, owner_id)
+
+
+@app.get(f"{settings.api_prefix}/quality/repeat-repairs", response_model=schemas.RepeatRepairQualityPage)
+def list_repeat_repair_quality(
+    request: Request, response: Response, offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=25, ge=1, le=100), db: Session = Depends(get_db),
+) -> schemas.RepeatRepairQualityPage:
+    response.headers["Cache-Control"] = "private, no-store"
+    return repeat_faults.quality_page(db, request.state.owner_id, offset, limit)
 
 
 @app.get(f"{settings.api_prefix}/vehicles/{{vehicle_id}}/repeat-faults", response_model=list[schemas.RepeatFaultCandidate])

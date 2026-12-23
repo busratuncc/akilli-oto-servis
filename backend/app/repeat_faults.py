@@ -3,11 +3,54 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session, load_only, selectinload
+from sqlalchemy.orm import Session, aliased, load_only, selectinload
 
-from app import models, schemas
+from app import models, scheduling, schemas
 
 LOOKBACK = timedelta(days=30)
+
+
+def quality_page(db: Session, owner_id: UUID, offset: int, limit: int) -> schemas.RepeatRepairQualityPage:
+    review, current, vehicle = models.RepeatFaultReview, models.WorkOrder, models.Vehicle
+    previous = aliased(models.WorkOrder)
+    query = (
+        select(
+            current.id, current.created_at, current.customer_complaint,
+            vehicle.anonymous_code, vehicle.brand, vehicle.model,
+            previous.id, previous.customer_complaint, previous.diagnosis, previous.actions, previous.result,
+            previous.completed_at, previous.delivered_at, review.repeat_reason,
+        )
+        .select_from(review)
+        .join(current, current.id == review.work_order_id)
+        .join(previous, (previous.id == review.previous_order_id) & (previous.vehicle_id == current.vehicle_id))
+        .join(vehicle, current.vehicle_id == vehicle.id)
+        .where(vehicle.owner_id == owner_id, review.decision == "confirmed", current.status != "cancelled")
+        .order_by(current.created_at.desc(), current.id.desc())
+        .offset(offset).limit(limit + 1)
+    )
+    results = db.execute(query).all()
+    rows = []
+    for (order_id, returned_at, complaint, vehicle_code, brand, model, previous_id, previous_complaint,
+         diagnosis, actions, result, completed_at, delivered_at, reason) in results[:limit]:
+        returned = schemas.to_utc(returned_at)
+        completed = schemas.to_utc(completed_at) if completed_at is not None else None
+        delivered = schemas.to_utc(delivered_at) if delivered_at is not None else None
+        days = None
+        clock = None
+        if delivered is not None and delivered <= returned:
+            days = (scheduling.workshop_today(returned) - scheduling.workshop_today(delivered)).days
+            clock = "delivery"
+        elif completed is not None and completed <= returned:
+            days = (scheduling.workshop_today(returned) - scheduling.workshop_today(completed)).days
+            clock = "repair_completion"
+        rows.append(schemas.RepeatRepairQualityRow(
+            work_order_id=order_id, vehicle_code=vehicle_code, vehicle_description=f"{brand} {model}",
+            returned_at=returned, current_complaint=complaint, previous_order_id=previous_id,
+            previous_complaint=previous_complaint, previous_diagnosis=diagnosis, previous_actions=actions,
+            previous_result=result, previous_completed_at=completed, previous_delivered_at=delivered,
+            days_to_return=days, return_clock=clock, repeat_reason=reason,
+        ))
+    return schemas.RepeatRepairQualityPage(rows=rows, has_more=len(results) > limit)
 
 
 def previous_repair(db: Session, current: models.WorkOrder, previous_order_id: UUID) -> models.WorkOrder | None:

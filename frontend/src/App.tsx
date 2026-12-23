@@ -31,6 +31,7 @@ const WorkshopQueuePage = lazy(() => import("./pages/WorkshopQueuePage").then((m
 const DeliveryPlanPage = lazy(() => import("./pages/DeliveryPlanPage"));
 const WorkOrderHandoverPage = lazy(() => import("./pages/WorkOrderHandoverPage"));
 const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage").then((module) => ({ default: module.AnalyticsPage })));
+const QualityPage = lazy(() => import("./pages/QualityPage"));
 const TechniciansPage = lazy(() => import("./pages/TechniciansPage").then((module) => ({ default: module.TechniciansPage })));
 const InspectionsPage = lazy(() => import("./pages/InspectionsPage").then((module) => ({ default: module.InspectionsPage })));
 const EstimatesPage = lazy(() => import("./pages/EstimatesPage").then((module) => ({ default: module.EstimatesPage })));
@@ -61,6 +62,7 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
   "/appointments": "nav.appointments",
   "/technicians": "nav.technicians",
   "/analytics": "nav.analytics",
+  "/quality": "quality.title",
   "/inspections": "nav.inspections",
   "/estimates": "nav.estimates",
   "/inventory": "nav.inventory",
@@ -362,6 +364,7 @@ function App() {
             <Route path="/appointments" element={<AppointmentsPage vehicles={vehicles} orders={orders} notify={notify} reportError={setError} />} />
             <Route path="/technicians" element={<TechniciansPage user={user} readOnly={user.role !== "owner"} notify={notify} reportError={setError} />} />
             <Route path="/analytics" element={<AnalyticsPage reportError={setError} />} />
+            <Route path="/quality" element={<QualityPage key={user.workshop_id ?? user.id} />} />
             <Route path="/inspections" element={<InspectionsPage readOnly={user.role === "advisor"} vehicles={vehicles} orders={orders} onChanged={refresh} notify={notify} reportError={setError} />} />
             <Route path="/estimates" element={<EstimatesPage canCollect={user.role === "owner"} vehicles={vehicles} orders={orders} notify={notify} reportError={setError} />} />
             <Route path="/inventory" element={<InventoryPage readOnly={user.role === "advisor"} orders={orders} vehicles={vehicles} notify={notify} reportError={setError} />} />

@@ -6,6 +6,7 @@ export const workshopPages = [
   { path: "/appointments", title: "nav.appointments" },
   { path: "/technicians", title: "nav.technicians" },
   { path: "/analytics", title: "nav.analytics" },
+  { path: "/quality", title: "quality.title" },
   { path: "/inspections", title: "nav.inspections" },
   { path: "/estimates", title: "nav.estimates" },
   { path: "/inventory", title: "nav.inventory" },

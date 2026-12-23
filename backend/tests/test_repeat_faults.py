@@ -144,3 +144,61 @@ def test_links_earlier_same_vehicle_repair_without_obd_and_records_repeat_reason
     }))
     assert relinked["previous_order_id"] == legacy["id"]
     assert checked(owner.get(path))["review"] == relinked
+
+
+def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(clients):
+    owner, outsider = clients
+    vehicle = create_vehicle(owner, "RF-QUALITY")
+    # The UTC dates of handover and return differ by two days. In Istanbul they differ by one.
+    completed = datetime(2026, 10, 9, 17, tzinfo=timezone.utc)
+    handed_over = datetime(2026, 10, 9, 22, tzinfo=timezone.utc)
+    returned = datetime(2026, 10, 11, 8, tzinfo=timezone.utc)
+    previous = create_order(owner, vehicle, "P0300", status="completed", actions="Bobin yenilendi.", diagnosis="Bobin arızası")
+    set_times(previous, completed - timedelta(hours=4), completed)
+    with main.SessionLocal.begin() as db:
+        db.get(models.WorkOrder, UUID(previous["id"])).delivered_at = handed_over
+
+    def return_order(at, previous_id, *, reason=None, decision="confirmed"):
+        order = create_order(owner, vehicle, "P0300", customer_complaint="Yük altında tekrar tekliyor.")
+        set_times(order, at)
+        checked(owner.put(f"/api/work-orders/{order['id']}/repeat-fault", json={
+            "previous_order_id": previous_id, "decision": decision, "version": None, "repeat_reason": reason,
+        }))
+        return order
+
+    linked = return_order(returned, previous["id"], reason="Bobin soketi gevşek.")
+    separate = return_order(returned + timedelta(hours=1), previous["id"], decision="separate")
+    cancelled = return_order(returned + timedelta(hours=2), previous["id"])
+    checked(owner.patch(f"/api/work-orders/{cancelled['id']}", json={"status": "cancelled"}))
+    earlier_repair = create_order(owner, vehicle, "P0300", status="completed")
+    set_times(earlier_repair, returned - timedelta(days=3), returned)
+    same_day = return_order(returned + timedelta(hours=4), earlier_repair["id"])
+    legacy_repair = create_order(owner, vehicle, "P0300", status="completed")
+    set_times(legacy_repair, returned - timedelta(days=60))
+    legacy_return = return_order(returned + timedelta(days=1), legacy_repair["id"], reason="Eski kablo hasarı.")
+    checked(owner.patch(f"/api/vehicles/{vehicle}/archive", json={"archived": True}))
+
+    endpoint = "/api/quality/repeat-repairs"
+    assert TestClient(main.app).get(endpoint).status_code == 401
+    assert checked(outsider.get(endpoint)) == {"rows": [], "has_more": False}
+    assert owner.get(endpoint, params={"limit": 0}).status_code == 422
+    response = owner.get(endpoint)
+    assert response.headers["cache-control"] == "private, no-store"
+    first, second, third = checked(response)["rows"]
+    assert [row["work_order_id"] for row in (first, second, third)] == [legacy_return["id"], same_day["id"], linked["id"]]
+    assert all(row["work_order_id"] not in {cancelled["id"], separate["id"]} for row in (first, second, third))
+    assert (first["days_to_return"], first["return_clock"], first["repeat_reason"]) == (None, None, "Eski kablo hasarı.")
+    assert (second["days_to_return"], second["return_clock"], second["repeat_reason"]) == (0, "repair_completion", None)
+    assert (third["days_to_return"], third["return_clock"], third["repeat_reason"]) == (1, "delivery", "Bobin soketi gevşek.")
+    assert third["vehicle_code"] == "RF-QUALITY"
+    assert (third["previous_order_id"], third["previous_diagnosis"], third["previous_actions"]) == (
+        previous["id"], "Bobin arızası", "Bobin yenilendi.",
+    )
+    assert checked(owner.get(endpoint, params={"limit": 2})) == {"rows": [first, second], "has_more": True}
+    assert checked(owner.get(endpoint, params={"offset": 2, "limit": 2})) == {"rows": [third], "has_more": False}
+
+    _, invitation = create_invite(owner, "shop2@example.com", "advisor")
+    accepted = checked(outsider.post("/api/team/accept", json=invitation))
+    assert checked(outsider.get(endpoint)) == checked(response)
+    checked(owner.patch(f"/api/team/members/{accepted['user']['id']}", json={"role": "mechanic"}), 204)
+    assert checked(outsider.get(endpoint)) == checked(response)

@@ -45,6 +45,7 @@ import { Vehicles } from "../vehicles";
 const icons = {
   "/": Gauge, "/vehicles": CarFront, "/work-orders": ClipboardList, "/workshop-queue": ListTodo,
   "/appointments": CalendarDays, "/technicians": UsersRound, "/analytics": ChartNoAxesCombined,
+  "/quality": ShieldCheck,
   "/inspections": ClipboardCheck, "/estimates": FileCheck2, "/inventory": Warehouse,
   "/finance": ReceiptText, "/assistant": Bot, "/settings": Settings, "/team": UsersRound,
 };

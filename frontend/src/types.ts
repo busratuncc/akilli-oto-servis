@@ -110,6 +110,26 @@ export type RepeatFault = {
   review: RepeatFaultReview | null;
 };
 
+export type RepeatRepairQualityRow = {
+  work_order_id: string;
+  vehicle_code: string;
+  vehicle_description: string;
+  returned_at: string;
+  current_complaint: string;
+  previous_order_id: string;
+  previous_complaint: string;
+  previous_diagnosis: string | null;
+  previous_actions: string | null;
+  previous_result: string | null;
+  previous_completed_at: string | null;
+  previous_delivered_at: string | null;
+  days_to_return: number | null;
+  return_clock: "delivery" | "repair_completion" | null;
+  repeat_reason: string | null;
+};
+
+export type RepeatRepairQualityPage = { rows: RepeatRepairQualityRow[]; has_more: boolean };
+
 export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "customer_update_note"> & {
   expected_delivery_time?: string | null;
   delivery_delay_reason?: string;

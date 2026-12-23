@@ -725,6 +725,29 @@ class RepeatFaultRead(BaseModel):
     review: RepeatFaultReviewRead | None
 
 
+class RepeatRepairQualityRow(BaseModel):
+    work_order_id: uuid.UUID
+    vehicle_code: str
+    vehicle_description: str
+    returned_at: UtcTimestamp
+    current_complaint: str
+    previous_order_id: uuid.UUID
+    previous_complaint: str
+    previous_diagnosis: str | None
+    previous_actions: str | None
+    previous_result: str | None
+    previous_completed_at: UtcTimestamp | None
+    previous_delivered_at: UtcTimestamp | None
+    days_to_return: int | None
+    return_clock: Literal["delivery", "repair_completion"] | None
+    repeat_reason: str | None
+
+
+class RepeatRepairQualityPage(BaseModel):
+    rows: list[RepeatRepairQualityRow]
+    has_more: bool
+
+
 class WorkOrderPhotoRead(BaseModel):
     id: uuid.UUID
     stage: Literal["before", "after"]

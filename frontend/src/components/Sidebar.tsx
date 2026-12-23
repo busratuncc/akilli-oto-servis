@@ -13,6 +13,7 @@ import {
   FileCheck2,
   ChartNoAxesCombined,
   UsersRound,
+  ShieldCheck,
 } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { canOpenPage } from "../access";
@@ -23,6 +24,7 @@ import type { WorkshopRole } from "../types";
 const icons = {
   "/": Gauge, "/vehicles": CarFront, "/work-orders": ClipboardList, "/workshop-queue": ListTodo,
   "/appointments": CalendarDays, "/technicians": UsersRound, "/analytics": ChartNoAxesCombined,
+  "/quality": ShieldCheck,
   "/inspections": ClipboardCheck, "/estimates": FileCheck2, "/inventory": Warehouse,
   "/finance": ReceiptText, "/assistant": Bot, "/settings": Settings, "/team": UsersRound,
 };

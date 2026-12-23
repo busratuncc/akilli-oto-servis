@@ -90,6 +90,10 @@ def test_mobile_panel_uses_the_native_session_without_allowing_an_external_redir
     assert response.headers["cache-control"] == "private, no-store"
     assert browser.get("/api/auth/me").json()["user"]["id"] == native.get("/api/auth/me").json()["user"]["id"]
 
+    quality = browser.get(path, params={"page": "/quality"}, headers=headers, follow_redirects=False)
+    assert quality.status_code == 303
+    assert quality.headers["location"] == "/quality"
+
     assert browser.post("/api/auth/logout").status_code == 204
     assert native.get("/api/auth/me").status_code == 401
     assert browser.get(path, headers=headers).status_code == 401
