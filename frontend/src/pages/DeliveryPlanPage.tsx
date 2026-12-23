@@ -42,9 +42,10 @@ export default function DeliveryPlanPage({ onChanged, notify }: { onChanged: () 
     return () => controller.abort();
   }, [load]);
 
+  const rescheduling = Boolean(order?.expected_delivery_on || order?.initial_delivery_on || impact?.affected_parts.length);
   return <div className="page-stack">
     <section className="page-title-row">
-      <div><h2>{t("delay.title")}</h2><p>{orderCode(workOrderId)}</p></div>
+      <div><h2>{t(rescheduling ? "queue.updateDeliveryPlan" : "queue.timing.setPlan")}</h2><p>{orderCode(workOrderId)}</p></div>
       <Link className="ghost-button" to="/workshop-queue"><ArrowLeft size={17} /> {t("queue.title")}</Link>
     </section>
     {failed && <section className="panel">
@@ -58,7 +59,7 @@ export default function DeliveryPlanPage({ onChanged, notify }: { onChanged: () 
       {impact.latest_arrival && <p>{t("queue.latestPartArrival")} · {formatDateOnly(impact.latest_arrival, language)}</p>}
     </section>}
     {order && !failed && <div className="panel" aria-busy={loading}>
-      <CustomerProgressEditor order={order} delay earliestDeliveryDate={impact?.latest_arrival ?? undefined}
+      <CustomerProgressEditor order={order} delay={rescheduling} earliestDeliveryDate={impact?.latest_arrival ?? undefined}
         suggestedReason={impact?.affected_parts.length ? t("queue.partDelayReason") : undefined}
         onReload={() => load()} onSaved={async (saved) => {
         setOrder(saved);

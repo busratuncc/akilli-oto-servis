@@ -8,6 +8,7 @@ import { DeliveryDelayWhatsApp } from "../components/DeliveryDelayWhatsApp";
 import { PartNotificationReminderButton, UNREAD_REMINDER_WARNING_AGE_MS } from "../components/PartNotificationReminderButton";
 import { PartReminderBatchResults } from "../components/PartReminderBatchResults";
 import { StatusBadge } from "../components/StatusBadge";
+import { WorkOrderTiming } from "../components/WorkOrderTiming";
 import { useI18n } from "../i18n";
 import { sendToMobilePanel } from "../mobilePanel";
 import type { Notify, PartReminderBatch, PartReminderBatchTarget, PendingPartOrder, WorkshopAction, WorkshopQueue, WorkshopQueueItem } from "../types";
@@ -208,7 +209,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
       if (technician && (order.technician_id ?? "unassigned") !== technician) continue;
       const affectedParts = order.affected_parts ?? [];
       const matches = [orderCode(order.work_order_id), order.vehicle_code, order.vehicle_description, order.technician_name,
-        order.delivered_by_name, order.delivery_delay_reason, t(reasonKey(order)),
+        order.delivered_by_name, order.delivery_delay_reason, order.repair_delay_reason, t(reasonKey(order)),
         ...(order.pending_parts ?? affectedParts).flatMap(({ part_name, sku }) => [part_name, sku])]
         .some((value) => value && vehicleSearchKey(value).includes(normalized));
       if (!matches) continue;
@@ -465,21 +466,16 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
           </div>
           <div className="queue-delivery">
             <small className="queue-field-label"><CalendarClock size={15} aria-hidden="true" />
-              {t(order.delivered_at ? "handover.timestamp" : "queue.delivery")}</small>
-            {order.delivered_at ? <>
-              <time dateTime={order.delivered_at}>{formatDate(order.delivered_at, language, "Europe/Istanbul")}</time>
+              {t("queue.timing.pickupStatus")}</small>
+            {order.delivered_at ?
               <small>{t("handover.actor")} · {order.delivered_by_name ?? t("handover.unknownActor")}</small>
-            </> : order.expected_delivery_on ? <>
-              <time dateTime={order.expected_delivery_time ? `${order.expected_delivery_on}T${order.expected_delivery_time}` : order.expected_delivery_on}>
-                {formatDateOnly(order.expected_delivery_on, language)}
-                {order.expected_delivery_time && ` · ${order.expected_delivery_time.slice(0, 5)}`}
-              </time>
-              {!order.expected_delivery_time && <small>{t("queue.noDeliveryTime")}</small>}
+            : order.expected_delivery_on ? <>
+              {order.delivery_state === "planned" && <strong>{t("queue.timing.planned")}</strong>}
               {order.delivery_state === "today" && <small className="queue-today">{t("queue.today")}</small>}
               {order.delivery_state === "overdue" && <small className="queue-overdue">{t("queue.overdue")}</small>}
             </> : <strong>{t("queue.unscheduled")}</strong>}
             {order.delivery_delay_reason && <small className="queue-delay-reason">
-              {t("delay.reason")} · {order.delivery_delay_reason}
+              {t("queue.timing.planReason")} · {order.delivery_delay_reason}
             </small>}
             {order.customer_notification_state && <div className="queue-customer-notification">
               <span className={`queue-notification-state ${order.customer_notification_state}`}>
@@ -493,7 +489,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
             </div>}
             {order.action !== "delivered" && order.status !== "cancelled" && <>
               <Link className="ghost-button queue-reschedule" to={`/work-orders/${order.work_order_id}/delivery-plan`}>
-                {t(order.affected_parts?.length ? "queue.updateDeliveryPlan" : "delay.open")}
+                {t(!order.expected_delivery_on ? "queue.timing.setPlan" : "queue.updateDeliveryPlan")}
               </Link>
               {order.delivery_delay_reason && !order.parts_delivery_conflict && <DeliveryDelayWhatsApp orderId={order.work_order_id} />}
             </>}
@@ -504,6 +500,7 @@ export function WorkshopQueuePage({ onChanged, notify }: { onChanged: () => Prom
               event.preventDefault();
             }
           }}>{t(next.label)} <ArrowUpRight size={15} /></Link>
+          <WorkOrderTiming order={order} onChanged={load} notify={notify} />
         </li>)}
       </ul> : <div className="empty-state"><ListTodo size={26} /><p>{t(view.counts.all || group === "delivered" ? "queue.noMatch" : "queue.empty")}</p></div>}
     </section>}

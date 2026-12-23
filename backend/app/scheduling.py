@@ -21,6 +21,16 @@ def delivery_state(day: date | None, hour: time | None, now: datetime) -> Delive
     return "today" if day == today else "planned"
 
 
+def delivery_plan_variance(
+    finished_at: datetime | None, planned_day: date | None, planned_time: time | None,
+) -> int | None:
+    if finished_at is None or planned_day is None or planned_time is None:
+        return None
+    finish = finished_at.astimezone(timezone.utc) if finished_at.tzinfo else finished_at.replace(tzinfo=timezone.utc)
+    plan = datetime.combine(planned_day, planned_time, WORKSHOP_TIMEZONE).astimezone(timezone.utc)
+    return int((finish - plan).total_seconds())
+
+
 def normalize_interval(start: datetime, end: datetime) -> tuple[datetime, datetime]:
     """Validate an appointment interval and normalize it to UTC."""
     if start.tzinfo is None or start.utcoffset() is None or end.tzinfo is None or end.utcoffset() is None:

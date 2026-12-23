@@ -310,6 +310,8 @@ export const api = {
     request<{ tracking_url: string }>(`/work-orders/${id}/handover/tracking-link`, { cache: "no-store" }),
   updateCustomerProgress: (id: string, payload: CustomerProgressUpdate) =>
     request<WorkOrder>(`/work-orders/${id}/customer-progress`, { method: "PUT", body: JSON.stringify(payload) }),
+  updateRepairDelay: (id: string, payload: { reason: string | null; previous_reason: string | null; completed_at: string }) =>
+    request<WorkOrder>(`/work-orders/${id}/repair-delay`, { method: "PATCH", body: JSON.stringify(payload) }),
   deliveryDelayShare: (id: string) => request<DeliveryDelayShare>(`/work-orders/${id}/delivery-share`, { cache: "no-store" }),
   workOrderCustomerPhone: (id: string) =>
     request<WorkOrderCustomerPhone>(`/work-orders/${id}/customer-phone`, { cache: "no-store" }),

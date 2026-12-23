@@ -131,6 +131,85 @@ def test_queue_notification_follows_the_current_delivery_plan(clients, monkeypat
     assert checked(owner.get(history)) == [second, first]
 
 
+def test_queue_preserves_first_plan_and_tracks_repair_separately_from_pickup(clients, monkeypatch):
+    owner, other = clients
+    job, estimate_url, public, customer, access = proposal(owner)
+    deposit(customer, public, access)
+    path = f"/api/work-orders/{job['id']}"
+    now = datetime.now(scheduling.WORKSHOP_TIMEZONE).replace(hour=9, minute=0, second=0, microsecond=0)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(main, "datetime", Clock)
+    plan = {"expected_delivery_on": now.date().isoformat(), "customer_update_note": None}
+
+    def save_plan(hour, prior=None):
+        return checked(owner.put(f"{path}/customer-progress", json={
+            **plan, "expected_delivery_time": hour, "version": prior["customer_updated_at"] if prior else None,
+        }))
+
+    initial = save_plan("15:00")
+    now += timedelta(minutes=1)
+    without_plan = checked(owner.put(f"{path}/customer-progress", json={
+        **plan, "expected_delivery_on": None, "version": initial["customer_updated_at"],
+    }))
+    now += timedelta(minutes=1)
+    revised = save_plan("16:30", without_plan)
+    assert revised["initial_delivery_on"] == revised["expected_delivery_on"] == now.date().isoformat()
+    assert (revised["initial_delivery_time"], revised["expected_delivery_time"]) == ("15:00:00", "16:30:00")
+    assert checked(owner.get(QUEUE))["orders"][0]["repair_vs_initial_seconds"] is None
+
+    now = now.replace(hour=16, minute=20)
+    finished = checked(owner.patch(path, json={"status": "completed"}))
+    [row] = checked(owner.get(QUEUE))["orders"]
+    assert datetime.fromisoformat(row["completed_at"]) == datetime.fromisoformat(finished["completed_at"])
+    assert row["delivered_at"] is None and row["handover_vs_current_seconds"] is None
+    assert row["repair_vs_initial_seconds"] == 80 * 60
+    assert row["repair_vs_current_seconds"] == -10 * 60
+    reason = {"reason": "  Parça geç geldi.  ", "previous_reason": None, "completed_at": row["completed_at"]}
+    assert other.patch(f"{path}/repair-delay", json=reason).status_code == 404
+    assert owner.patch(f"{path}/repair-delay", json={
+        **reason, "completed_at": (now - timedelta(minutes=1)).isoformat(),
+    }).status_code == 409
+    assert checked(owner.patch(f"{path}/repair-delay", json=reason))["repair_delay_reason"] == "Parça geç geldi."
+    assert checked(owner.patch(f"{path}/repair-delay", json=reason))["repair_delay_reason"] == "Parça geç geldi."
+    assert owner.patch(f"{path}/repair-delay", json={**reason, "reason": "Başka sebep"}).status_code == 409
+
+    invoice = checked(owner.post(f"{estimate_url}/invoice", json={}), 201)
+    checked(owner.post(f"/api/invoices/{invoice['id']}/payments", json={"method": "cash", "amount": invoice["balance_due"]}), 201)
+    now += timedelta(days=1, minutes=10)
+    delivered = checked(owner.post(f"{path}/deliver"))
+    [row] = checked(owner.get(QUEUE))["delivered_orders"]
+    assert datetime.fromisoformat(row["delivered_at"]) == datetime.fromisoformat(delivered["delivered_at"]) == now
+    assert datetime.fromisoformat(row["completed_at"]) == datetime.fromisoformat(finished["completed_at"])
+    assert row["repair_vs_initial_seconds"] == 80 * 60
+    assert row["repair_vs_current_seconds"] == -10 * 60
+    assert row["handover_vs_current_seconds"] == 24 * 60 * 60
+    assert row["repair_delay_reason"] == "Parça geç geldi."
+    customer_record = checked(customer.post(f"{public}/details", json=access))
+    assert "repair_delay_reason" not in customer_record and "Parça geç geldi." not in str(customer_record)
+
+
+def test_queue_does_not_estimate_a_difference_for_a_date_only_plan(clients):
+    owner, _ = clients
+    job = create_order(owner, create_vehicle(owner, "Q-DATE-ONLY"), "P0300")
+    path = f"/api/work-orders/{job['id']}"
+    checked(owner.put(f"{path}/customer-progress", json={
+        "expected_delivery_on": scheduling.workshop_today().isoformat(), "customer_update_note": None, "version": None,
+    }))
+    checked(owner.patch(path, json={"status": "completed"}))
+    [row] = checked(owner.get(QUEUE))["orders"]
+    assert row["initial_delivery_on"] == row["expected_delivery_on"]
+    assert row["initial_delivery_time"] is None and row["completed_at"] is not None
+    assert row["repair_vs_initial_seconds"] is None and row["repair_vs_current_seconds"] is None
+    assert owner.patch(f"{path}/repair-delay", json={
+        "reason": "Parça", "previous_reason": None, "completed_at": row["completed_at"],
+    }).status_code == 409
+
+
 def test_queue_tracks_approved_job_until_delivery_and_isolates_workshops(clients):
     owner, other = clients
     job, estimate_url, public, customer, access = proposal(owner)

@@ -343,8 +343,11 @@ class WorkOrderRead(BaseModel):
     delivered_by_name: str | None = None
     expected_delivery_on: date | None
     expected_delivery_time: time | None = None
+    initial_delivery_on: date | None = None
+    initial_delivery_time: time | None = None
     delivery_plan_revision: int = 0
     delivery_delay_reason: str | None = None
+    repair_delay_reason: str | None = None
     customer_update_note: str | None
     customer_show_delivery_date: bool = True
     customer_show_delivery_time: bool = False
@@ -375,6 +378,14 @@ class CustomerProgressUpdate(BaseModel):
         if self.delivery_delay_reason and self.delivery_delay_reason.strip() and self.expected_delivery_time is None:
             raise ValueError("Gecikme kaydı için yeni teslim tarihi ve saati girin")
         return self
+
+
+class RepairDelayUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(max_length=600)
+    previous_reason: str | None = Field(max_length=600)
+    completed_at: UtcTimestamp
 
 
 WorkshopAction = Literal[
@@ -607,7 +618,14 @@ class WorkshopQueueItem(BaseModel):
     action: WorkshopAction
     expected_delivery_on: date | None
     expected_delivery_time: time | None
+    initial_delivery_on: date | None = None
+    initial_delivery_time: time | None = None
+    completed_at: UtcTimestamp | None = None
+    repair_vs_initial_seconds: int | None = None
+    repair_vs_current_seconds: int | None = None
+    handover_vs_current_seconds: int | None = None
     delivery_delay_reason: str | None = None
+    repair_delay_reason: str | None = None
     delivery_state: DeliveryState
     customer_notification_state: Literal["pending", "notified", "renotify"] | None = None
     customer_notified_at: UtcTimestamp | None = None

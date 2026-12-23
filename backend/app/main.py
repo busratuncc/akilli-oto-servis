@@ -1902,6 +1902,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
         .outerjoin(ranked_reminders, (ranked_reminders.c.work_order_id == order.id) & (ranked_reminders.c.position == 1))
         .options(
             load_only(order.id, order.status, order.expected_delivery_on, order.expected_delivery_time, order.delivery_delay_reason,
+                      order.initial_delivery_on, order.initial_delivery_time, order.completed_at, order.repair_delay_reason,
                       order.delivery_plan_revision, order.delivered_at, order.delivered_by_name),
             selectinload(invoice.payments),
         )
@@ -1946,7 +1947,14 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
             ),
             expected_delivery_on=job.expected_delivery_on,
             expected_delivery_time=job.expected_delivery_time,
+            initial_delivery_on=job.initial_delivery_on,
+            initial_delivery_time=job.initial_delivery_time,
+            completed_at=job.completed_at,
+            repair_vs_initial_seconds=scheduling.delivery_plan_variance(job.completed_at, job.initial_delivery_on, job.initial_delivery_time),
+            repair_vs_current_seconds=scheduling.delivery_plan_variance(job.completed_at, job.expected_delivery_on, job.expected_delivery_time),
+            handover_vs_current_seconds=scheduling.delivery_plan_variance(job.delivered_at, job.expected_delivery_on, job.expected_delivery_time),
             delivery_delay_reason=job.delivery_delay_reason,
+            repair_delay_reason=job.repair_delay_reason,
             delivery_state=delivery_state,
             customer_notification_state=notification_state,
             customer_notified_at=notified_at if notification_state else None,
@@ -3431,6 +3439,7 @@ def update_work_order(
         work_order.completed_at = datetime.now(timezone.utc)
     elif work_order.status != "completed" and previous_status == "completed":
         work_order.completed_at = None
+        work_order.repair_delay_reason = None
 
     if payload.dtc_codes is not None:
         work_order.dtc_codes = [
@@ -3520,6 +3529,10 @@ def update_customer_progress(
         setattr(order, field, value)
     if {"expected_delivery_on", "expected_delivery_time"} & changes.keys():
         order.delivery_plan_revision += 1
+        if not order.has_had_delivery_plan and order.expected_delivery_on is not None:
+            order.initial_delivery_on = order.expected_delivery_on
+            order.initial_delivery_time = order.expected_delivery_time
+            order.has_had_delivery_plan = True
     order.customer_updated_at = datetime.now(timezone.utc)
     if visible_customer_update(order) != previous_update:
         order.customer_visible_updated_at = order.customer_updated_at
@@ -3529,6 +3542,36 @@ def update_customer_progress(
     )
     db.commit()
     return get_work_order_or_404(work_order_id, owner_id, db)
+
+
+@app.patch(f"{settings.api_prefix}/work-orders/{{work_order_id}}/repair-delay", response_model=schemas.WorkOrderRead)
+def update_repair_delay(
+    work_order_id: uuid.UUID, payload: schemas.RepairDelayUpdate, request: Request, db: Session = Depends(get_db),
+) -> models.WorkOrder:
+    owner_id = request.state.owner_id
+    order = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    if order.status != "completed" or order.completed_at is None:
+        raise HTTPException(status_code=409, detail="Gecikme nedeni için önce onarımı tamamlayın")
+    if payload.completed_at != schemas.to_utc(order.completed_at):
+        raise HTTPException(status_code=409, detail="Onarım bitişi değişti. Panoyu yenileyip tekrar deneyin")
+    reason = (payload.reason or "").strip() or None
+    if reason == order.repair_delay_reason:
+        return order
+    if payload.previous_reason != order.repair_delay_reason:
+        raise HTTPException(status_code=409, detail="Gecikme nedeni değişti. Panoyu yenileyip tekrar deneyin")
+    if reason is not None and order.repair_delay_reason is None:
+        delays = (
+            scheduling.delivery_plan_variance(order.completed_at, order.initial_delivery_on, order.initial_delivery_time),
+            scheduling.delivery_plan_variance(order.completed_at, order.expected_delivery_on, order.expected_delivery_time),
+        )
+        if not any(delay is not None and delay > 0 for delay in delays):
+            raise HTTPException(status_code=409, detail="Bu iş emrinde hesaplanabilir onarım gecikmesi yok")
+    order.repair_delay_reason = reason
+    auth.add_audit_event(
+        db, owner_id, "work_order.repair_delay_updated", entity_type="work_order", entity_id=order.id,
+    )
+    db.commit()
+    return order
 
 
 @app.get(
@@ -6868,6 +6911,7 @@ def cancel_and_refund_deposit(
     stock_allocation.release(db, [record.id])
     record.work_order.status = "cancelled"
     record.work_order.completed_at = None
+    record.work_order.repair_delay_reason = None
     db.execute(
         update(models.Appointment)
         .where(

@@ -70,8 +70,11 @@ export type WorkOrder = {
   delivered_by_name: string | null;
   expected_delivery_on: string | null;
   expected_delivery_time: string | null;
+  initial_delivery_on: string | null;
+  initial_delivery_time: string | null;
   delivery_plan_revision?: number;
   delivery_delay_reason?: string | null;
+  repair_delay_reason: string | null;
   customer_update_note: string | null;
   customer_show_delivery_date?: boolean;
   customer_show_delivery_time?: boolean;
@@ -121,7 +124,14 @@ export type WorkshopQueueItem = {
   action: WorkshopAction;
   expected_delivery_on: string | null;
   expected_delivery_time: string | null;
+  initial_delivery_on: string | null;
+  initial_delivery_time: string | null;
+  completed_at: string | null;
+  repair_vs_initial_seconds: number | null;
+  repair_vs_current_seconds: number | null;
+  handover_vs_current_seconds: number | null;
   delivery_delay_reason?: string | null;
+  repair_delay_reason: string | null;
   delivery_state: "unscheduled" | "planned" | "today" | "overdue";
   customer_notification_state?: "pending" | "notified" | "renotify" | null;
   customer_notified_at?: string | null;

@@ -281,7 +281,7 @@ function App() {
             <span className="breadcrumb">{t("app.name")} /</span>
             <strong>{t(location.pathname.startsWith("/vehicles/") ? "vehicleHistory.title"
               : location.pathname.endsWith("/handover") ? "handover.title"
-              : location.pathname.endsWith("/delivery-plan") ? "delay.title" : PAGE_TITLE_KEYS[location.pathname] ?? "common.app")}</strong>
+              : location.pathname.endsWith("/delivery-plan") ? "queue.timing.currentPlan" : PAGE_TITLE_KEYS[location.pathname] ?? "common.app")}</strong>
             <span className="workshop-role">{t(`team.${user.role}`)}</span>
           </div>
           <div className="topbar-actions">
