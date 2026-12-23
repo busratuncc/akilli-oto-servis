@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { api, ApiError } from "../api";
 import { useI18n } from "../i18n";
@@ -183,7 +183,32 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     setError("");
   }
 
+  function handleHistoryShortcut(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.defaultPrevented || selectionDisabled || !event.ctrlKey || event.altKey ||
+      event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
+
+    const key = event.key.toLowerCase();
+    if (key !== "z" && key !== "y") return;
+
+    const target = event.target;
+    if (target instanceof HTMLElement && (target.isContentEditable ||
+      target.closest('textarea, input:not([type="checkbox"]), [role="textbox"]'))) return;
+
+    event.preventDefault();
+    if (event.repeat || (key === "z" ? !lastClearedFields : !nextClearFields)) return;
+
+    if (target instanceof HTMLInputElement) {
+      const viewButton = key === "z" ? (view === "unselected" ? unselectedViewButton : null)
+        : view === "selected" ? selectedViewButton : resultViewButton;
+      viewButton?.current?.focus();
+    }
+
+    if (key === "z") restoreClearedSelection();
+    else repeatClearedSelection();
+  }
+
   return <dialog ref={dialogRef} className="appointment-dialog queue-reminder-comparison" aria-labelledby={titleId}
+    onKeyDown={handleHistoryShortcut}
     onCancel={(event) => { event.preventDefault(); close(); }}>
     <div className="queue-reminder-comparison-body">
       <h3 id={titleId}>{t("queue.reminderComparisonTitle")}</h3>
@@ -229,9 +254,9 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
         {clearedLabel && <div className="queue-reminder-comparison-actions queue-reminder-comparison-undo">
           <p>{clearedLabel}</p>
           <div className="queue-reminder-comparison-actions">
-            <button type="button" className="ghost-button" disabled={selectionDisabled || !lastClearedFields}
+            <button type="button" className="ghost-button" aria-keyshortcuts="Control+Z" disabled={selectionDisabled || !lastClearedFields}
               onClick={restoreClearedSelection}>{undoLabel}</button>
-            <button type="button" className="ghost-button" disabled={selectionDisabled || !nextClearFields}
+            <button type="button" className="ghost-button" aria-keyshortcuts="Control+Y" disabled={selectionDisabled || !nextClearFields}
               onClick={repeatClearedSelection}>{redoLabel}</button>
           </div>
         </div>}
