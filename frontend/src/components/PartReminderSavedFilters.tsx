@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Copy, Pencil, Star, Trash2, Users } from "lucide-react";
 
 import { api, ApiError } from "../api";
@@ -28,6 +28,8 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
   const headingId = useId();
   const sharedHeadingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const filterButtons = useRef(new Map<string, HTMLButtonElement>());
+  const comparisonFocusId = useRef<string | null>(null);
   const [saved, setSaved] = useState<PartReminderSavedFilter[]>([]);
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<PartReminderSavedFilter | null>(null);
@@ -41,6 +43,15 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
   const shared = saved.filter((filter) => !filter.is_owned);
   const hasSources = own.some((filter) => filter.source);
   const actionsDisabled = busy || loading || loadFailed || updating || !!editing;
+
+  useLayoutEffect(() => {
+    const filterId = comparisonFocusId.current;
+    if (comparingId || !filterId) return;
+    comparisonFocusId.current = null;
+    const button = filterButtons.current.get(filterId);
+    if (button && !button.disabled) button.focus();
+    else heading.current?.focus();
+  }, [comparingId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -191,7 +202,11 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     setSaved((current) => current.map((item) => item.id === updated.id ? updated : item));
     if (updated.is_default) onDefaultChange(updated);
     apply(updated.filters);
-    heading.current?.focus();
+  }
+
+  function openComparison(filterId: string) {
+    comparisonFocusId.current = filterId;
+    setComparingId(filterId);
   }
 
   return <section className="queue-reminder-saved-filters" aria-labelledby={headingId} aria-busy={loading || updating}>
@@ -208,7 +223,10 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     {own.length > 0 && <ul>
       {own.map((filter) => <li key={filter.id} className={filter.source ? "queue-reminder-copy" : undefined}>
         <div className="queue-reminder-filter-buttons">
-          <button type="button" className="ghost-button" disabled={actionsDisabled}
+          <button ref={(button) => {
+            if (button) filterButtons.current.set(filter.id, button);
+            else filterButtons.current.delete(filter.id);
+          }} type="button" className="ghost-button" disabled={actionsDisabled}
             onClick={() => { setError(""); apply(filter.filters); }}>
             <span>{filter.name}</span>
             {filter.is_default && <span className="queue-reminder-default-label" aria-hidden="true">
@@ -239,7 +257,7 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
           {filter.source.status === "updated" && <>
             <small className="queue-reminder-source-update">{t("queue.reminderSourceUpdated")}</small>
             <button type="button" className="ghost-button" disabled={actionsDisabled}
-              onClick={() => setComparingId(filter.id)}>{t("queue.reminderRefreshFromSource")}</button>
+              onClick={() => openComparison(filter.id)}>{t("queue.reminderRefreshFromSource")}</button>
           </>}
         </div>}
       </li>)}
