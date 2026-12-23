@@ -1,4 +1,4 @@
-import { CarFront, Clock3, Download, RefreshCw, ShieldCheck } from "lucide-react";
+import { CarFront, ClipboardCheck, ClipboardList, Clock3, Download, RefreshCw, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -10,7 +10,8 @@ import { formatDate, formatNumber, orderCode } from "../utils";
 
 const PAGE_SIZE = 25;
 const EMPTY_FILTERS: RepeatRepairQualityFilters = {
-  startDate: "", endDate: "", recordedStartDate: "", recordedEndDate: "", vehicleId: "", reason: "", reviewerId: "",
+  startDate: "", endDate: "", recordedStartDate: "", recordedEndDate: "",
+  vehicleId: "", reason: "", reasonStatus: "", reviewerId: "",
 };
 
 function QualityFilters({ vehicles, reviewers, applied, onApply }: {
@@ -21,7 +22,7 @@ function QualityFilters({ vehicles, reviewers, applied, onApply }: {
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(applied);
-  const { startDate, endDate, recordedStartDate, recordedEndDate, vehicleId, reason, reviewerId } = draft;
+  const { startDate, endDate, recordedStartDate, recordedEndDate, vehicleId, reason, reasonStatus, reviewerId } = draft;
   const reversedReturns = Boolean(startDate && endDate && startDate > endDate);
   const reversedRecordings = Boolean(recordedStartDate && recordedEndDate && recordedStartDate > recordedEndDate);
   const invalid = reversedReturns || reversedRecordings;
@@ -51,6 +52,12 @@ function QualityFilters({ vehicles, reviewers, applied, onApply }: {
       </select></label>
       <label>{t("quality.reasonFilter")}<input type="search" maxLength={200} value={reason}
         placeholder={t("quality.reasonPlaceholder")} onChange={(event) => setDraft({ ...draft, reason: event.target.value })} /></label>
+      <label>{t("quality.reasonStatus")}<select value={reasonStatus}
+        onChange={(event) => setDraft({ ...draft, reasonStatus: event.target.value as RepeatRepairQualityFilters["reasonStatus"] })}>
+        <option value="">{t("quality.allReasonStatuses")}</option>
+        <option value="recorded">{t("quality.reasonRecorded")}</option>
+        <option value="missing">{t("quality.reasonMissing")}</option>
+      </select></label>
       <label>{t("quality.reviewer")}<select value={reviewerId} disabled={!reviewers}
         onChange={(event) => setDraft({ ...draft, reviewerId: event.target.value })}>
         <option value="">{t("quality.allReviewers")}</option>
@@ -88,6 +95,14 @@ function QualitySummary({ summary }: { summary: RepeatRepairQualitySummary }) {
           ? t("quality.noMeasuredReturns")
           : t("quality.measuredReturns", { count: formatNumber(summary.measured_returns, language) })}</small>
       </div>
+    </article>
+    <article className="metric-card">
+      <span className="metric-icon green" aria-hidden="true"><ClipboardCheck size={21} /></span>
+      <div><strong>{formatNumber(summary.reason_recorded_count, language)}</strong><span>{t("quality.recordedJobs")}</span></div>
+    </article>
+    <article className="metric-card">
+      <span className="metric-icon purple" aria-hidden="true"><ClipboardList size={21} /></span>
+      <div><strong>{formatNumber(summary.reason_missing_count, language)}</strong><span>{t("quality.missingJobs")}</span></div>
     </article>
   </section>;
 }

@@ -134,6 +134,8 @@ export type RepeatRepairQualitySummary = {
   vehicle_count: number;
   average_days_to_return: number | null;
   measured_returns: number;
+  reason_recorded_count: number;
+  reason_missing_count: number;
 };
 
 export type RepeatRepairQualityPage = {
@@ -150,6 +152,7 @@ export type RepeatRepairQualityFilters = {
   recordedEndDate: string;
   vehicleId: string;
   reason: string;
+  reasonStatus: "" | "recorded" | "missing";
   reviewerId: string;
 };
 

@@ -155,6 +155,7 @@ function qualityQuery(filters: RepeatRepairQualityFilters) {
   if (filters.recordedEndDate) query.set("recorded_end_date", filters.recordedEndDate);
   if (filters.vehicleId) query.set("vehicle_id", filters.vehicleId);
   if (filters.reason) query.set("reason", filters.reason);
+  if (filters.reasonStatus) query.set("reason_status", filters.reasonStatus);
   if (filters.reviewerId) query.set("reviewer_id", filters.reviewerId);
   return query;
 }

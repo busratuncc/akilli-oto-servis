@@ -171,7 +171,7 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
 
     linked = return_order(returned, previous["id"], reason="Bobin soketi gevşek.")
     separate = return_order(returned + timedelta(hours=1), previous["id"], decision="separate")
-    cancelled = return_order(returned + timedelta(hours=2), previous["id"])
+    cancelled = return_order(returned + timedelta(hours=2), previous["id"], reason="İptal edilen dönüş.")
     checked(owner.patch(f"/api/work-orders/{cancelled['id']}", json={"status": "cancelled"}))
     earlier_repair = create_order(owner, vehicle, "P0300", status="completed")
     set_times(earlier_repair, returned - timedelta(days=3), returned)
@@ -183,14 +183,20 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
 
     endpoint = "/api/quality/repeat-repairs"
     assert TestClient(main.app).get(endpoint).status_code == 401
-    no_returns = {"vehicle_count": 0, "average_days_to_return": None, "measured_returns": 0}
+    no_returns = {
+        "vehicle_count": 0, "average_days_to_return": None, "measured_returns": 0,
+        "reason_recorded_count": 0, "reason_missing_count": 0,
+    }
     assert checked(outsider.get(endpoint)) == {"rows": [], "has_more": False, "summary": no_returns}
     assert owner.get(endpoint, params={"limit": 0}).status_code == 422
     response = owner.get(endpoint)
     assert response.headers["cache-control"] == "private, no-store"
     data = checked(response)
     first, second, third = data["rows"]
-    assert data["summary"] == {"vehicle_count": 1, "average_days_to_return": 0.5, "measured_returns": 2}
+    assert data["summary"] == {
+        "vehicle_count": 1, "average_days_to_return": 0.5, "measured_returns": 2,
+        "reason_recorded_count": 2, "reason_missing_count": 1,
+    }
     assert [row["work_order_id"] for row in (first, second, third)] == [legacy_return["id"], same_day["id"], linked["id"]]
     assert all(row["work_order_id"] not in {cancelled["id"], separate["id"]} for row in (first, second, third))
     assert (first["days_to_return"], first["return_clock"], first["repeat_reason"]) == (None, None, "Eski kablo hasarı.")
@@ -207,6 +213,42 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
     assert checked(owner.get(endpoint, params={"offset": 2, "limit": 2})) == {
         "rows": [third], "has_more": False, "summary": data["summary"],
     }
+
+    for status, expected_rows, recorded, missing, status_label in (
+        ("recorded", [first, third], 2, 0, "Kaydedildi"),
+        ("missing", [second], 0, 1, "Kaydedilmedi"),
+    ):
+        filters = {"reason_status": status, "vehicle_id": vehicle, "limit": 1}
+        filtered = checked(owner.get(endpoint, params=filters))
+        assert filtered["rows"] == expected_rows[:1]
+        assert filtered["has_more"] == (len(expected_rows) > 1)
+        assert filtered["summary"]["reason_recorded_count"] == recorded
+        assert filtered["summary"]["reason_missing_count"] == missing
+        assert checked(outsider.get(endpoint, params=filters))["summary"] == no_returns
+
+        expected_codes = [f"SE-{row['work_order_id'][:6].upper()}" for row in expected_rows]
+        exported = owner.get(f"{endpoint}/export.csv", params=filters)
+        assert exported.status_code == 200
+        csv_rows = list(csv.reader(StringIO(exported.content.decode("utf-8-sig"))))
+        assert [row[2] for row in csv_rows[1:] if row and row[2]] == expected_codes
+        csv_summary = {row[0]: row[1] for row in csv_rows[csv_rows.index([]) + 1:]}
+        assert csv_summary["Tekrar nedeni durumu"] == status_label
+        assert csv_summary["Nedeni kaydedilen işler"] == str(recorded)
+        assert csv_summary["Nedeni kaydedilmeyen işler"] == str(missing)
+
+        pdf = " ".join(" ".join(pdf_pages(owner.get(f"{endpoint}/export.pdf", params=filters), "kalite-takibi")).split())
+        assert f"Tekrar nedeni durumu · {status_label}" in pdf
+        assert "Nedeni kaydedilen işler" in pdf and "Nedeni kaydedilmeyen işler" in pdf
+        assert all(code in pdf for code in expected_codes)
+        assert all(
+            f"SE-{row['work_order_id'][:6].upper()}" not in pdf
+            for row in data["rows"] if row not in expected_rows
+        )
+
+    assert checked(owner.get(endpoint, params={"reason_status": "missing", "reason": "bobin"}))["summary"] == no_returns
+    assert checked(owner.get(endpoint, params={"reason_status": "missing", "recorded_start_date": "2026-10-01"}))["rows"] == []
+    for path in (endpoint, f"{endpoint}/export.csv", f"{endpoint}/export.pdf"):
+        assert owner.get(path, params={"reason_status": "invalid"}).status_code == 422
 
     _, invitation = create_invite(owner, "shop2@example.com", "advisor")
     accepted = checked(outsider.post("/api/team/accept", json=invitation))
@@ -246,14 +288,20 @@ def test_quality_filters_by_istanbul_return_date_and_vehicle_before_aggregating(
     date_filters = {"start_date": "2026-10-11", "end_date": "2026-10-11"}
     selected = checked(owner.get(path, params=date_filters))
     assert [row["work_order_id"] for row in selected["rows"]] == [closing, across, opening]
-    assert selected["summary"] == {"vehicle_count": 2, "average_days_to_return": 4, "measured_returns": 3}
+    assert selected["summary"] == {
+        "vehicle_count": 2, "average_days_to_return": 4, "measured_returns": 3,
+        "reason_recorded_count": 0, "reason_missing_count": 3,
+    }
     paged = checked(owner.get(path, params={**date_filters, "limit": 1}))
     assert paged["rows"] == [selected["rows"][0]] and paged["has_more"]
     assert paged["summary"] == selected["summary"]
 
     archived = checked(owner.get(path, params={**date_filters, "vehicle_id": first}))
     assert [row["work_order_id"] for row in archived["rows"]] == [closing, opening]
-    assert archived["summary"] == {"vehicle_count": 1, "average_days_to_return": 3, "measured_returns": 2}
+    assert archived["summary"] == {
+        "vehicle_count": 1, "average_days_to_return": 3, "measured_returns": 2,
+        "reason_recorded_count": 0, "reason_missing_count": 2,
+    }
     from_only = checked(owner.get(path, params={"start_date": date_filters["start_date"]}))
     assert [row["work_order_id"] for row in from_only["rows"]] == [after, closing, across, opening]
     until_only = checked(owner.get(path, params={"end_date": date_filters["end_date"], "vehicle_id": first}))
@@ -262,7 +310,10 @@ def test_quality_filters_by_istanbul_return_date_and_vehicle_before_aggregating(
     assert checked(outsider.get(path, params=date_filters))["rows"][0]["work_order_id"] == outsider_visit
     assert checked(owner.get(path, params={**date_filters, "vehicle_id": foreign})) == {
         "rows": [], "has_more": False,
-        "summary": {"vehicle_count": 0, "average_days_to_return": None, "measured_returns": 0},
+        "summary": {
+            "vehicle_count": 0, "average_days_to_return": None, "measured_returns": 0,
+            "reason_recorded_count": 0, "reason_missing_count": 0,
+        },
     }
 
 
@@ -295,7 +346,10 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     filters = {"start_date": "2026-10-11", "end_date": "2026-10-11", "vehicle_id": vehicle, "limit": 1}
     listing = checked(owner.get(base, params=filters))
     assert len(listing["rows"]) == 1 and listing["has_more"]
-    assert listing["summary"] == {"vehicle_count": 1, "average_days_to_return": 3.5, "measured_returns": 2}
+    assert listing["summary"] == {
+        "vehicle_count": 1, "average_days_to_return": 3.5, "measured_returns": 2,
+        "reason_recorded_count": 3, "reason_missing_count": 0,
+    }
 
     saved_csv = owner.get(f"{base}/export.csv", params=filters)
     assert saved_csv.status_code == 200
@@ -313,6 +367,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     assert rows[3][-1] == "Bobin soketi gevşek, ölçüm tekrarlandı.\nİkinci satır."
     assert {row[0]: row[1] for row in rows[5:]} == {
         "Geri dönen araç sayısı": "1", "Ortalama dönüş süresi (gün)": "3.5", "Süresi hesaplanan dönüşler": "2",
+        "Nedeni kaydedilen işler": "3", "Nedeni kaydedilmeyen işler": "0",
         "Dönüş başlangıç tarihi": "11.10.2026", "Dönüş bitiş tarihi": "11.10.2026", "Seçilen araç": "QA-EXPORT · Test Car",
     }
 
@@ -342,7 +397,10 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     reason_page = checked(owner.get(base, params=reason_filters))
     assert [row["work_order_id"][:6].upper() for row in reason_page["rows"]] == [first.removeprefix("SE-")]
     assert reason_page["has_more"] is False
-    assert reason_page["summary"] == {"vehicle_count": 1, "average_days_to_return": 0, "measured_returns": 1}
+    assert reason_page["summary"] == {
+        "vehicle_count": 1, "average_days_to_return": 0, "measured_returns": 1,
+        "reason_recorded_count": 1, "reason_missing_count": 0,
+    }
     reason_csv = owner.get(f"{base}/export.csv", params=reason_filters)
     reason_rows = list(csv.reader(StringIO(reason_csv.content.decode("utf-8-sig"))))
     assert [row[2] for row in reason_rows[1:] if row and row[2]] == [first]
@@ -407,7 +465,10 @@ def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads
     listing = checked(owner.get(path, params=filters))
     assert [row["work_order_id"] for row in listing["rows"]] == [closing]
     assert listing["has_more"]
-    assert listing["summary"] == {"vehicle_count": 1, "average_days_to_return": 3, "measured_returns": 2}
+    assert listing["summary"] == {
+        "vehicle_count": 1, "average_days_to_return": 3, "measured_returns": 2,
+        "reason_recorded_count": 2, "reason_missing_count": 0,
+    }
 
     csv_response = owner.get(f"{path}/export.csv", params=filters)
     assert csv_response.status_code == 200
@@ -499,7 +560,10 @@ def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(cl
     assert [row["work_order_id"] for row in filtered["rows"]] == [mechanic_visit]
     assert datetime.fromisoformat(filtered["rows"][0]["reason_recorded_at"]) == recorded_at
     assert filtered["rows"][0]["returned_at"] != filtered["rows"][0]["reason_recorded_at"]
-    assert filtered["summary"] == {"vehicle_count": 1, "average_days_to_return": 6, "measured_returns": 1}
+    assert filtered["summary"] == {
+        "vehicle_count": 1, "average_days_to_return": 6, "measured_returns": 1,
+        "reason_recorded_count": 1, "reason_missing_count": 0,
+    }
     assert [row["work_order_id"] for row in checked(owner.get(base, params={"reviewer_id": owner_id}))["rows"]] == [owner_visit]
     assert checked(owner.get(base, params={"reviewer_id": mechanic_id, "end_date": "2026-10-14"}))["rows"] == []
 

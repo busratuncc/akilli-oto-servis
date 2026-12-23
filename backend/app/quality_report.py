@@ -26,6 +26,10 @@ LABELS = {
     "recorded_end": ("Neden kayıt bitiş tarihi", "Cause recording date through"),
     "selected_vehicle": ("Seçilen araç", "Selected vehicle"),
     "reason_filter": ("Tekrar nedeni filtresi", "Recurrence cause filter"),
+    "reason_status": ("Tekrar nedeni durumu", "Cause recording status"),
+    "recorded_count": ("Nedeni kaydedilen işler", "Jobs with a recorded cause"),
+    "missing_count": ("Nedeni kaydedilmeyen işler", "Jobs without a recorded cause"),
+    "has_reason": ("Kaydedildi", "Recorded"),
     "reviewer_filter": ("Kaydeden usta filtresi", "Recorded by filter"),
     "reviewer": ("Kaydeden usta", "Recorded by"),
     "recorded": ("Neden kayıt tarihi ve saati", "Cause recorded at"),
@@ -65,7 +69,7 @@ def _order_code(order_id: UUID) -> str:
 
 def _filter_rows(
     dates: DateRange, selected_vehicle: str | None, language: schemas.Language, reason: str, selected_reviewer: str | None,
-    *, recorded_dates: DateRange,
+    *, recorded_dates: DateRange, reason_status: schemas.RepeatRepairReasonStatus | None,
 ) -> list[tuple[str, str]]:
     rows = [
         (label(key, language), display_date(day, language))
@@ -81,6 +85,9 @@ def _filter_rows(
     rows.append((label("selected_vehicle", language), selected_vehicle or label("all_vehicles", language)))
     if reason:
         rows.append((label("reason_filter", language), reason))
+    if reason_status is not None:
+        status_label = "has_reason" if reason_status == "recorded" else "no_reason"
+        rows.append((label("reason_status", language), label(status_label, language)))
     if selected_reviewer is not None:
         rows.append((label("reviewer_filter", language), selected_reviewer))
     return rows
@@ -94,6 +101,8 @@ def _summary_rows(summary: schemas.RepeatRepairQualitySummary, language: schemas
         (label("vehicles", language), summary.vehicle_count),
         (label("average", language), average),
         (label("measured", language), summary.measured_returns),
+        (label("recorded_count", language), summary.reason_recorded_count),
+        (label("missing_count", language), summary.reason_missing_count),
     ]
 
 
@@ -127,6 +136,7 @@ def _row_values(row: schemas.RepeatRepairQualityRow, language: schemas.Language,
 def render_csv(
     data: schemas.RepeatRepairQualityPage, dates: DateRange, selected_vehicle: str | None, language: schemas.Language,
     *, reason: str = "", selected_reviewer: str | None = None, recorded_dates: DateRange,
+    reason_status: schemas.RepeatRepairReasonStatus | None,
 ) -> str:
     output = StringIO(newline="")
     writer = csv.writer(output)
@@ -136,7 +146,8 @@ def render_csv(
     writer.writerow([])
     for name, value in [
         *_summary_rows(data.summary, language, for_pdf=False),
-        *_filter_rows(dates, selected_vehicle, language, reason, selected_reviewer, recorded_dates=recorded_dates),
+        *_filter_rows(dates, selected_vehicle, language, reason, selected_reviewer,
+                      recorded_dates=recorded_dates, reason_status=reason_status),
     ]:
         writer.writerow([name, csv_cell(value), *([""] * (len(CSV_HEADERS) - 2))])
     return "\ufeff" + output.getvalue()
@@ -146,6 +157,7 @@ def render_pdf(
     data: schemas.RepeatRepairQualityPage, dates: DateRange, selected_vehicle: str | None,
     workshop: str, language: schemas.Language,
     *, reason: str = "", selected_reviewer: str | None = None, recorded_dates: DateRange,
+    reason_status: schemas.RepeatRepairReasonStatus | None,
 ) -> bytes:
     prepare_fonts()
     page_size = landscape(A4)
@@ -165,7 +177,8 @@ def render_pdf(
 
     story = [paragraph(workshop, caption), paragraph(title, heading)]
     story.extend(paragraph(f"{name} · {value}", meta) for name, value in
-                 _filter_rows(dates, selected_vehicle, language, reason, selected_reviewer, recorded_dates=recorded_dates))
+                 _filter_rows(dates, selected_vehicle, language, reason, selected_reviewer,
+                              recorded_dates=recorded_dates, reason_status=reason_status))
     stats = [
         [paragraph(name, meta), paragraph(str(value), stat_value)]
         for name, value in _summary_rows(data.summary, language, for_pdf=True)

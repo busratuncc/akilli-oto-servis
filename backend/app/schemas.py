@@ -745,10 +745,15 @@ class RepeatRepairQualityRow(BaseModel):
     reason_recorded_at: UtcTimestamp | None = None
 
 
+RepeatRepairReasonStatus = Literal["recorded", "missing"]
+
+
 class RepeatRepairQualitySummary(BaseModel):
     vehicle_count: int
     average_days_to_return: float | None
     measured_returns: int
+    reason_recorded_count: int
+    reason_missing_count: int
 
 
 class RepeatRepairQualityReviewer(BaseModel):
