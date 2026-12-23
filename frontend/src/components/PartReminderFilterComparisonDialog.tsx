@@ -31,6 +31,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const updatedViewButton = useRef<HTMLButtonElement>(null);
   const removedViewButton = useRef<HTMLButtonElement>(null);
   const returnToComparisonButton = useRef<HTMLButtonElement>(null);
+  const discardBody = useRef<HTMLDivElement>(null);
   const focusBeforeDiscard = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const discardTitleId = useId();
@@ -235,6 +236,23 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   }
 
   function handleShortcut(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.key === "Tab" && confirmingDiscard && !event.defaultPrevented) {
+      const buttons = discardBody.current?.querySelectorAll<HTMLButtonElement>("button:enabled");
+      if (!buttons?.length) {
+        event.preventDefault();
+        return;
+      }
+
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      const active = document.activeElement;
+      if (active === (event.shiftKey ? first : last) || !Array.from(buttons).some((button) => button === active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+      return;
+    }
+
     if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
       event.preventDefault();
       if (!event.repeat) handleEscape();
@@ -436,7 +454,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
         </div>}
       </div>
     </div>
-    {confirmingDiscard && <div className="queue-reminder-comparison-body">
+    {confirmingDiscard && <div ref={discardBody} className="queue-reminder-comparison-body">
       <h3 id={discardTitleId}>{t("queue.reminderDiscardTitle")}</h3>
       <p id={discardDescriptionId}>{t("queue.reminderConfirmDiscardSelection", { count: selected.size })}</p>
       <div className="queue-reminder-comparison-summary" role="group" aria-label={t("queue.reminderDiscardView")}>
