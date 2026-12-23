@@ -93,8 +93,10 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
   const totalJobs = reasonCounts && reasonCounts.reason_recorded_count + reasonCounts.reason_missing_count;
   const recordedShare = totalJobs && reasonCounts ? reasonCounts.reason_recorded_count / totalJobs : 0;
   const missingShare = totalJobs && reasonCounts ? reasonCounts.reason_missing_count / totalJobs : 0;
-  const recordedLabel = t("quality.reasonRecorded");
-  const missingLabel = t("quality.reasonMissing");
+  const distribution = [
+    { status: "recorded", label: t("quality.reasonRecorded"), share: recordedShare },
+    { status: "missing", label: t("quality.reasonMissing"), share: missingShare },
+  ] as const;
   const statusCards = [
     { status: "", label: "quality.allJobs", count: totalJobs, icon: Clipboard, color: "blue" },
     { status: "recorded", label: "quality.recordedJobs", count: reasonCounts?.reason_recorded_count, icon: ClipboardCheck, color: "green" },
@@ -131,16 +133,14 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
       </button>)}
     </div>
     <div className="quality-reason-distribution">
-      <div className="quality-reason-track" role="img"
-        aria-label={reasonCounts
-          ? `${recordedLabel} ${percentFormat.format(recordedShare)} · ${missingLabel} ${percentFormat.format(missingShare)}`
-          : t("common.loading")}>
-        <span className="quality-reason-recorded" style={{ width: `${recordedShare * 100}%` }} />
-        <span className="quality-reason-missing" style={{ width: `${missingShare * 100}%` }} />
+      <div className="quality-reason-track" role="group" aria-label={t("quality.reasonStatus")}>
+        {distribution.filter(({ share }) => share > 0).map(({ status, label, share }) => <button key={status}
+          type="button" className={`quality-reason-segment quality-reason-${status}`} style={{ width: `${share * 100}%` }}
+          aria-label={`${label} ${percentFormat.format(share)}`} aria-pressed={reasonStatus === status}
+          onClick={() => onReasonStatusClick(status)} />)}
       </div>
       <div className="quality-reason-legend" aria-hidden="true">
-        <span><i className="quality-reason-recorded" />{recordedLabel}</span>
-        <span><i className="quality-reason-missing" />{missingLabel}</span>
+        {distribution.map(({ status, label }) => <span key={status}><i className={`quality-reason-${status}`} />{label}</span>)}
       </div>
     </div>
   </section>;
