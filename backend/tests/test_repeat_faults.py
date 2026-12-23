@@ -234,13 +234,15 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
         csv_rows = list(csv.reader(StringIO(exported.content.decode("utf-8-sig"))))
         assert [row[2] for row in csv_rows[1:] if row and row[2]] == expected_codes
         csv_summary = {row[0]: row[1] for row in csv_rows[csv_rows.index([]) + 1:]}
+        assert csv_summary["Toplam iş sayısı"] == str(len(expected_rows))
         assert csv_summary["Tekrar nedeni durumu"] == status_label
         assert csv_summary["Nedeni kaydedilen işler"] == str(recorded)
         assert csv_summary["Nedeni kaydedilmeyen işler"] == str(missing)
 
         pdf = " ".join(" ".join(pdf_pages(owner.get(f"{endpoint}/export.pdf", params=filters), "kalite-takibi")).split())
         assert f"Tekrar nedeni durumu · {status_label}" in pdf
-        assert "Nedeni kaydedilen işler" in pdf and "Nedeni kaydedilmeyen işler" in pdf
+        assert "Toplam iş sayısı" in pdf
+        assert f"Nedeni kaydedilmeyen işler {len(expected_rows)} 1 {average} 1 {recorded} {missing}" in pdf
         assert all(code in pdf for code in expected_codes)
         assert all(
             f"SE-{row['work_order_id'][:6].upper()}" not in pdf
@@ -371,6 +373,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     assert rows[2][-1] == "'=2+3"
     assert rows[3][-1] == "Bobin soketi gevşek, ölçüm tekrarlandı.\nİkinci satır."
     assert {row[0]: row[1] for row in rows[5:]} == {
+        "Toplam iş sayısı": "3",
         "Geri dönen araç sayısı": "1", "Ortalama dönüş süresi (gün)": "3.5", "Süresi hesaplanan dönüşler": "2",
         "Nedeni kaydedilen işler": "3", "Nedeni kaydedilmeyen işler": "0",
         "Dönüş başlangıç tarihi": "11.10.2026", "Dönüş bitiş tarihi": "11.10.2026", "Seçilen araç": "QA-EXPORT · Test Car",
@@ -378,6 +381,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
 
     pdf = "\n".join(pdf_pages(owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi"))
     pdf_content = " ".join(pdf.split())
+    assert "Nedeni kaydedilmeyen işler 3 1 3,5 2 3 0" in pdf_content
     for text in (
         "Kalite takibi", "Geri dönen araç sayısı", "Ortalama dönüş süresi (gün)", "3,5", "Dönüş süresi (gün)",
         "Hesaplanamadı", "Bobin soketi gevşek", "İkinci satır.", "Tekrar nedeni", "Kaydeden usta", "11.10.2026", "QA-EXPORT",
@@ -392,9 +396,15 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
         assert outsider.get(path, params=filters).status_code == 200
         assert "QA-EXPORT" not in outsider.get(path, params=filters).text
         assert owner.get(path, params={"start_date": "2026-10-12", "end_date": "2026-10-11"}).status_code == 422
-    empty_pdf = "\n".join(pdf_pages(outsider.get(f"{base}/export.pdf", params={
-        **filters, "language": "en",
-    }), "kalite-takibi"))
+    empty_filters = {**filters, "language": "en"}
+    empty_csv = outsider.get(f"{base}/export.csv", params=empty_filters)
+    empty_rows = list(csv.reader(StringIO(empty_csv.content.decode("utf-8-sig"))))
+    assert empty_rows[1] == []
+    assert empty_rows[2][:2] == ["Total work orders", "0"]
+    empty_pdf = "\n".join(pdf_pages(outsider.get(f"{base}/export.pdf", params=empty_filters), "kalite-takibi"))
+    empty_pdf_content = " ".join(empty_pdf.split())
+    assert "Total work orders" in empty_pdf_content
+    assert "Jobs without a recorded cause 0 0 Unavailable 0 0 0" in empty_pdf_content
     assert "No return visits match the selected filters." in empty_pdf
     assert "QA-EXPORT" not in empty_pdf
 

@@ -38,6 +38,7 @@ LABELS = {
     "all_dates": ("Tüm tarihler", "All dates"),
     "all_vehicles": ("Tüm araçlar", "All vehicles"),
     "unknown_vehicle": ("Araç bulunamadı", "Vehicle unavailable"),
+    "total_jobs": ("Toplam iş sayısı", "Total work orders"),
     "vehicles": ("Geri dönen araç sayısı", "Vehicles that returned"),
     "average": ("Ortalama dönüş süresi (gün)", "Average time to return (days)"),
     "measured": ("Süresi hesaplanan dönüşler", "Returns with known intervals"),
@@ -93,11 +94,13 @@ def _filter_rows(
     return rows
 
 
-def _summary_rows(summary: schemas.RepeatRepairQualitySummary, language: schemas.Language, *, for_pdf: bool):
+def _summary_rows(data: schemas.RepeatRepairQualityPage, language: schemas.Language, *, for_pdf: bool):
+    summary = data.summary
     average: float | str | None = summary.average_days_to_return
     if for_pdf:
         average = label("not_measured", language) if average is None else number(Decimal(str(average)), language, money=False)
     return [
+        (label("total_jobs", language), len(data.rows)),
         (label("vehicles", language), summary.vehicle_count),
         (label("average", language), average),
         (label("measured", language), summary.measured_returns),
@@ -145,7 +148,7 @@ def render_csv(
         writer.writerow([csv_cell(value) for value in _row_values(row, language, for_pdf=False)])
     writer.writerow([])
     for name, value in [
-        *_summary_rows(data.summary, language, for_pdf=False),
+        *_summary_rows(data, language, for_pdf=False),
         *_filter_rows(dates, selected_vehicle, language, reason, selected_reviewer,
                       recorded_dates=recorded_dates, reason_status=reason_status),
     ]:
@@ -181,11 +184,12 @@ def render_pdf(
                               recorded_dates=recorded_dates, reason_status=reason_status))
     stats = [
         [paragraph(name, meta), paragraph(str(value), stat_value)]
-        for name, value in _summary_rows(data.summary, language, for_pdf=True)
+        for name, value in _summary_rows(data, language, for_pdf=True)
     ]
     cards = Table(list(zip(*stats)), colWidths=[width / len(stats)] * len(stats), hAlign="LEFT")
     cards.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), PALE),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LINEBELOW", (0, -1), (-1, -1), 0.4, BORDER),
         ("TOPPADDING", (0, 0), (-1, 0), 8),
         ("BOTTOMPADDING", (0, -1), (-1, -1), 8),
