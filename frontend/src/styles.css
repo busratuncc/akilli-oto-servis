@@ -1135,7 +1135,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-comparison-actions, .queue-reminder-comparison-summary { display: flex; flex-wrap: wrap; gap: 8px; }
 .queue-reminder-comparison-undo { align-items: center; justify-content: space-between; gap: 6px 12px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; font-size: .85rem; }
 .queue-reminder-comparison-undo button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-.queue-reminder-comparison-shortcut { display: inline-flex; align-items: center; gap: 6px; }
+.queue-reminder-comparison-shortcut { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
 .queue-reminder-comparison-keys { display: grid; justify-items: start; gap: 3px; }
 .queue-reminder-comparison-shortcut kbd {
   padding: 2px 5px;

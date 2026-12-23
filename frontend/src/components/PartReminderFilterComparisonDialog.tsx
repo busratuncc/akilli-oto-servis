@@ -126,6 +126,8 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   });
   const resultViewButton = view === "updated" ? updatedViewButton : view === "removed" ? removedViewButton : null;
   const selectionDisabled = saving || stale || unavailable;
+  const canSelectAll = !selectionDisabled && unselectedCount > 0;
+  const canClearSelection = !selectionDisabled && (resultViewButton ? visibleRows.length > 0 : selected.size > 0);
   const canConfirm = !selectionDisabled && (!hasDifferences || selected.size > 0);
   const notSet = t("queue.reminderComparisonNotSet");
   const updateLabel = t("queue.reminderComparisonPreview.updatedCount", { count: updateCount });
@@ -146,6 +148,11 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       for (const field of fields) next.delete(field);
       return next;
     });
+  }
+
+  function selectAll() {
+    setSelected(new Set(changedFields));
+    setError("");
   }
 
   function clearSelection() {
@@ -184,20 +191,35 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     setError("");
   }
 
-  function handleHistoryShortcut(event: KeyboardEvent<HTMLDialogElement>) {
+  function handleShortcut(event: KeyboardEvent<HTMLDialogElement>) {
     const hasShortcutModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     if (event.defaultPrevented || selectionDisabled || !hasShortcutModifier || event.altKey || event.nativeEvent.isComposing) return;
 
     const key = event.key.toLowerCase();
-    if (key !== "z" && (key !== "y" || event.shiftKey || isMac)) return;
+    const isSelectAll = key === "a" && !event.shiftKey;
+    const isClearVisible = key === "backspace" && !event.shiftKey && resultViewButton !== null;
     const isUndo = key === "z" && !event.shiftKey;
+    const isRedo = (key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey && !isMac);
+    if (!isSelectAll && !isClearVisible && !isUndo && !isRedo) return;
 
     const target = event.target;
     if (target instanceof HTMLElement && (target.isContentEditable ||
       target.closest('textarea, input:not([type="checkbox"]), [role="textbox"]'))) return;
 
     event.preventDefault();
-    if (event.repeat || (isUndo ? !lastClearedFields : !nextClearFields)) return;
+    if (event.repeat) return;
+    if (isSelectAll) {
+      if (canSelectAll) {
+        if (view === "unselected") unselectedViewButton.current?.focus();
+        selectAll();
+      }
+      return;
+    }
+    if (isClearVisible) {
+      if (canClearSelection) clearSelection();
+      return;
+    }
+    if (isUndo ? !lastClearedFields : !nextClearFields) return;
 
     if (target instanceof HTMLInputElement) {
       const viewButton = isUndo ? (view === "unselected" ? unselectedViewButton : null)
@@ -210,7 +232,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   }
 
   return <dialog ref={dialogRef} className="appointment-dialog queue-reminder-comparison" aria-labelledby={titleId}
-    onKeyDown={handleHistoryShortcut}
+    onKeyDown={handleShortcut}
     onCancel={(event) => { event.preventDefault(); close(); }}>
     <div className="queue-reminder-comparison-body">
       <h3 id={titleId}>{t("queue.reminderComparisonTitle")}</h3>
@@ -242,16 +264,21 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
           </button>
         </div>
         {hasDifferences && <div className="queue-reminder-comparison-actions">
-          <button type="button" className="ghost-button"
-            disabled={selectionDisabled || changedFields.every((field) => selected.has(field))}
-            onClick={() => { setSelected(new Set(changedFields)); setError(""); }}>
-            {t("queue.reminderComparisonSelectAll")}
-          </button>
-          <button type="button" className="ghost-button"
-            disabled={selectionDisabled || (resultViewButton ? visibleRows.length === 0 : selected.size === 0)}
-            onClick={clearSelection}>
-            {t(resultViewButton ? "queue.reminderComparisonClearVisibleSelection" : "queue.reminderComparisonClearSelection")}
-          </button>
+          <div className="queue-reminder-comparison-shortcut">
+            <button type="button" className="ghost-button" aria-keyshortcuts={isMac ? "Meta+A" : "Control+A"}
+              disabled={!canSelectAll} onClick={selectAll}>
+              {t("queue.reminderComparisonSelectAll")}
+            </button>
+            <kbd aria-hidden="true">{isMac ? "Cmd+A" : "Ctrl+A"}</kbd>
+          </div>
+          <div className="queue-reminder-comparison-shortcut">
+            <button type="button" className="ghost-button"
+              aria-keyshortcuts={resultViewButton ? (isMac ? "Meta+Backspace" : "Control+Backspace") : undefined}
+              disabled={!canClearSelection} onClick={clearSelection}>
+              {t(resultViewButton ? "queue.reminderComparisonClearVisibleSelection" : "queue.reminderComparisonClearSelection")}
+            </button>
+            {resultViewButton && <kbd aria-hidden="true">{isMac ? "Cmd+Delete" : "Ctrl+Backspace"}</kbd>}
+          </div>
         </div>}
         {clearedLabel && <div className="queue-reminder-comparison-actions queue-reminder-comparison-undo">
           <p>{clearedLabel}</p>
