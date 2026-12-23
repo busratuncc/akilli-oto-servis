@@ -133,6 +133,10 @@ h1, h2, h3, h4, p { margin-top: 0; }
 .form-panel { border-top: 3px solid var(--orange); }
 .form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
 .order-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.delivery-estimate-input { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.delivery-estimate-input legend { padding: 0 6px; font-weight: 700; }
+.delivery-estimate-input label { max-width: 320px; }
+.delivery-estimate-suggestion { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .span-2 { grid-column: 1 / -1; }
 label { display: grid; align-content: start; gap: 7px; color: #46515e; font-size: .78rem; font-weight: 750; }
 input, select, textarea { width: 100%; border: 1px solid #d8dde3; border-radius: 10px; outline: none; color: #1d2733; background: #fbfcfd; padding: 10px 11px; transition: .17s ease; }

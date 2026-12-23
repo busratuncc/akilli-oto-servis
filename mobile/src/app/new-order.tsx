@@ -5,11 +5,13 @@ import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 import { normalizeCustomerPhone } from "../../../frontend/src/customerPhone";
-import { formatDate, WORK_ORDER_STATUSES } from "../../../frontend/src/utils";
+import { parseDeliveryMinutes, useDeliverySuggestion } from "../../../frontend/src/deliverySuggestion";
+import type { DeliverySuggestionInput } from "../../../frontend/src/types";
+import { formatDate, formatNumber, WORK_ORDER_STATUSES } from "../../../frontend/src/utils";
 import { api, ApiError, errorText } from "../api";
 import type { WorkOrderDraft } from "../api";
 import { useAppearance } from "../appearance";
@@ -87,6 +89,14 @@ export default function NewOrder() {
   const userId = account?.user.id;
   const workshopId = account?.user.workshop_id ?? null;
   const advisor = account?.user.role === "advisor";
+  const canPlanDelivery = Boolean(account && account.user.role !== "mechanic" && draft?.status !== "completed" && draft?.status !== "cancelled");
+  const getSuggestion = useCallback((input: DeliverySuggestionInput) => session
+    ? api.deliverySuggestion(session, input) : Promise.reject(new Error()), [session]);
+  const suggestion = useDeliverySuggestion(
+    getSuggestion, Boolean(session && canPlanDelivery && !offline && !draft?.pending && !draft?.existingOrderId && !completedId),
+    draft?.vehicle?.id ?? "", draft?.values.complaint ?? "", draft?.values.symptoms ?? "", draft?.values.obd ?? "",
+  );
+  const suggestedMinutes = suggestion?.median_minutes;
   const store = useMemo(() => userId ? intakeStore({ id: userId, workshop_id: workshopId }) : null, [userId, workshopId]);
 
   usePreventRemove(busy, () => {});
@@ -153,6 +163,8 @@ export default function NewOrder() {
   const canRecordCustomerPhone = account?.user.role !== "mechanic";
   const customerPhone = canRecordCustomerPhone ? normalizeCustomerPhone(values.customerPhone) : null;
   const invalidCustomerPhone = canRecordCustomerPhone && Boolean(values.customerPhone.trim()) && customerPhone === null;
+  const plannedMinutes = canPlanDelivery ? parseDeliveryMinutes(values.plannedDeliveryMinutes) : null;
+  const invalidPlannedMinutes = canPlanDelivery && Boolean(values.plannedDeliveryMinutes) && plannedMinutes === null;
   const attached = photos.filter(Boolean).length;
   const uploaded = photos.filter((photo) => photo?.uploaded).length;
   const locked = busy || Boolean(pending || existingOrderId);
@@ -229,7 +241,7 @@ export default function NewOrder() {
 
   async function send() {
     if (!vehicle || existingOrderId || running.current) return;
-    if (!pending && invalidCustomerPhone) return;
+    if (!pending && (invalidCustomerPhone || invalidPlannedMinutes)) return;
     const complaint = values.complaint.trim();
     const mileage = values.mileage ? Number(values.mileage) : null;
     const codes = [...new Set(values.obd.toUpperCase().split(/[\s,;]+/).filter(Boolean))];
@@ -264,6 +276,7 @@ export default function NewOrder() {
         const payload = {
           client_request_id: randomUUID(), vehicle_id: vehicle.id, customer_complaint: complaint, mileage,
           ...(customerPhone && { customer_phone: customerPhone }),
+          ...(plannedMinutes !== null && { planned_delivery_minutes: plannedMinutes }),
           symptoms: values.symptoms.trim() || null, status, dtc_codes: codes.map((code) => ({ code })),
           ...(!advisor && {
             diagnosis: values.diagnosis.trim() || null, actions: values.actions.trim() || null,
@@ -373,6 +386,18 @@ export default function NewOrder() {
         onChangeText={(value) => edit("symptoms", value)} multiline editable={!locked} />
       <Field label={t("orders.dtc")} placeholder="P0299, U0100" value={values.obd}
         onChangeText={(value) => edit("obd", value)} autoCapitalize="characters" editable={!locked} />
+      {canPlanDelivery && <View style={{ gap: 6 }}>
+        <Field label={t("orders.deliveryMinutes")} value={values.plannedDeliveryMinutes} maxLength={6} keyboardType="number-pad"
+          onChangeText={(value) => edit("plannedDeliveryMinutes", value)} editable={!locked} />
+        {invalidPlannedMinutes ? <Notice message={t("orders.invalidDeliveryMinutes")} />
+          : <Copy small>{t("orders.deliveryEstimateHelp")}</Copy>}
+        {offline && <Copy small>{t("orders.deliverySuggestionOffline")}</Copy>}
+        {suggestion !== undefined && <Copy small>{suggestion && suggestedMinutes != null ? t("orders.deliverySuggestion", {
+          count: formatNumber(suggestion.sample_count, language), minutes: formatNumber(suggestedMinutes, language),
+        }) : t(suggestion ? "orders.noDeliverySuggestion" : "orders.deliverySuggestionError")}</Copy>}
+        {suggestedMinutes != null && <Button label={t("orders.useDeliverySuggestion")} secondary
+          disabled={locked || plannedMinutes === suggestedMinutes} onPress={() => edit("plannedDeliveryMinutes", String(suggestedMinutes))} />}
+      </View>}
       {!advisor && <>
         <Field label={t("orders.diagnosis")} placeholder={t("orders.diagnosisPlaceholder")} value={values.diagnosis}
           onChangeText={(value) => edit("diagnosis", value)} multiline editable={!locked} />
@@ -401,7 +426,8 @@ export default function NewOrder() {
         </View>)}
       </>}
       {!existingOrderId && <Button label={pending ? copy.retry : copy.send} busy={busy}
-        disabled={!vehicle || values.complaint.trim().length < 3 || (!pending && invalidCustomerPhone)} onPress={() => void send()} />}
+        disabled={!vehicle || values.complaint.trim().length < 3 || (!pending && (invalidCustomerPhone || invalidPlannedMinutes))}
+        onPress={() => void send()} />}
       <Notice message={error} />
     </Card>
   </Screen>;

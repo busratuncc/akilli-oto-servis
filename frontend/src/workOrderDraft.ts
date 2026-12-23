@@ -15,6 +15,7 @@ export const emptyWorkOrderForm = {
   approved_by_mechanic: false,
   technician_id: "",
   estimated_labor_hours: "",
+  planned_delivery_minutes: "",
 };
 
 export type WorkOrderForm = typeof emptyWorkOrderForm;
@@ -43,7 +44,11 @@ export function readWorkOrderDraft(key: string): LocalWorkOrderDraft | null {
   if (raw === null) return null;
   const draft: LocalWorkOrderDraft | null = JSON.parse(raw);
   if (!draft?.id || !draft.form) throw new Error("Invalid work order draft");
-  const form = { ...draft.form, customer_phone: draft.form.customer_phone ?? "" };
+  const form = {
+    ...draft.form,
+    customer_phone: draft.form.customer_phone ?? "",
+    planned_delivery_minutes: draft.form.planned_delivery_minutes ?? "",
+  };
   if (Object.entries(emptyWorkOrderForm).some(([field, value]) =>
     typeof form[field as keyof WorkOrderForm] !== typeof value)) {
     throw new Error("Invalid work order draft");

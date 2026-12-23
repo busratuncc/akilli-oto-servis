@@ -102,7 +102,7 @@ def test_work_order_create_replays_only_the_same_request_in_the_same_workshop(cl
         assert db.query(models.WorkOrderCreationRequest).count() == 2
         receipt = db.query(models.WorkOrderCreationRequest).filter_by(work_order_id=UUID(order["id"])).one()
         normalized = main.schemas.WorkOrderCreate.model_validate(data).model_dump(
-            mode="json", exclude={"client_request_id", "customer_phone"},
+            mode="json", exclude={"client_request_id", "customer_phone", "planned_delivery_minutes"},
         )
         assert receipt.payload_hash == sha256(json.dumps(normalized, sort_keys=True).encode("utf-8")).hexdigest()
 

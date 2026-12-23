@@ -17,6 +17,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { canOpenPage } from "../access";
 import { CustomerProgressEditor } from "../components/CustomerProgress";
+import { DeliveryEstimateInput } from "../components/DeliveryEstimateInput";
 import { RepeatFaultPanel, RepeatFaultPreview } from "../components/RepeatFaultPanel";
 import { StatusBadge } from "../components/StatusBadge";
 import { parseDtcInput, WorkOrderComparison } from "../components/WorkOrderComparison";
@@ -29,6 +30,7 @@ import { WorkOrderPartNotificationHistory } from "../components/WorkOrderPartNot
 import { WorkOrderCustomerPhoneEditor } from "../components/WorkOrderCustomerPhoneEditor";
 import { WorkOrderCustomerNotifications } from "../components/WorkOrderCustomerNotifications";
 import { normalizeCustomerPhone } from "../customerPhone";
+import { parseDeliveryMinutes } from "../deliverySuggestion";
 import { useI18n } from "../i18n";
 import type { Technician, Vehicle, WorkOrder, WorkOrderReviewFields, WorkOrderStatus, WorkshopRole } from "../types";
 import { formatDate, formatNumber, orderCode, WORK_ORDER_STATUSES } from "../utils";
@@ -147,6 +149,10 @@ export function WorkOrdersPage({
 
   const vehicleMap = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);
   const activeVehicles = vehicles.filter((vehicle) => !vehicle.archived_at);
+  const planVehicleId = activeVehicles.some((vehicle) => vehicle.id === form.vehicle_id) ? form.vehicle_id : "";
+  const canPlanDelivery = intake && form.status !== "completed" && form.status !== "cancelled";
+  const plannedMinutes = canPlanDelivery ? parseDeliveryMinutes(form.planned_delivery_minutes) : null;
+  const invalidPlannedMinutes = canPlanDelivery && Boolean(form.planned_delivery_minutes) && plannedMinutes === null;
   const selectedOrder = requestedOrderId
     ? orders.find((order) => order.id === requestedOrderId) ?? null
     : orders.find((order) => order.id === selectedId) ?? orders[0] ?? null;
@@ -243,7 +249,7 @@ export function WorkOrdersPage({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (sendingRef.current || draftRef.current?.submission) return;
-    if (invalidCustomerPhone) return;
+    if (invalidCustomerPhone || invalidPlannedMinutes) return;
     const codes = parseDtcInput(form.dtc_code);
     const invalidCode = codes.find((code) => !/^[PBCU][0-3][0-9A-F]{3}$/.test(code));
     if (invalidCode) {
@@ -271,6 +277,7 @@ export function WorkOrdersPage({
         dtc_codes: codes.map((code) => ({ code })),
         ...(intake && { technician_id: form.technician_id || null }),
         estimated_labor_hours: form.estimated_labor_hours || null,
+        ...(plannedMinutes !== null && { planned_delivery_minutes: plannedMinutes }),
       },
     };
     await sendDraft(pending);
@@ -341,8 +348,11 @@ export function WorkOrdersPage({
               <label className="span-2">{t("orders.complaint")}<textarea required minLength={3} rows={3} value={form.customer_complaint} onChange={(event) => setForm({ ...form, customer_complaint: event.target.value })} placeholder={t("orders.complaintPlaceholder")} /></label>
               <label>{t("orders.symptoms")}<textarea rows={3} value={form.symptoms} onChange={(event) => setForm({ ...form, symptoms: event.target.value })} placeholder={t("orders.symptomsPlaceholder")} /></label>
               <label>{t("orders.dtc")}<input value={form.dtc_code} onChange={(event) => setForm({ ...form, dtc_code: event.target.value.toUpperCase() })} placeholder="P0299, P0401" /></label>
-              <RepeatFaultPreview vehicleId={activeVehicles.some((vehicle) => vehicle.id === form.vehicle_id) ? form.vehicle_id : ""}
+              <RepeatFaultPreview vehicleId={planVehicleId}
                 dtcInput={form.dtc_code} mileage={form.mileage === "" ? null : Number(form.mileage)} />
+              {canPlanDelivery && <DeliveryEstimateInput vehicleId={planVehicleId} complaint={form.customer_complaint}
+                symptoms={form.symptoms} obd={form.dtc_code} online={online} value={form.planned_delivery_minutes}
+                onChange={(value) => setForm({ ...form, planned_delivery_minutes: value })} />}
               {technical && <label>{t("orders.diagnosis")}<textarea rows={3} value={form.diagnosis} onChange={(event) => setForm({ ...form, diagnosis: event.target.value })} placeholder={t("orders.diagnosisPlaceholder")} /></label>}
               {technical && <label>{t("orders.actions")}<textarea rows={3} value={form.actions} onChange={(event) => setForm({ ...form, actions: event.target.value })} /></label>}
               {technical && <label className="span-2">{t("orders.result")}<textarea rows={2} value={form.result} onChange={(event) => setForm({ ...form, result: event.target.value })} /></label>}
@@ -358,7 +368,8 @@ export function WorkOrdersPage({
               <div className="form-actions span-2">
                 {draft && <button type="button" className="ghost-button" onClick={discardDraft}>{t("orders.discardLocalDraft")}</button>}
                 <button type="button" className="ghost-button" onClick={() => setShowForm(false)}>{t("orders.closeLocalDraft")}</button>
-                <button type={online ? "submit" : "button"} className="primary-button" disabled={saving || (online && invalidCustomerPhone)}
+                <button type={online ? "submit" : "button"} className="primary-button"
+                  disabled={saving || (online && (invalidCustomerPhone || invalidPlannedMinutes))}
                   onClick={online ? undefined : () => { if (draftRef.current && persistDraft(draftRef.current)) setShowForm(false); }}>
                   {t(online ? (draft ? "orders.sendLocalDraft" : "orders.submit") : "orders.queueLocalDraft")}
                 </button>

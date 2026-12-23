@@ -28,6 +28,7 @@ ADVISOR = {
     "create_vehicle", "update_vehicle", "set_vehicle_archived", "deliver_work_order", "update_customer_progress", "get_delivery_delay_share", "technician_summary",
     "get_work_order_customer_phone", "update_work_order_customer_phone",
     "update_repair_delay",
+    "suggest_delivery_duration",
     "list_work_order_customer_notifications", "record_work_order_customer_notification",
     "list_workshop_queue", "get_work_order_handover", "create_part_order", "update_part_order",
     "reschedule_part_order", "get_part_delivery_impact", "remind_part_ready_notification",

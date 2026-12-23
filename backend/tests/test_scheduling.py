@@ -31,7 +31,7 @@ def test_appointment_intake_reuses_link_and_serves_owned_vehicle_history(clients
     endpoint = f"/api/appointments/{appointment['id']}/intake"
     payload = {
         "vehicle_id": vehicle, "customer_complaint": "Yağ değişimi ve fren kontrolü",
-        "client_request_id": str(uuid4()), "status": "inspection", "mileage": 76_300,
+        "client_request_id": str(uuid4()), "status": "inspection", "mileage": 76_300, "planned_delivery_minutes": 90,
         "customer_phone": "0555 010 20 30",
     }
     context = checked(owner.get("/api/appointments/intake"))
@@ -47,6 +47,7 @@ def test_appointment_intake_reuses_link_and_serves_owned_vehicle_history(clients
 
     result = checked(owner.post(endpoint, json=payload))
     assert result["already_linked"] is False and result["order"]["technician_id"] == technician["id"]
+    assert result["order"]["initial_delivery_time"] == result["order"]["expected_delivery_time"] is not None
     assert checked(owner.post(endpoint, json=payload)) == result
     assert checked(owner.post(endpoint, json={**payload, "customer_phone": "+90 555 010 20 30"})) == result
     assert owner.post(endpoint, json={**payload, "mileage": 76_400}).status_code == 409
@@ -74,7 +75,8 @@ def test_appointment_intake_reuses_link_and_serves_owned_vehicle_history(clients
     order_path = f"/api/work-orders/{result['order']['id']}"
     checked(owner.put(f"{order_path}/customer-progress", json={
         "expected_delivery_on": str(scheduling.workshop_today() + timedelta(days=2)), "expected_delivery_time": "16:00",
-        "delivery_delay_reason": "Parça bekleniyor", "customer_update_note": None, "version": None,
+        "delivery_delay_reason": "Parça bekleniyor", "customer_update_note": None,
+        "version": result["order"]["customer_updated_at"],
     }))
     assert checked(owner.get(f"{order_path}/delivery-share"))["whatsapp_recipient"] == "905550102030"
 

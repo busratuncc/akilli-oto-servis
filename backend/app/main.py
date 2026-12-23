@@ -26,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
 from app import access, customer_tracking, financial_pdf, handover_pdf, obd, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
-from app import part_reminder_report
+from app import delivery_suggestions, part_reminder_report
 from app.config import settings
 from app.csv_export import csv_cell
 from app.database import SessionLocal, get_db
@@ -1594,9 +1594,22 @@ def work_order_request_hash(payload: schemas.WorkOrderCreate, appointment_id: uu
     if payload.customer_phone is None:
         # Keep hashes from before the optional phone field compatible with pending requests.
         content.pop("customer_phone")
+    if payload.planned_delivery_minutes is None:
+        content.pop("planned_delivery_minutes")
     if appointment_id is not None:
         content["appointment_id"] = str(appointment_id)
     return sha256(json.dumps(content, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+@app.post(f"{settings.api_prefix}/work-orders/delivery-suggestion", response_model=schemas.DeliverySuggestion)
+def suggest_delivery_duration(
+    payload: schemas.DeliverySuggestionRequest, request: Request, db: Session = Depends(get_db),
+) -> schemas.DeliverySuggestion:
+    owner_id = request.state.owner_id
+    vehicle = ensure_owned_vehicle(payload.vehicle_id, owner_id, db)
+    if vehicle.archived_at:
+        raise HTTPException(status_code=409, detail="Arşivdeki araç için yeni teslim planı oluşturulamaz")
+    return delivery_suggestions.recommend(db, owner_id, payload, datetime.now(timezone.utc))
 
 
 @app.post(
@@ -1630,7 +1643,10 @@ def save_work_order(
             payload.technician_id, request.state.owner_id, db, require_active=True
         )
 
-    data = payload.model_dump(exclude={"dtc_codes", "client_request_id"})
+    if payload.planned_delivery_minutes is not None and payload.status in {"completed", "cancelled"}:
+        raise HTTPException(status_code=422, detail="Tamamlanan veya iptal edilen iş emrine ilk teslim planı eklenemez")
+
+    data = payload.model_dump(exclude={"dtc_codes", "client_request_id", "planned_delivery_minutes"})
     if appointment is not None:
         data["technician_id"] = appointment.technician_id
     work_order = models.WorkOrder(**data, search_text=services.build_search_text(payload))
@@ -1646,6 +1662,17 @@ def save_work_order(
     db.flush()
     if payload.status == "completed":
         work_order.completed_at = work_order.created_at
+    if payload.planned_delivery_minutes is not None:
+        created_at = schemas.to_utc(work_order.created_at)
+        scheduled = (created_at + timedelta(minutes=payload.planned_delivery_minutes)).astimezone(scheduling.WORKSHOP_TIMEZONE)
+        if scheduled.second or scheduled.microsecond:
+            scheduled += timedelta(minutes=1)
+        work_order.expected_delivery_on = work_order.initial_delivery_on = scheduled.date()
+        work_order.expected_delivery_time = work_order.initial_delivery_time = scheduled.time().replace(second=0, microsecond=0)
+        work_order.has_had_delivery_plan = True
+        work_order.delivery_plan_revision = 1
+        work_order.customer_show_delivery_date = False
+        work_order.customer_updated_at = created_at
     auth.add_audit_event(
         db,
         request.state.owner_id,
@@ -3713,6 +3740,8 @@ def enforce_work_order_role(request: Request, payload: schemas.WorkOrderCreate |
     if role == "mechanic":
         if isinstance(payload, schemas.WorkOrderCreate) and payload.customer_phone is not None:
             raise HTTPException(status_code=403, detail="Müşteri telefonu için danışman veya işletme sahibi gerekir")
+        if isinstance(payload, schemas.WorkOrderCreate) and payload.planned_delivery_minutes is not None:
+            raise HTTPException(status_code=403, detail="Teslim planı için danışman veya işletme sahibi gerekir")
         if "technician_id" in fields or payload.status == "cancelled":
             raise HTTPException(status_code=403, detail="Usta ataması ve iptal için danışman veya işletme sahibi gerekir")
     elif isinstance(payload, schemas.WorkOrderUpdate) and fields & {"mileage", "symptoms", "dtc_codes", "voice_transcript"}:

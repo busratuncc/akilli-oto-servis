@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 
-import type { Appointment, AuthMessage, AuthUser, CustomerNotification, DashboardSummary, Estimate, HandoverDetails, ManualDepositPayload, PartNotificationStatus, PartReadyNotification, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderCustomerPhone, WorkOrderCustomerPhoneUpdate, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
+import type { Appointment, AuthMessage, AuthUser, CustomerNotification, DashboardSummary, DeliverySuggestion, DeliverySuggestionInput, Estimate, HandoverDetails, ManualDepositPayload, PartNotificationStatus, PartReadyNotification, RegistrationPayload, Vehicle, VehicleHistory, WorkOrder, WorkOrderCustomerPhone, WorkOrderCustomerPhoneUpdate, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
 
 export type { AuthUser, Vehicle, WorkOrder, WorkOrderPhoto };
 export type PhotoStage = WorkOrderPhoto["stage"];
@@ -10,6 +10,7 @@ export type WorkOrderDraft = {
   client_request_id: string;
   customer_complaint: string;
   customer_phone?: string;
+  planned_delivery_minutes?: number;
   mileage: number | null;
   symptoms: string | null;
   diagnosis?: string | null;
@@ -202,6 +203,8 @@ export const api = {
     }),
   createOrder: (session: string, draft: WorkOrderDraft) =>
     json<WorkOrder>("/work-orders", { method: "POST", json: draft, session, timeoutMs: 120_000 }),
+  deliverySuggestion: (session: string, payload: DeliverySuggestionInput) =>
+    json<DeliverySuggestion>("/work-orders/delivery-suggestion", { method: "POST", json: payload, session, timeoutMs: 5_000 }),
   createAppointmentOrder: (session: string, appointmentId: string, draft: WorkOrderDraft) =>
     json<{ order: WorkOrder; already_linked: boolean }>(`/appointments/${encodeURIComponent(appointmentId)}/intake`, {
       method: "POST", json: draft, session, timeoutMs: 120_000,

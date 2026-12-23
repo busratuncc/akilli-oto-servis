@@ -83,6 +83,15 @@ export type WorkOrder = {
   dtc_codes: DtcCode[];
 };
 
+export type DeliverySuggestionInput = {
+  vehicle_id: string;
+  customer_complaint: string;
+  symptoms: string;
+  dtc_codes: { code: string }[];
+};
+
+export type DeliverySuggestion = { sample_count: number; median_minutes: number | null };
+
 export type RepeatFaultCandidate = Pick<WorkOrder, "id" | "mileage" | "customer_complaint" | "diagnosis" | "actions" | "result"> & {
   completed_at: string;
   matched_codes: string[];

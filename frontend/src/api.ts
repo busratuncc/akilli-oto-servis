@@ -11,6 +11,8 @@ import type {
   WorkOrderCustomerPhoneUpdate,
   CustomerNotification,
   CustomerProgressUpdate,
+  DeliverySuggestion,
+  DeliverySuggestionInput,
   DeliveryDelayShare,
   PublicWorkOrderTracking,
   WorkshopQueue,
@@ -297,6 +299,8 @@ export const api = {
   workOrderReviewsCsvUrl: `${API_URL}/work-orders/reviews/export.csv`,
   createWorkOrder: (payload: Record<string, unknown>, signal?: AbortSignal) =>
     request<WorkOrder>("/work-orders", { method: "POST", body: JSON.stringify(payload), signal }),
+  deliverySuggestion: (payload: DeliverySuggestionInput, signal?: AbortSignal) =>
+    request<DeliverySuggestion>("/work-orders/delivery-suggestion", { method: "POST", body: JSON.stringify(payload), signal }),
   updateWorkOrder: (id: string, payload: Record<string, unknown>) =>
     request<WorkOrder>(`/work-orders/${id}`, {
       method: "PATCH",

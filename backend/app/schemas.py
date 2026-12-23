@@ -287,6 +287,7 @@ class WorkOrderCustomerPhoneUpdate(WorkOrderCustomerPhone):
 class WorkOrderCreate(BaseModel):
     vehicle_id: uuid.UUID
     client_request_id: uuid.UUID | None = None
+    planned_delivery_minutes: int | None = Field(default=None, ge=1, le=525_600)
     technician_id: uuid.UUID | None = None
     estimated_labor_hours: Decimal | None = Field(default=None, ge=0, le=10_000, decimal_places=2)
     actual_labor_hours: Decimal | None = Field(default=None, ge=0, le=10_000, decimal_places=2)
@@ -301,6 +302,19 @@ class WorkOrderCreate(BaseModel):
     approved_by_mechanic: bool = False
     voice_transcript: str | None = None
     dtc_codes: list[DtcCodeCreate] = Field(default_factory=list)
+
+
+class DeliverySuggestionRequest(BaseModel):
+    vehicle_id: uuid.UUID
+    customer_complaint: str = Field(default="", max_length=4000)
+    symptoms: str = Field(default="", max_length=4000)
+    dtc_codes: list[DtcCodeCreate] = Field(default_factory=list, max_length=50)
+
+
+class DeliverySuggestion(BaseModel):
+    sample_count: int
+    median_minutes: int | None = None
+
 
 class WorkOrderUpdate(BaseModel):
     technician_id: uuid.UUID | None = None

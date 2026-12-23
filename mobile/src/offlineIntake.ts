@@ -7,6 +7,7 @@ export type { IntakeVehicle };
 export type IntakePhoto = { id: string; uploaded?: true };
 export const emptyIntakeFields = {
   complaint: "", customerPhone: "", mileage: "", symptoms: "", obd: "", diagnosis: "", actions: "", result: "",
+  plannedDeliveryMinutes: "",
 };
 
 export type IntakeDraft = {
