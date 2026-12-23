@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, aliased, load_only, selectinload
 
 from app import models, scheduling, schemas
@@ -97,9 +97,13 @@ def _summarize_returns(
 
 def _quality_rows(db: Session, query) -> Iterator[tuple[UUID, schemas.RepeatRepairQualityRow]]:
     review, user = models.RepeatFaultReview, models.User
+    has_reason = review.repeat_reason.is_not(None)
     query = query.outerjoin(
-        user, (user.id == review.reviewer_id) & review.repeat_reason.is_not(None),
-    ).add_columns(user.full_name.label("reviewer_name"))
+        user, (user.id == review.reviewer_id) & has_reason,
+    ).add_columns(
+        user.full_name.label("reviewer_name"),
+        case((has_reason, review.reviewed_at)).label("reason_recorded_at"),
+    )
     with db.execute(query.execution_options(yield_per=250)).mappings() as results:
         for record in results:
             days, clock = _return_time(record["returned_at"], record["previous_completed_at"], record["previous_delivered_at"])

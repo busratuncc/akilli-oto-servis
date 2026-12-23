@@ -195,6 +195,7 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
     assert all(row["work_order_id"] not in {cancelled["id"], separate["id"]} for row in (first, second, third))
     assert (first["days_to_return"], first["return_clock"], first["repeat_reason"]) == (None, None, "Eski kablo hasarı.")
     assert (second["days_to_return"], second["return_clock"], second["repeat_reason"]) == (0, "repair_completion", None)
+    assert second["reason_recorded_at"] is None
     assert (third["days_to_return"], third["return_clock"], third["repeat_reason"]) == (1, "delivery", "Bobin soketi gevşek.")
     assert third["vehicle_code"] == "RF-QUALITY"
     assert (third["previous_order_id"], third["previous_diagnosis"], third["previous_actions"]) == (
@@ -303,7 +304,9 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     assert saved_csv.headers["cache-control"] == "private, no-store"
     assert saved_csv.content.startswith(b"\xef\xbb\xbf")
     rows = list(csv.reader(StringIO(saved_csv.content.decode("utf-8-sig"))))
-    assert rows[0][4:] == ["Dönüş süresi (gün)", "Hesaplama başlangıcı", "Kaydeden usta", "Tekrar nedeni"]
+    assert rows[0][4:] == [
+        "Dönüş süresi (gün)", "Hesaplama başlangıcı", "Kaydeden usta", "Neden kayıt tarihi ve saati", "Tekrar nedeni",
+    ]
     assert [row[2] for row in rows[1:4]] == [missing, second, first]
     assert [row[4] for row in rows[1:4]] == ["", "7", "0"]
     assert rows[2][-1] == "'=2+3"
@@ -359,7 +362,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
         assert owner.get(path, params={"reason": "x" * 201}).status_code == 422
 
 
-def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(clients):
+def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(clients, monkeypatch):
     owner, mechanic = clients
     foreign = create_vehicle(mechanic, "REVIEWER-FOREIGN")
     vehicle = create_vehicle(owner, "REVIEWER-QUALITY")
@@ -393,6 +396,21 @@ def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(cl
         db.get(models.User, UUID(owner_id)).full_name = "Atölye Sahibi"
         db.get(models.User, UUID(mechanic_id)).full_name = "Çağrı Usta"
     mechanic_visit = return_visit(mechanic, vehicle, previous, 4, "Bobin soketi hasarlı.")
+    review_path = f"/api/work-orders/{mechanic_visit}/repeat-fault"
+    original = checked(mechanic.get(review_path))["review"]
+    recorded_at = datetime(2026, 10, 16, 20, 35, 42, tzinfo=timezone.utc)
+
+    class RecordedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return recorded_at.astimezone(tz) if tz else recorded_at.replace(tzinfo=None)
+
+    monkeypatch.setattr(main, "datetime", RecordedClock)
+    updated = checked(mechanic.put(review_path, json={
+        "previous_order_id": previous["id"], "decision": "confirmed", "version": original["reviewed_at"],
+        "repeat_reason": "Bobin soketi hasarlı. Pin gevşek.",
+    }))
+    assert datetime.fromisoformat(updated["reviewed_at"]) == recorded_at
 
     base = "/api/quality/repeat-repairs"
     reviewers = checked(owner.get(f"{base}/reviewers"))
@@ -404,9 +422,14 @@ def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(cl
     assert {row["work_order_id"]: row["reviewer_name"] for row in listed["rows"]} == {
         mechanic_visit: "Çağrı Usta", owner_visit: "Atölye Sahibi", legacy_visit: None, unfilled: None,
     }
+    rows_by_order = {row["work_order_id"]: row for row in listed["rows"]}
+    assert rows_by_order[legacy_visit]["reason_recorded_at"] is not None
+    assert rows_by_order[unfilled]["reason_recorded_at"] is None
     filters = {"reviewer_id": mechanic_id, "vehicle_id": vehicle, "reason": "bobin", "start_date": "2026-10-11"}
     filtered = checked(owner.get(base, params=filters))
     assert [row["work_order_id"] for row in filtered["rows"]] == [mechanic_visit]
+    assert datetime.fromisoformat(filtered["rows"][0]["reason_recorded_at"]) == recorded_at
+    assert filtered["rows"][0]["returned_at"] != filtered["rows"][0]["reason_recorded_at"]
     assert filtered["summary"] == {"vehicle_count": 1, "average_days_to_return": 6, "measured_returns": 1}
     assert [row["work_order_id"] for row in checked(owner.get(base, params={"reviewer_id": owner_id}))["rows"]] == [owner_visit]
     assert checked(owner.get(base, params={"reviewer_id": mechanic_id, "end_date": "2026-10-14"}))["rows"] == []
@@ -414,12 +437,13 @@ def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(cl
     csv_response = owner.get(f"{base}/export.csv", params=filters)
     assert csv_response.status_code == 200
     exported = list(csv.reader(StringIO(csv_response.content.decode("utf-8-sig"))))
-    assert exported[0][-2:] == ["Kaydeden usta", "Tekrar nedeni"]
-    assert exported[1][-2:] == ["Çağrı Usta", "Bobin soketi hasarlı."]
+    assert exported[0][-3:] == ["Kaydeden usta", "Neden kayıt tarihi ve saati", "Tekrar nedeni"]
+    assert exported[1][-3:] == ["Çağrı Usta", "2026-10-16T23:35:42+03:00", "Bobin soketi hasarlı. Pin gevşek."]
     assert any(row[:2] == ["Kaydeden usta filtresi", "Çağrı Usta"] for row in exported)
     pdf = " ".join(" ".join(pdf_pages(owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi")).split())
     assert "Kaydeden usta filtresi · Çağrı Usta" in pdf
-    assert "Çağrı Usta Bobin soketi hasarlı." in pdf
+    assert "Kaydeden usta ve kayıt zamanı" in pdf
+    assert "Çağrı Usta 16.10.2026 23:35 Bobin soketi hasarlı." in pdf
     assert "Atölye Sahibi" not in pdf and "Atölye Sahibi" not in csv_response.text
     assert all(f"SE-{id_[:6].upper()}" not in pdf for id_ in (foreign_visit, legacy_visit, owner_visit, unfilled))
     assert "Kaydeden bilinmiyor" in owner.get(f"{base}/export.csv").text

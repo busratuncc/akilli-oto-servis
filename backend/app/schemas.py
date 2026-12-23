@@ -742,6 +742,7 @@ class RepeatRepairQualityRow(BaseModel):
     return_clock: Literal["delivery", "repair_completion"] | None
     repeat_reason: str | None
     reviewer_name: str | None = None
+    reason_recorded_at: UtcTimestamp | None = None
 
 
 class RepeatRepairQualitySummary(BaseModel):

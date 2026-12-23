@@ -132,7 +132,9 @@ function RepairRecord({ row }: { row: RepeatRepairQualityRow }) {
             <dd className={row.repeat_reason ? undefined : "muted-text"}>{row.repeat_reason ?? t("quality.noReason")}</dd>
           </div>
           {row.repeat_reason && <div><dt>{t("quality.reviewer")}</dt>
-            <dd>{row.reviewer_name ?? t("quality.unknownReviewer")}</dd>
+            <dd>{row.reviewer_name ?? t("quality.unknownReviewer")}
+              {row.reason_recorded_at && <> · <time dateTime={row.reason_recorded_at}>{formatTime(row.reason_recorded_at)}</time></>}
+            </dd>
           </div>}
         </dl>
       </section>

@@ -127,6 +127,7 @@ export type RepeatRepairQualityRow = {
   return_clock: "delivery" | "repair_completion" | null;
   repeat_reason: string | null;
   reviewer_name: string | null;
+  reason_recorded_at: string | null;
 };
 
 export type RepeatRepairQualitySummary = {

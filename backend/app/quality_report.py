@@ -1,4 +1,5 @@
 import csv
+from datetime import datetime
 from decimal import Decimal
 from io import BytesIO, StringIO
 from uuid import UUID
@@ -25,6 +26,8 @@ LABELS = {
     "reason_filter": ("Tekrar nedeni filtresi", "Recurrence cause filter"),
     "reviewer_filter": ("Kaydeden usta filtresi", "Recorded by filter"),
     "reviewer": ("Kaydeden usta", "Recorded by"),
+    "recorded": ("Neden kayıt tarihi ve saati", "Cause recorded at"),
+    "pdf_reviewer": ("Kaydeden usta ve kayıt zamanı", "Recorder and recording time"),
     "unknown_reviewer": ("Kaydeden bilinmiyor", "Recorder unavailable"),
     "all_dates": ("Tüm tarihler", "All dates"),
     "all_vehicles": ("Tüm araçlar", "All vehicles"),
@@ -45,7 +48,9 @@ LABELS = {
     "not_measured": ("Hesaplanamadı", "Unavailable"),
     "no_reason": ("Kaydedilmedi", "Not recorded"),
 }
-HEADERS = ("vehicle", "previous", "visit", "returned", "duration", "baseline", "reviewer", "reason")
+COMMON_HEADERS = ("vehicle", "previous", "visit", "returned", "duration", "baseline")
+CSV_HEADERS = (*COMMON_HEADERS, "reviewer", "recorded", "reason")
+PDF_HEADERS = (*COMMON_HEADERS, "pdf_reviewer", "reason")
 
 
 def label(name: str, language: schemas.Language) -> str:
@@ -84,15 +89,17 @@ def _summary_rows(summary: schemas.RepeatRepairQualitySummary, language: schemas
     ]
 
 
+def _report_timestamp(value: datetime, language: schemas.Language, *, for_pdf: bool) -> str:
+    local = value.astimezone(scheduling.WORKSHOP_TIMEZONE)
+    return f"{display_date(local.date(), language)} {local:%H:%M}" if for_pdf else local.isoformat(timespec="seconds")
+
+
 def _row_values(row: schemas.RepeatRepairQualityRow, language: schemas.Language, *, for_pdf: bool):
-    returned = row.returned_at.astimezone(scheduling.WORKSHOP_TIMEZONE)
-    returned_text = (
-        f"{display_date(returned.date(), language)} {returned:%H:%M}" if for_pdf else returned.isoformat(timespec="seconds")
-    )
     previous = _order_code(row.previous_order_id)
     duration = row.days_to_return
     reason = row.repeat_reason
     reviewer = row.reviewer_name or (label("unknown_reviewer", language) if reason else "")
+    recorded_at = _report_timestamp(row.reason_recorded_at, language, for_pdf=for_pdf) if row.reason_recorded_at else ""
     if for_pdf:
         if row.previous_actions or row.previous_diagnosis:
             previous += "\n" + (row.previous_actions or row.previous_diagnosis or "")
@@ -100,9 +107,12 @@ def _row_values(row: schemas.RepeatRepairQualityRow, language: schemas.Language,
             duration = label("not_measured", language)
         if not reason:
             reason = label("no_reason", language)
+    attribution = ["\n".join(filter(None, (reviewer, recorded_at)))] if for_pdf else [reviewer, recorded_at]
     return [
-        f"{row.vehicle_code} · {row.vehicle_description}", previous, _order_code(row.work_order_id), returned_text,
-        duration, label(row.return_clock, language) if row.return_clock else "", reviewer, reason,
+        f"{row.vehicle_code} · {row.vehicle_description}", previous, _order_code(row.work_order_id),
+        _report_timestamp(row.returned_at, language, for_pdf=for_pdf), duration,
+        label(row.return_clock, language) if row.return_clock else "",
+        *attribution, reason,
     ]
 
 
@@ -112,7 +122,7 @@ def render_csv(
 ) -> str:
     output = StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow([label(key, language) for key in HEADERS])
+    writer.writerow([label(key, language) for key in CSV_HEADERS])
     for row in data.rows:
         writer.writerow([csv_cell(value) for value in _row_values(row, language, for_pdf=False)])
     writer.writerow([])
@@ -120,7 +130,7 @@ def render_csv(
         *_summary_rows(data.summary, language, for_pdf=False),
         *_filter_rows(dates, selected_vehicle, language, reason, selected_reviewer),
     ]:
-        writer.writerow([name, csv_cell(value), *([""] * (len(HEADERS) - 2))])
+        writer.writerow([name, csv_cell(value), *([""] * (len(CSV_HEADERS) - 2))])
     return "\ufeff" + output.getvalue()
 
 
@@ -161,7 +171,7 @@ def render_pdf(
     story.extend([Spacer(1, 6), cards, Spacer(1, 14)])
 
     if data.rows:
-        rows = [[paragraph(label(key, language), header) for key in HEADERS]]
+        rows = [[paragraph(label(key, language), header) for key in PDF_HEADERS]]
         rows.extend([paragraph("" if value is None else str(value), body)
                      for value in _row_values(row, language, for_pdf=True)] for row in data.rows)
         table = LongTable(
