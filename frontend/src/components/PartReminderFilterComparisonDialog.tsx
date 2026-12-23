@@ -185,25 +185,26 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 
   function handleHistoryShortcut(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.defaultPrevented || selectionDisabled || !event.ctrlKey || event.altKey ||
-      event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
+      event.metaKey || event.nativeEvent.isComposing) return;
 
     const key = event.key.toLowerCase();
-    if (key !== "z" && key !== "y") return;
+    if (key !== "z" && (key !== "y" || event.shiftKey)) return;
+    const isUndo = key === "z" && !event.shiftKey;
 
     const target = event.target;
     if (target instanceof HTMLElement && (target.isContentEditable ||
       target.closest('textarea, input:not([type="checkbox"]), [role="textbox"]'))) return;
 
     event.preventDefault();
-    if (event.repeat || (key === "z" ? !lastClearedFields : !nextClearFields)) return;
+    if (event.repeat || (isUndo ? !lastClearedFields : !nextClearFields)) return;
 
     if (target instanceof HTMLInputElement) {
-      const viewButton = key === "z" ? (view === "unselected" ? unselectedViewButton : null)
+      const viewButton = isUndo ? (view === "unselected" ? unselectedViewButton : null)
         : view === "selected" ? selectedViewButton : resultViewButton;
       viewButton?.current?.focus();
     }
 
-    if (key === "z") restoreClearedSelection();
+    if (isUndo) restoreClearedSelection();
     else repeatClearedSelection();
   }
 
@@ -260,9 +261,10 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
               <span aria-hidden="true">Ctrl+Z</span>
             </div>
             <div className="queue-reminder-comparison-shortcut">
-              <button type="button" className="ghost-button" aria-keyshortcuts="Control+Y" disabled={selectionDisabled || !nextClearFields}
+              <button type="button" className="ghost-button" aria-keyshortcuts="Control+Y Control+Shift+Z"
+                disabled={selectionDisabled || !nextClearFields}
                 onClick={repeatClearedSelection}>{redoLabel}</button>
-              <span aria-hidden="true">Ctrl+Y</span>
+              <span aria-hidden="true">Ctrl+Y<br />Ctrl+Shift+Z</span>
             </div>
           </div>
         </div>}
