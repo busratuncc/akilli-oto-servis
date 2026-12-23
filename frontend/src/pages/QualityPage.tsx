@@ -1,5 +1,5 @@
 import { CarFront, Clipboard, ClipboardCheck, ClipboardList, Clock3, Download, RefreshCw, ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api";
@@ -86,6 +86,8 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
   onReasonStatusClick: (status: RepeatRepairQualityFilters["reasonStatus"]) => void;
 }) {
   const { language, t } = useI18n();
+  const tooltipId = useId();
+  const [dismissedTooltip, setDismissedTooltip] = useState<"recorded" | "missing">();
   const formatCount = (count: number | undefined) => count === undefined ? "—" : formatNumber(count, language);
   const percentFormat = new Intl.NumberFormat(language === "tr" ? "tr-TR" : "en-GB", {
     style: "percent", maximumFractionDigits: 1,
@@ -94,8 +96,10 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
   const recordedShare = totalJobs && reasonCounts ? reasonCounts.reason_recorded_count / totalJobs : 0;
   const missingShare = totalJobs && reasonCounts ? reasonCounts.reason_missing_count / totalJobs : 0;
   const distribution = [
-    { status: "recorded", label: t("quality.reasonRecorded"), share: recordedShare },
-    { status: "missing", label: t("quality.reasonMissing"), share: missingShare },
+    { status: "recorded", label: t("quality.reasonRecorded"), share: recordedShare,
+      count: reasonCounts?.reason_recorded_count, midpoint: recordedShare / 2 },
+    { status: "missing", label: t("quality.reasonMissing"), share: missingShare,
+      count: reasonCounts?.reason_missing_count, midpoint: recordedShare + missingShare / 2 },
   ] as const;
   const statusCards = [
     { status: "", label: "quality.allJobs", count: totalJobs, icon: Clipboard, color: "blue" },
@@ -134,10 +138,21 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
     </div>
     <div className="quality-reason-distribution">
       <div className="quality-reason-track" role="group" aria-label={t("quality.reasonStatus")}>
-        {distribution.filter(({ share }) => share > 0).map(({ status, label, share }) => <button key={status}
+        {distribution.filter(({ share }) => share > 0).map(({ status, label, share, count, midpoint }) => <button key={status}
           type="button" className={`quality-reason-segment quality-reason-${status}`} style={{ width: `${share * 100}%` }}
           aria-label={`${label} ${percentFormat.format(share)}`} aria-pressed={reasonStatus === status}
-          onClick={() => onReasonStatusClick(status)} />)}
+          data-tooltip-dismissed={dismissedTooltip === status}
+          aria-describedby={`${tooltipId}-${status}-count`}
+          onMouseEnter={() => setDismissedTooltip(undefined)} onFocus={() => setDismissedTooltip(undefined)}
+          onKeyDown={(event) => { if (event.key === "Escape") setDismissedTooltip(status); }}
+          onClick={() => onReasonStatusClick(status)}>
+          <span className="quality-reason-tooltip" role="tooltip"
+            style={{ insetInlineStart: `clamp(0px, calc(${midpoint * 100}% - 5rem), calc(100% - 10rem))` }}>
+            <strong>{label}</strong>
+            <span id={`${tooltipId}-${status}-count`}>{t("quality.segmentJobCount", { count: formatCount(count) })}</span>
+            <span>{percentFormat.format(share)}</span>
+          </span>
+        </button>)}
       </div>
       <div className="quality-reason-legend" aria-hidden="true">
         {distribution.map(({ status, label }) => <span key={status}><i className={`quality-reason-${status}`} />{label}</span>)}
