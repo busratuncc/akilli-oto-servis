@@ -244,7 +244,7 @@ function App() {
                 {notice.details.length > 1 && <button type="button" aria-expanded={showAllNoticeDetails}
                   aria-controls={noticeDetailId}
                   onClick={() => setOpenNoticeDetail((current) => current === "all" ? null : "all")}>
-                  {t("common.showAll")}
+                  {t(showAllNoticeDetails ? "common.hideAll" : "common.showAll")}
                 </button>}
               </div>
               <div key={openNoticeDetail} id={noticeDetailId} className="toast-detail-content" hidden={visibleNoticeDetails.length === 0}
