@@ -4,6 +4,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO, StringIO
 from uuid import UUID
 
+from reportlab.graphics.shapes import Drawing, Rect, String
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
@@ -60,6 +61,8 @@ LABELS = {
 COMMON_HEADERS = ("vehicle", "previous", "visit", "returned", "duration", "baseline")
 CSV_HEADERS = (*COMMON_HEADERS, "reviewer", "recorded", "reason")
 PDF_HEADERS = (*COMMON_HEADERS, "pdf_reviewer", "reason")
+RECORDED_COLOR = colors.HexColor("#168765")
+MISSING_COLOR = colors.HexColor("#7857c5")
 
 
 def label(name: str, language: schemas.Language) -> str:
@@ -122,6 +125,20 @@ def _summary_rows(data: schemas.RepeatRepairQualityPage, language: schemas.Langu
         else:
             rows.extend(((label(count_label, language), count), (label(rate_label, language), rate)))
     return rows
+
+
+def _reason_distribution(data: schemas.RepeatRepairQualityPage, language: schemas.Language, width: float) -> Drawing:
+    chart = Drawing(width, 27)
+    chart.add(Rect(0, 17, width, 8, fillColor=BORDER, strokeColor=None))
+    if data.rows:
+        recorded_width = width * data.summary.reason_recorded_count / len(data.rows)
+        for left, span, color in ((0, recorded_width, RECORDED_COLOR), (recorded_width, width - recorded_width, MISSING_COLOR)):
+            if span > 0:
+                chart.add(Rect(left, 17, span, 8, fillColor=color, strokeColor=None))
+    for left, key, color in ((0, "has_reason", RECORDED_COLOR), (92, "no_reason", MISSING_COLOR)):
+        chart.add(Rect(left, 3, 7, 7, fillColor=color, strokeColor=None))
+        chart.add(String(left + 12, 3, label(key, language), fontName=REGULAR, fontSize=8, fillColor=MUTED))
+    return chart
 
 
 def _report_timestamp(value: datetime, language: schemas.Language, *, for_pdf: bool) -> str:
@@ -191,6 +208,7 @@ def render_pdf(
     meta = ParagraphStyle("qualityMeta", parent=body, textColor=MUTED, spaceAfter=3)
     header = ParagraphStyle("qualityHeader", parent=body, fontName=BOLD, textColor=colors.white)
     stat_value = ParagraphStyle("qualityStat", parent=body, fontName=BOLD, fontSize=14, leading=18)
+    stat_unavailable = ParagraphStyle("qualityStatUnavailable", parent=stat_value, fontSize=10)
     width = page_size[0] - 2 * MARGIN - 12
 
     story = [paragraph(workshop, caption), paragraph(title, heading)]
@@ -198,7 +216,7 @@ def render_pdf(
                  _filter_rows(dates, selected_vehicle, language, reason, selected_reviewer,
                               recorded_dates=recorded_dates, reason_status=reason_status))
     stats = [
-        [paragraph(name, meta), paragraph(str(value), stat_value)]
+        [paragraph(name, meta), paragraph(str(value), stat_unavailable if value == label("not_measured", language) else stat_value)]
         for name, value in _summary_rows(data, language, for_pdf=True)
     ]
     cards = Table(list(zip(*stats)), colWidths=[width / len(stats)] * len(stats), hAlign="LEFT")
@@ -209,7 +227,7 @@ def render_pdf(
         ("TOPPADDING", (0, 0), (-1, 0), 8),
         ("BOTTOMPADDING", (0, -1), (-1, -1), 8),
     ]))
-    story.extend([Spacer(1, 6), cards, Spacer(1, 14)])
+    story.extend([Spacer(1, 6), cards, Spacer(1, 9), _reason_distribution(data, language, width), Spacer(1, 11)])
 
     if data.rows:
         rows = [[paragraph(label(key, language), header) for key in PDF_HEADERS]]

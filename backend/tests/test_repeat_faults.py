@@ -1,9 +1,11 @@
 import csv
 from datetime import datetime, timedelta, timezone
-from io import StringIO
+from io import BytesIO, StringIO
 from uuid import UUID
 
+import pytest
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from app import main, models
 from test_financial_pdf import pdf_pages
@@ -16,6 +18,16 @@ def set_times(order, created, completed=None):
         record = db.get(models.WorkOrder, UUID(order["id"]))
         record.created_at = created
         record.completed_at = completed
+
+
+def distribution_widths(response):
+    widths = [
+        float(operands[2])
+        for operands, operator in PdfReader(BytesIO(response.content)).pages[0].get_contents().operations
+        if operator == b"re" and operands[1] == 17 and operands[3] == 8
+    ]
+    track, *segments = widths
+    return [segment / track for segment in segments]
 
 
 def test_repeat_faults_match_vehicle_code_and_previous_completion_window(clients):
@@ -220,10 +232,10 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
     unfiltered_summary = {row[0]: row[1] for row in unfiltered_rows[unfiltered_rows.index([]) + 1:]}
     assert unfiltered_summary["Nedeni kaydedilen iş oranı (%)"] == "66.7"
     assert unfiltered_summary["Nedeni kaydedilmeyen iş oranı (%)"] == "33.3"
-    unfiltered_pdf = " ".join(" ".join(pdf_pages(
-        owner.get(f"{endpoint}/export.pdf", params={"vehicle_id": vehicle}), "kalite-takibi",
-    )).split())
+    unfiltered_pdf_response = owner.get(f"{endpoint}/export.pdf", params={"vehicle_id": vehicle})
+    unfiltered_pdf = " ".join(" ".join(pdf_pages(unfiltered_pdf_response, "kalite-takibi")).split())
     assert "2 · %66,7 1 · %33,3" in unfiltered_pdf
+    assert distribution_widths(unfiltered_pdf_response) == pytest.approx([2 / 3, 1 / 3])
 
     for status, expected_rows, recorded, missing, status_label, average in (
         ("recorded", [first, third], 2, 0, "Kaydedildi", 1),
@@ -253,11 +265,13 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
         assert csv_summary["Nedeni kaydedilen iş oranı (%)"] == f"{recorded_rate}.0"
         assert csv_summary["Nedeni kaydedilmeyen iş oranı (%)"] == f"{missing_rate}.0"
 
-        pdf = " ".join(" ".join(pdf_pages(owner.get(f"{endpoint}/export.pdf", params=filters), "kalite-takibi")).split())
+        pdf_response = owner.get(f"{endpoint}/export.pdf", params=filters)
+        pdf = " ".join(" ".join(pdf_pages(pdf_response, "kalite-takibi")).split())
         assert f"Tekrar nedeni durumu · {status_label}" in pdf
         assert "Toplam iş sayısı" in pdf
         assert (f"Nedeni kaydedilmeyen işler {len(expected_rows)} 1 {average} 1 "
                 f"{recorded} · %{recorded_rate} {missing} · %{missing_rate}") in pdf
+        assert distribution_widths(pdf_response) == [1]
         assert all(code in pdf for code in expected_codes)
         assert all(
             f"SE-{row['work_order_id'][:6].upper()}" not in pdf
@@ -420,10 +434,12 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     empty_summary = {row[0]: row[1] for row in empty_rows[2:]}
     assert empty_summary["Jobs with a recorded cause (%)"] == "0.0"
     assert empty_summary["Jobs without a recorded cause (%)"] == "0.0"
-    empty_pdf = "\n".join(pdf_pages(outsider.get(f"{base}/export.pdf", params=empty_filters), "kalite-takibi"))
+    empty_pdf_response = outsider.get(f"{base}/export.pdf", params=empty_filters)
+    empty_pdf = "\n".join(pdf_pages(empty_pdf_response, "kalite-takibi"))
     empty_pdf_content = " ".join(empty_pdf.split())
     assert "Total work orders" in empty_pdf_content
     assert "Jobs without a recorded cause 0 0 Unavailable 0 0 · 0% 0 · 0%" in empty_pdf_content
+    assert distribution_widths(empty_pdf_response) == []
     assert "No return visits match the selected filters." in empty_pdf
     assert "QA-EXPORT" not in empty_pdf
 

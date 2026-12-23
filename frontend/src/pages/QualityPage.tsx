@@ -91,6 +91,10 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
     style: "percent", maximumFractionDigits: 1,
   });
   const totalJobs = reasonCounts && reasonCounts.reason_recorded_count + reasonCounts.reason_missing_count;
+  const recordedShare = totalJobs && reasonCounts ? reasonCounts.reason_recorded_count / totalJobs : 0;
+  const missingShare = totalJobs && reasonCounts ? reasonCounts.reason_missing_count / totalJobs : 0;
+  const recordedLabel = t("quality.reasonRecorded");
+  const missingLabel = t("quality.reasonMissing");
   const statusCards = [
     { status: "", label: "quality.allJobs", count: totalJobs, icon: Clipboard, color: "blue" },
     { status: "recorded", label: "quality.recordedJobs", count: reasonCounts?.reason_recorded_count, icon: ClipboardCheck, color: "green" },
@@ -125,6 +129,19 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
           <span>{t(label)}</span>
         </span>
       </button>)}
+    </div>
+    <div className="quality-reason-distribution">
+      <div className="quality-reason-track" role="img"
+        aria-label={reasonCounts
+          ? `${recordedLabel} ${percentFormat.format(recordedShare)} · ${missingLabel} ${percentFormat.format(missingShare)}`
+          : t("common.loading")}>
+        <span className="quality-reason-recorded" style={{ width: `${recordedShare * 100}%` }} />
+        <span className="quality-reason-missing" style={{ width: `${missingShare * 100}%` }} />
+      </div>
+      <div className="quality-reason-legend" aria-hidden="true">
+        <span><i className="quality-reason-recorded" />{recordedLabel}</span>
+        <span><i className="quality-reason-missing" />{missingLabel}</span>
+      </div>
     </div>
   </section>;
 }

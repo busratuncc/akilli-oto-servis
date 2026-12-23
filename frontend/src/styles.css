@@ -495,6 +495,13 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .quality-summary-filter:hover, .quality-summary-filter[aria-pressed="true"] { border-color: var(--orange); }
 .quality-summary-filter[aria-pressed="true"] { outline: 1px solid var(--orange); outline-offset: -2px; }
 .quality-summary-filter:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.quality-reason-distribution { flex: 1 0 100%; min-width: 0; display: grid; gap: 8px; }
+.quality-reason-track { display: flex; height: 10px; overflow: hidden; border-radius: 999px; background: var(--border); }
+.quality-reason-recorded { background: var(--green); }
+.quality-reason-missing { background: var(--purple); }
+.quality-reason-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: .79rem; }
+.quality-reason-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.quality-reason-legend i { width: 9px; height: 9px; border-radius: 2px; }
 .quality-filters select { width: 100%; }
 .quality-export { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .quality-record { display: grid; gap: 15px; overflow-wrap: anywhere; }
