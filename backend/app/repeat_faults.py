@@ -3,13 +3,17 @@ from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, aliased, load_only, selectinload
 
 from app import models, scheduling, schemas
 from app.date_range import DateRange
 
 LOOKBACK = timedelta(days=30)
+REASON_SEARCH_LIMIT = 200
+REASON_LETTERS = "İıÇçĞğÖöŞşÜü"
+REASON_EQUIVALENTS = "iiccggoossuu"
+REASON_FOLD = str.maketrans(REASON_LETTERS, REASON_EQUIVALENTS)
 
 
 def _return_time(
@@ -24,7 +28,7 @@ def _return_time(
     return None, None
 
 
-def _quality_query(owner_id: UUID, date_range: DateRange, vehicle_id: UUID | None):
+def _quality_query(owner_id: UUID, date_range: DateRange, vehicle_id: UUID | None, reason: str):
     review, current, vehicle = models.RepeatFaultReview, models.WorkOrder, models.Vehicle
     previous = aliased(models.WorkOrder)
     query = (
@@ -48,6 +52,12 @@ def _quality_query(owner_id: UUID, date_range: DateRange, vehicle_id: UUID | Non
     )
     if vehicle_id is not None:
         query = query.where(current.vehicle_id == vehicle_id)
+    if reason:
+        # SQLite's lower() handles ASCII only. Fold Turkish letters consistently on both databases.
+        folded = review.repeat_reason
+        for letter, replacement in zip(REASON_LETTERS, REASON_EQUIVALENTS):
+            folded = func.replace(folded, letter, replacement)
+        query = query.where(func.lower(folded).contains(reason.translate(REASON_FOLD).lower(), autoescape=True))
     return query
 
 
@@ -79,9 +89,10 @@ def _quality_rows(db: Session, query) -> Iterator[tuple[UUID, schemas.RepeatRepa
 
 def quality_page(
     db: Session, owner_id: UUID, offset: int, limit: int, date_range: DateRange, vehicle_id: UUID | None,
+    reason: str,
 ) -> schemas.RepeatRepairQualityPage:
     current = models.WorkOrder
-    filtered = _quality_query(owner_id, date_range, vehicle_id)
+    filtered = _quality_query(owner_id, date_range, vehicle_id, reason)
 
     # Aggregate every matching visit using the same Istanbul calendar-day rule as each displayed row.
     columns = filtered.selected_columns
@@ -103,10 +114,10 @@ def quality_page(
 
 
 def quality_export(
-    db: Session, owner_id: UUID, date_range: DateRange, vehicle_id: UUID | None,
+    db: Session, owner_id: UUID, date_range: DateRange, vehicle_id: UUID | None, reason: str,
 ) -> schemas.RepeatRepairQualityPage:
     current = models.WorkOrder
-    query = _quality_query(owner_id, date_range, vehicle_id).order_by(current.created_at.desc(), current.id.desc())
+    query = _quality_query(owner_id, date_range, vehicle_id, reason).order_by(current.created_at.desc(), current.id.desc())
     records = list(_quality_rows(db, query))
     return schemas.RepeatRepairQualityPage(
         rows=[row for _, row in records], has_more=False,

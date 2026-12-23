@@ -9,7 +9,7 @@ import type { RepeatRepairQualityFilters, RepeatRepairQualityPage, RepeatRepairQ
 import { formatDate, formatNumber, orderCode } from "../utils";
 
 const PAGE_SIZE = 25;
-const EMPTY_FILTERS: RepeatRepairQualityFilters = { startDate: "", endDate: "", vehicleId: "" };
+const EMPTY_FILTERS: RepeatRepairQualityFilters = { startDate: "", endDate: "", vehicleId: "", reason: "" };
 
 function QualityFilters({ vehicles, applied, onApply }: {
   vehicles: Vehicle[];
@@ -18,14 +18,14 @@ function QualityFilters({ vehicles, applied, onApply }: {
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(applied);
-  const { startDate, endDate, vehicleId } = draft;
+  const { startDate, endDate, vehicleId, reason } = draft;
   const reversed = Boolean(startDate && endDate && startDate > endDate);
   const canClear = Object.values(draft).some(Boolean) || Object.values(applied).some(Boolean);
 
   return <form className="panel vehicle-history-filter quality-filters" aria-labelledby="quality-filters"
     onSubmit={(event) => {
       event.preventDefault();
-      if (!reversed) onApply(draft);
+      if (!reversed) onApply({ ...draft, reason: reason.trim() });
     }}>
     <h3 id="quality-filters">{t("quality.filters")}</h3>
     <div className="vehicle-history-filter-controls">
@@ -40,6 +40,8 @@ function QualityFilters({ vehicles, applied, onApply }: {
           {vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}{vehicle.archived_at ? ` · ${t("vehicles.archivedList")}` : ""}
         </option>)}
       </select></label>
+      <label>{t("quality.reasonFilter")}<input type="search" maxLength={200} value={reason}
+        placeholder={t("quality.reasonPlaceholder")} onChange={(event) => setDraft({ ...draft, reason: event.target.value })} /></label>
       <div className="vehicle-history-filter-actions">
         <button type="submit" className="secondary-button" disabled={reversed}>{t("quality.applyFilters")}</button>
         <button type="button" className="ghost-button" disabled={!canClear} onClick={() => {

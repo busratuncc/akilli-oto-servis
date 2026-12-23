@@ -286,9 +286,9 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     first = visit(owner, vehicle, returned, 0, "Bobin soketi gevşek, ölçüm tekrarlandı.\nİkinci satır.")
     second = visit(owner, vehicle, returned + timedelta(hours=1), 7, "=2+3")
     missing = visit(owner, vehicle, returned + timedelta(hours=2), None, "Eski kayıtta onarım saati yok.")
-    outside_date = visit(owner, vehicle, returned + timedelta(days=1), 18, "Filtre dışı tarih.")
-    outside_vehicle = visit(owner, other_vehicle, returned, 11, "Filtre dışı araç.")
-    outside_owner = visit(outsider, foreign, returned, 21, "Başka atölye.")
+    outside_date = visit(owner, vehicle, returned + timedelta(days=1), 18, "Soketi gevşek. Filtre dışı tarih.")
+    outside_vehicle = visit(owner, other_vehicle, returned, 11, "Soketi gevşek. Filtre dışı araç.")
+    outside_owner = visit(outsider, foreign, returned, 21, "Soketi gevşek. Başka atölye.")
     checked(owner.patch(f"/api/vehicles/{vehicle}/archive", json={"archived": True}))
     base = "/api/quality/repeat-repairs"
     filters = {"start_date": "2026-10-11", "end_date": "2026-10-11", "vehicle_id": vehicle, "limit": 1}
@@ -334,3 +334,26 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     }), "kalite-takibi"))
     assert "No return visits match the selected filters." in empty_pdf
     assert "QA-EXPORT" not in empty_pdf
+
+    reason_filters = {**filters, "reason": "  SOKETİ GEVSEK  "}
+    reason_page = checked(owner.get(base, params=reason_filters))
+    assert [row["work_order_id"][:6].upper() for row in reason_page["rows"]] == [first.removeprefix("SE-")]
+    assert reason_page["has_more"] is False
+    assert reason_page["summary"] == {"vehicle_count": 1, "average_days_to_return": 0, "measured_returns": 1}
+    reason_csv = owner.get(f"{base}/export.csv", params=reason_filters)
+    reason_rows = list(csv.reader(StringIO(reason_csv.content.decode("utf-8-sig"))))
+    assert [row[2] for row in reason_rows[1:] if row and row[2]] == [first]
+    assert [row[:2] for row in reason_rows if row and row[0] == "Tekrar nedeni filtresi"] == [
+        ["Tekrar nedeni filtresi", "SOKETİ GEVSEK"],
+    ]
+    assert next(row[1] for row in reason_rows if row and row[0] == "Ortalama dönüş süresi (gün)") == "0.0"
+    reason_pdf = " ".join(" ".join(pdf_pages(owner.get(f"{base}/export.pdf", params=reason_filters), "kalite-takibi")).split())
+    assert "Tekrar nedeni filtresi · SOKETİ GEVSEK" in reason_pdf
+    assert first in reason_pdf
+    assert all(code not in reason_pdf for code in (second, missing, outside_date, outside_vehicle, outside_owner))
+
+    for literal in ("%", "_"):
+        assert checked(owner.get(base, params={**filters, "reason": literal}))["rows"] == []
+    assert checked(owner.get(base, params={**filters, "reason": "   "})) == listing
+    for path in (base, f"{base}/export.csv", f"{base}/export.pdf"):
+        assert owner.get(path, params={"reason": "x" * 201}).status_code == 422

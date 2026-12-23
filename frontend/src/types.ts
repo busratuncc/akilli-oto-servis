@@ -140,7 +140,7 @@ export type RepeatRepairQualityPage = {
   summary: RepeatRepairQualitySummary;
 };
 
-export type RepeatRepairQualityFilters = { startDate: string; endDate: string; vehicleId: string };
+export type RepeatRepairQualityFilters = { startDate: string; endDate: string; vehicleId: string; reason: string };
 
 export type CustomerProgressUpdate = Pick<WorkOrder, "expected_delivery_on" | "customer_update_note"> & {
   expected_delivery_time?: string | null;

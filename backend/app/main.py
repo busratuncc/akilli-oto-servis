@@ -3310,17 +3310,19 @@ def list_work_order_reserved_parts(
 @app.get(f"{settings.api_prefix}/quality/repeat-repairs", response_model=schemas.RepeatRepairQualityPage)
 def list_repeat_repair_quality(
     request: Request, response: Response, date_range: DateRange = Depends(read_date_range),
-    vehicle_id: uuid.UUID | None = None, offset: int = Query(default=0, ge=0),
+    vehicle_id: uuid.UUID | None = None, reason: str = Query(default="", max_length=repeat_faults.REASON_SEARCH_LIMIT),
+    offset: int = Query(default=0, ge=0),
     limit: int = Query(default=25, ge=1, le=100), db: Session = Depends(get_db),
 ) -> schemas.RepeatRepairQualityPage:
     response.headers["Cache-Control"] = "private, no-store"
-    return repeat_faults.quality_page(db, request.state.owner_id, offset, limit, date_range, vehicle_id)
+    return repeat_faults.quality_page(db, request.state.owner_id, offset, limit, date_range, vehicle_id, reason.strip())
 
 
 @app.get(f"{settings.api_prefix}/quality/repeat-repairs/export.{{file_type}}")
 def export_repeat_repair_quality(
     request: Request, file_type: Literal["pdf", "csv"], date_range: DateRange = Depends(read_date_range),
-    vehicle_id: uuid.UUID | None = None, language: schemas.Language = "tr", db: Session = Depends(get_db),
+    vehicle_id: uuid.UUID | None = None, reason: str = Query(default="", max_length=repeat_faults.REASON_SEARCH_LIMIT),
+    language: schemas.Language = "tr", db: Session = Depends(get_db),
 ) -> Response:
     owner_id = request.state.owner_id
     vehicle_description = None
@@ -3333,14 +3335,17 @@ def export_repeat_repair_quality(
             f"{selected.anonymous_code} · {selected.brand} {selected.model}"
             if selected else quality_report.label("unknown_vehicle", language)
         )
-    data = repeat_faults.quality_export(db, owner_id, date_range, vehicle_id)
+    reason = reason.strip()
+    data = repeat_faults.quality_export(db, owner_id, date_range, vehicle_id, reason)
     workshop = workshop_name(db, owner_id) if file_type == "pdf" else None
     db.rollback()
     filename = "kalite-takibi"
     if workshop is not None:
-        return pdf_response(quality_report.render_pdf(data, date_range, vehicle_description, workshop, language), filename)
+        return pdf_response(quality_report.render_pdf(
+            data, date_range, vehicle_description, workshop, language, reason=reason,
+        ), filename)
     return Response(
-        quality_report.render_csv(data, date_range, vehicle_description, language), media_type="text/csv",
+        quality_report.render_csv(data, date_range, vehicle_description, language, reason=reason), media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}.csv"', "Cache-Control": "private, no-store"},
     )
 

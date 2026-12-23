@@ -22,6 +22,7 @@ LABELS = {
     "end": ("Dönüş bitiş tarihi", "Return date through"),
     "dates": ("Dönüş tarih aralığı", "Return date range"),
     "selected_vehicle": ("Seçilen araç", "Selected vehicle"),
+    "reason_filter": ("Tekrar nedeni filtresi", "Recurrence cause filter"),
     "all_dates": ("Tüm tarihler", "All dates"),
     "all_vehicles": ("Tüm araçlar", "All vehicles"),
     "unknown_vehicle": ("Araç bulunamadı", "Vehicle unavailable"),
@@ -53,7 +54,7 @@ def _order_code(order_id: UUID) -> str:
 
 
 def _filter_rows(
-    dates: DateRange, selected_vehicle: str | None, language: schemas.Language,
+    dates: DateRange, selected_vehicle: str | None, language: schemas.Language, reason: str,
 ) -> list[tuple[str, str]]:
     rows = [
         (label(key, language), display_date(day, language))
@@ -62,6 +63,8 @@ def _filter_rows(
     if not rows:
         rows.append((label("dates", language), label("all_dates", language)))
     rows.append((label("selected_vehicle", language), selected_vehicle or label("all_vehicles", language)))
+    if reason:
+        rows.append((label("reason_filter", language), reason))
     return rows
 
 
@@ -99,6 +102,7 @@ def _row_values(row: schemas.RepeatRepairQualityRow, language: schemas.Language,
 
 def render_csv(
     data: schemas.RepeatRepairQualityPage, dates: DateRange, selected_vehicle: str | None, language: schemas.Language,
+    *, reason: str = "",
 ) -> str:
     output = StringIO(newline="")
     writer = csv.writer(output)
@@ -108,7 +112,7 @@ def render_csv(
     writer.writerow([])
     for name, value in [
         *_summary_rows(data.summary, language, for_pdf=False),
-        *_filter_rows(dates, selected_vehicle, language),
+        *_filter_rows(dates, selected_vehicle, language, reason),
     ]:
         writer.writerow([name, csv_cell(value), *([""] * (len(HEADERS) - 2))])
     return "\ufeff" + output.getvalue()
@@ -116,7 +120,7 @@ def render_csv(
 
 def render_pdf(
     data: schemas.RepeatRepairQualityPage, dates: DateRange, selected_vehicle: str | None,
-    workshop: str, language: schemas.Language,
+    workshop: str, language: schemas.Language, *, reason: str = "",
 ) -> bytes:
     prepare_fonts()
     page_size = landscape(A4)
@@ -135,7 +139,7 @@ def render_pdf(
     width = page_size[0] - 2 * MARGIN - 12
 
     story = [paragraph(workshop, caption), paragraph(title, heading)]
-    story.extend(paragraph(f"{name} · {value}", meta) for name, value in _filter_rows(dates, selected_vehicle, language))
+    story.extend(paragraph(f"{name} · {value}", meta) for name, value in _filter_rows(dates, selected_vehicle, language, reason))
     stats = [
         [paragraph(name, meta), paragraph(str(value), stat_value)]
         for name, value in _summary_rows(data.summary, language, for_pdf=True)
