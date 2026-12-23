@@ -1140,6 +1140,15 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
   overflow-wrap: anywhere;
 }
 .queue-reminder-comparison-discard-list .queue-reminder-comparison-discard-badge { margin-inline-start: 8px; }
+.queue-reminder-comparison-discard-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 4px 0 8px;
+  font-size: .85rem;
+}
+.queue-reminder-comparison-discard-values dt { color: var(--muted); }
+.queue-reminder-comparison-discard-values dd { margin: 0; font-weight: 600; }
 .queue-reminder-comparison-discard-badge {
   display: inline-block;
   padding: 2px 7px;

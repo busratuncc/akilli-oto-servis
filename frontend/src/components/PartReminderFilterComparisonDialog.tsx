@@ -129,13 +129,16 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 
   const rows = comparison ? describe(comparison.personal.filters) : [];
   const sourceValues = new Map(comparison ? describe(comparison.source.filters).map(([field, , value]) => [field, value]) : []);
+  const notSet = t("queue.reminderComparisonNotSet");
+  const defaultSort = t("queue.reminderSortNewest");
   const differences = rows.map(([field, label, before]) => {
     const after = sourceValues.get(field) ?? "";
     const different = before !== after || comparison?.personal.filters[field] !== comparison?.source.filters[field];
     const removesCondition = !after && field !== "sort";
     const previewChange = selected.has(field) ? (removesCondition ? "removed" : "updated") : undefined;
-    return { field, label, before, after, different, previewChange };
-  }).filter(({ field, before, after }) => before || after || field === "sort");
+    const fallback = field === "sort" ? defaultSort : notSet;
+    return { field, label, before: before || fallback, after: after || fallback, different, previewChange, hasValue: Boolean(before || after) };
+  }).filter(({ field, hasValue }) => hasValue || field === "sort");
   const changedFields = differences.filter(({ different }) => different).map(({ field }) => field);
   const unselectedCount = changedFields.filter((field) => !selected.has(field)).length;
   const removalCount = differences.filter(({ previewChange }) => previewChange === "removed").length;
@@ -156,7 +159,6 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const canSelectAll = !selectionDisabled && unselectedCount > 0;
   const canClearSelection = !selectionDisabled && (resultViewButton ? visibleRows.length > 0 : selected.size > 0);
   const canConfirm = !selectionDisabled && (!hasDifferences || selected.size > 0);
-  const notSet = t("queue.reminderComparisonNotSet");
   const updateLabel = t("queue.reminderComparisonPreview.updatedCount", { count: updateCount });
   const removalLabel = t("queue.reminderComparisonPreview.removedCount", { count: removalCount });
   const discardRows = confirmingDiscard ? differences.filter(({ previewChange }) =>
@@ -359,7 +361,6 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
           <tbody>
             {visibleRows.map(({ field, label, before, after, different, previewChange }) => {
               const checked = selected.has(field);
-              const fallback = field === "sort" ? t("queue.reminderSortNewest") : notSet;
               return <tr key={field}
                   className={different ? "queue-reminder-comparison-difference" : undefined}>
                 <th scope="row">{t(label)}{different && <small>{t("queue.reminderComparisonChanged")}</small>}</th>
@@ -381,10 +382,10 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
                       setError("");
                     }} />}
                 </td>
-                <td>{before || fallback}</td>
-                <td>{after || fallback}</td>
+                <td>{before}</td>
+                <td>{after}</td>
                 <td className="queue-reminder-comparison-preview" data-change={previewChange}>
-                  <span>{(checked ? after : before) || fallback}</span>
+                  <span>{checked ? after : before}</span>
                   {previewChange && <small>{t(`queue.reminderComparisonPreview.${previewChange}`)}</small>}
                 </td>
               </tr>;
@@ -424,11 +425,15 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       </div>
       <div id={discardListId}>
         {discardRows.length > 0 ? <ul className="queue-reminder-comparison-discard-list">
-          {discardRows.map(({ field, label, previewChange }) => <li key={field}>
+          {discardRows.map(({ field, label, before, after, previewChange }) => <li key={field}>
             <span>{t(label)}</span>
             <span className="queue-reminder-comparison-discard-badge" data-change={previewChange}>
               {t(`queue.reminderComparisonPreview.${previewChange}`)}
             </span>
+            <dl className="queue-reminder-comparison-discard-values">
+              <div><dt>{t("queue.reminderDiscardPreviousValue")}</dt><dd>{before}</dd></div>
+              <div><dt>{t("queue.reminderDiscardNewValue")}</dt><dd>{after}</dd></div>
+            </dl>
           </li>)}
         </ul> : <p>{t(emptyViewMessages[discardView])}</p>}
       </div>
