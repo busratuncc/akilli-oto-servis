@@ -37,7 +37,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const [selected, setSelected] = useState<Set<FilterField>>(() => new Set());
-  const [clearedFields, setClearedFields] = useState<FilterField[]>([]);
+  const [clearHistory, setClearHistory] = useState<FilterField[][]>([]);
   const [view, setView] = useState<ComparisonView>("all");
   const unavailable = error === "queue.reminderSourceUnavailable";
 
@@ -63,7 +63,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     setComparison(null);
     setStale(false);
     setSelected(new Set());
-    setClearedFields([]);
+    setClearHistory([]);
     setError("");
     setLoadVersion((version) => version + 1);
   }
@@ -126,8 +126,9 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const notSet = t("queue.reminderComparisonNotSet");
   const updateLabel = t("queue.reminderComparisonPreview.updatedCount", { count: updateCount });
   const removalLabel = t("queue.reminderComparisonPreview.removedCount", { count: removalCount });
-  const clearedLabel = clearedFields.length
-    ? t("queue.reminderComparisonVisibleCleared", { count: clearedFields.length }) : "";
+  const lastClearedFields = clearHistory[clearHistory.length - 1];
+  const clearedLabel = lastClearedFields
+    ? t("queue.reminderComparisonVisibleCleared", { count: lastClearedFields.length }) : "";
 
   function clearSelection() {
     if (resultViewButton) {
@@ -138,18 +139,19 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
         for (const field of fields) next.delete(field);
         return next;
       });
-      setClearedFields(fields);
+      setClearHistory((history) => [...history, fields]);
     } else {
       setSelected(new Set());
-      setClearedFields([]);
+      setClearHistory([]);
     }
     setError("");
   }
 
   function restoreClearedSelection() {
-    (resultViewButton ?? allViewButton).current?.focus();
-    setSelected((current) => new Set([...current, ...clearedFields]));
-    setClearedFields([]);
+    if (!lastClearedFields) return;
+    if (clearHistory.length === 1) (resultViewButton ?? allViewButton).current?.focus();
+    setSelected((current) => new Set([...current, ...lastClearedFields]));
+    setClearHistory((history) => history.slice(0, -1));
     setError("");
   }
 
