@@ -88,10 +88,14 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const differences = rows.map(([field, label, before]) => {
     const after = sourceValues.get(field) ?? "";
     const different = before !== after || comparison?.personal.filters[field] !== comparison?.source.filters[field];
-    return { field, label, before, after, different };
+    const removesCondition = !after && field !== "sort";
+    const previewChange = selected.has(field) ? (removesCondition ? "removed" : "updated") : undefined;
+    return { field, label, before, after, different, previewChange };
   }).filter(({ field, before, after }) => before || after || field === "sort");
   const changedFields = differences.filter(({ different }) => different).map(({ field }) => field);
   const unselectedCount = changedFields.filter((field) => !selected.has(field)).length;
+  const removalCount = differences.filter(({ previewChange }) => previewChange === "removed").length;
+  const updateCount = selected.size - removalCount;
   const hasDifferences = changedFields.length > 0;
   const visibleRows = differences.filter(({ field, different }) => {
     switch (view) {
@@ -146,6 +150,10 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
             {t("queue.reminderComparisonClearSelection")}
           </button>
         </div>}
+        <p className="queue-reminder-comparison-summary" role="status">
+          <span data-change="updated">{t("queue.reminderComparisonPreview.updatedCount", { count: updateCount })}</span>
+          <span data-change="removed">{t("queue.reminderComparisonPreview.removedCount", { count: removalCount })}</span>
+        </p>
         <table className="queue-reminder-comparison-table">
           <thead>
             <tr>
@@ -157,11 +165,9 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
             </tr>
           </thead>
           <tbody>
-            {visibleRows.map(({ field, label, before, after, different }) => {
+            {visibleRows.map(({ field, label, before, after, different, previewChange }) => {
               const checked = selected.has(field);
               const fallback = field === "sort" ? t("queue.reminderSortNewest") : notSet;
-              const removesCondition = !after && field !== "sort";
-              const previewChange = checked ? (removesCondition ? "removed" : "updated") : undefined;
               return <tr key={field}
                   className={different ? "queue-reminder-comparison-difference" : undefined}>
                 <th scope="row">{t(label)}{different && <small>{t("queue.reminderComparisonChanged")}</small>}</th>

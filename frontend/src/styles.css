@@ -1132,7 +1132,8 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-comparison { width: min(760px, calc(100% - 16px)); }
 .queue-reminder-comparison-body { display: grid; gap: 14px; padding: clamp(12px, 3vw, 22px); }
 .queue-reminder-comparison :is(h3, p) { margin: 0; }
-.queue-reminder-comparison-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.queue-reminder-comparison-actions, .queue-reminder-comparison-summary { display: flex; flex-wrap: wrap; gap: 8px; }
+.queue-reminder-comparison-summary span { padding: 4px 9px; border-radius: 8px; font-size: .8rem; font-weight: 700; }
 .queue-reminder-comparison-views button[aria-pressed="true"] {
   border-color: var(--blue);
   box-shadow: inset 0 0 0 1px var(--blue);
@@ -1150,11 +1151,11 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
   background: color-mix(in srgb, var(--blue) 8%, var(--surface));
   font-weight: 700;
 }
-.queue-reminder-comparison-table .queue-reminder-comparison-preview[data-change="updated"] {
+.queue-reminder-comparison :is(.queue-reminder-comparison-preview, .queue-reminder-comparison-summary span)[data-change="updated"] {
   color: light-dark(#244ca5, #a8c8ff);
   background: color-mix(in srgb, var(--blue) 20%, var(--surface));
 }
-.queue-reminder-comparison-table .queue-reminder-comparison-preview[data-change="removed"] {
+.queue-reminder-comparison :is(.queue-reminder-comparison-preview, .queue-reminder-comparison-summary span)[data-change="removed"] {
   color: light-dark(#9e2722, #ffb2ac);
   background: color-mix(in srgb, #d04c47 16%, var(--surface));
 }
