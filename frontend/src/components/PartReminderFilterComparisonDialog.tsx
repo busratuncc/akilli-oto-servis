@@ -51,6 +51,8 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const [view, setView] = useState<ComparisonView>("all");
   const unavailable = error === "queue.reminderSourceUnavailable";
   const isMac = navigator.platform.startsWith("Mac");
+  const saveKey = isMac ? "Cmd+Enter" : "Ctrl+Enter";
+  const saveAriaShortcut = isMac ? "Meta+Enter" : "Control+Enter";
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -224,11 +226,12 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 
   function handleShortcut(event: KeyboardEvent<HTMLDialogElement>) {
     const hasShortcutModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    if (event.defaultPrevented || confirmingDiscard || selectionDisabled || !hasShortcutModifier ||
+    if (event.defaultPrevented || selectionDisabled || !hasShortcutModifier ||
       event.altKey || event.nativeEvent.isComposing) return;
 
     const key = event.key.toLowerCase();
     const isConfirm = key === "enter" && !event.shiftKey;
+    if (confirmingDiscard && !isConfirm) return;
     const isSelectAll = key === "a" && !event.shiftKey;
     const isClearVisible = key === "backspace" && !event.shiftKey && resultViewButton !== null;
     const isUndo = key === "z" && !event.shiftKey;
@@ -407,9 +410,9 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
         {(stale || (!comparison && !!error && !unavailable)) &&
           <button type="button" className="secondary-button" onClick={reload}>{t("queue.reminderReloadComparison")}</button>}
         {comparison && !stale && !unavailable && <div className="queue-reminder-comparison-shortcut">
-          <button type="button" className="primary-button" aria-keyshortcuts={isMac ? "Meta+Enter" : "Control+Enter"}
+          <button type="button" className="primary-button" aria-keyshortcuts={saveAriaShortcut}
             disabled={!canConfirm} onClick={() => void confirm()}>{t("queue.reminderApproveSourceRefresh")}</button>
-          <kbd aria-hidden="true">{isMac ? "Cmd+Enter" : "Ctrl+Enter"}</kbd>
+          <kbd aria-hidden="true">{saveKey}</kbd>
         </div>}
       </div>
     </div>
@@ -443,9 +446,11 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
         <button ref={returnToComparisonButton} type="button" className="ghost-button" aria-keyshortcuts="Escape" disabled={saving}
           onClick={() => setConfirmingDiscard(false)}>{t("queue.reminderReturnToComparison")}</button>
         <button type="button" className="ghost-button" disabled={saving} onClick={close}>{t("queue.reminderExitWithoutSaving")}</button>
-        <button type="button" className="primary-button" disabled={!canConfirm} onClick={() => void confirm()}>
-          {t(saving ? "common.saving" : "queue.reminderSaveAndExit")}
-        </button>
+        <div className="queue-reminder-comparison-shortcut">
+          <button type="button" className="primary-button" aria-keyshortcuts={saveAriaShortcut}
+            disabled={!canConfirm} onClick={() => void confirm()}>{t(saving ? "common.saving" : "queue.reminderSaveAndExit")}</button>
+          <kbd aria-hidden="true">{saveKey}</kbd>
+        </div>
       </div>
     </div>}
   </dialog>;
