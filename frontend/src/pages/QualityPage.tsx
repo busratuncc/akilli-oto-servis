@@ -14,14 +14,15 @@ const EMPTY_FILTERS: RepeatRepairQualityFilters = {
   vehicleId: "", reason: "", reasonStatus: "", reviewerId: "",
 };
 
-function QualityFilters({ vehicles, reviewers, applied, onApply }: {
+function QualityFilters({ vehicles, reviewers, applied, draft, onDraftChange, onApply }: {
   vehicles: Vehicle[];
   reviewers: RepeatRepairQualityReviewer[] | null | undefined;
   applied: RepeatRepairQualityFilters;
+  draft: RepeatRepairQualityFilters;
+  onDraftChange: (filters: RepeatRepairQualityFilters) => void;
   onApply: (filters: RepeatRepairQualityFilters) => void;
 }) {
   const { t } = useI18n();
-  const [draft, setDraft] = useState(applied);
   const { startDate, endDate, recordedStartDate, recordedEndDate, vehicleId, reason, reasonStatus, reviewerId } = draft;
   const reversedReturns = Boolean(startDate && endDate && startDate > endDate);
   const reversedRecordings = Boolean(recordedStartDate && recordedEndDate && recordedStartDate > recordedEndDate);
@@ -36,30 +37,30 @@ function QualityFilters({ vehicles, reviewers, applied, onApply }: {
     <h3 id="quality-filters">{t("quality.filters")}</h3>
     <div className="vehicle-history-filter-controls">
       <label>{t("quality.startDate")}<input type="date" value={startDate}
-        aria-invalid={reversedReturns} onChange={(event) => setDraft({ ...draft, startDate: event.target.value })} /></label>
+        aria-invalid={reversedReturns} onChange={(event) => onDraftChange({ ...draft, startDate: event.target.value })} /></label>
       <label>{t("quality.endDate")}<input type="date" value={endDate}
-        aria-invalid={reversedReturns} onChange={(event) => setDraft({ ...draft, endDate: event.target.value })} /></label>
+        aria-invalid={reversedReturns} onChange={(event) => onDraftChange({ ...draft, endDate: event.target.value })} /></label>
       <label>{t("quality.recordedStartDate")}<input type="date" value={recordedStartDate} aria-invalid={reversedRecordings}
-        onChange={(event) => setDraft({ ...draft, recordedStartDate: event.target.value })} /></label>
+        onChange={(event) => onDraftChange({ ...draft, recordedStartDate: event.target.value })} /></label>
       <label>{t("quality.recordedEndDate")}<input type="date" value={recordedEndDate} aria-invalid={reversedRecordings}
-        onChange={(event) => setDraft({ ...draft, recordedEndDate: event.target.value })} /></label>
+        onChange={(event) => onDraftChange({ ...draft, recordedEndDate: event.target.value })} /></label>
       <label>{t("orders.vehicle")}<select value={vehicleId}
-        onChange={(event) => setDraft({ ...draft, vehicleId: event.target.value })}>
+        onChange={(event) => onDraftChange({ ...draft, vehicleId: event.target.value })}>
         <option value="">{t("quality.allVehicles")}</option>
         {vehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>
           {vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}{vehicle.archived_at ? ` · ${t("vehicles.archivedList")}` : ""}
         </option>)}
       </select></label>
       <label>{t("quality.reasonFilter")}<input type="search" maxLength={200} value={reason}
-        placeholder={t("quality.reasonPlaceholder")} onChange={(event) => setDraft({ ...draft, reason: event.target.value })} /></label>
+        placeholder={t("quality.reasonPlaceholder")} onChange={(event) => onDraftChange({ ...draft, reason: event.target.value })} /></label>
       <label>{t("quality.reasonStatus")}<select value={reasonStatus}
-        onChange={(event) => setDraft({ ...draft, reasonStatus: event.target.value as RepeatRepairQualityFilters["reasonStatus"] })}>
+        onChange={(event) => onDraftChange({ ...draft, reasonStatus: event.target.value as RepeatRepairQualityFilters["reasonStatus"] })}>
         <option value="">{t("quality.allReasonStatuses")}</option>
         <option value="recorded">{t("quality.reasonRecorded")}</option>
         <option value="missing">{t("quality.reasonMissing")}</option>
       </select></label>
       <label>{t("quality.reviewer")}<select value={reviewerId} disabled={!reviewers}
-        onChange={(event) => setDraft({ ...draft, reviewerId: event.target.value })}>
+        onChange={(event) => onDraftChange({ ...draft, reviewerId: event.target.value })}>
         <option value="">{t("quality.allReviewers")}</option>
         {reviewerId && !reviewers?.some(({ id }) => id === reviewerId) && <option value={reviewerId}>{t("quality.unknownReviewer")}</option>}
         {reviewers?.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
@@ -67,7 +68,7 @@ function QualityFilters({ vehicles, reviewers, applied, onApply }: {
       <div className="vehicle-history-filter-actions">
         <button type="submit" className="secondary-button" disabled={invalid}>{t("quality.applyFilters")}</button>
         <button type="button" className="ghost-button" disabled={!canClear} onClick={() => {
-          setDraft(EMPTY_FILTERS);
+          onDraftChange(EMPTY_FILTERS);
           onApply(EMPTY_FILTERS);
         }}>{t("quality.clearFilters")}</button>
       </div>
@@ -78,32 +79,43 @@ function QualityFilters({ vehicles, reviewers, applied, onApply }: {
   </form>;
 }
 
-function QualitySummary({ summary }: { summary: RepeatRepairQualitySummary }) {
+function QualitySummary({ summary, reasonStatus, onReasonStatusClick }: {
+  summary: RepeatRepairQualitySummary | undefined;
+  reasonStatus: RepeatRepairQualityFilters["reasonStatus"];
+  onReasonStatusClick: (status: "recorded" | "missing") => void;
+}) {
   const { language, t } = useI18n();
-  return <section className="quality-summary" aria-label={t("quality.summary")}>
+  const formatCount = (count: number | undefined) => count === undefined ? "—" : formatNumber(count, language);
+  return <section className="quality-summary" aria-label={t("quality.summary")} aria-busy={summary === undefined}>
     <article className="metric-card">
       <span className="metric-icon blue" aria-hidden="true"><CarFront size={21} /></span>
-      <div><strong>{formatNumber(summary.vehicle_count, language)}</strong><span>{t("quality.returnedVehicles")}</span></div>
+      <div><strong>{formatCount(summary?.vehicle_count)}</strong><span>{t("quality.returnedVehicles")}</span></div>
     </article>
     <article className="metric-card">
       <span className="metric-icon orange" aria-hidden="true"><Clock3 size={21} /></span>
       <div>
-        <strong>{summary.average_days_to_return === null
+        <strong>{summary?.average_days_to_return == null
           ? "—" : t("quality.averageValue", { count: formatNumber(summary.average_days_to_return, language) })}</strong>
         <span>{t("quality.averageDays")}</span>
-        <small className="muted-text">{summary.measured_returns === 0
+        {summary && <small className="muted-text">{summary.measured_returns === 0
           ? t("quality.noMeasuredReturns")
-          : t("quality.measuredReturns", { count: formatNumber(summary.measured_returns, language) })}</small>
+          : t("quality.measuredReturns", { count: formatNumber(summary.measured_returns, language) })}</small>}
       </div>
     </article>
-    <article className="metric-card">
+    <button type="button" className="metric-card quality-summary-filter" aria-pressed={reasonStatus === "recorded"}
+      onClick={() => onReasonStatusClick("recorded")}>
       <span className="metric-icon green" aria-hidden="true"><ClipboardCheck size={21} /></span>
-      <div><strong>{formatNumber(summary.reason_recorded_count, language)}</strong><span>{t("quality.recordedJobs")}</span></div>
-    </article>
-    <article className="metric-card">
+      <span className="quality-summary-filter-copy">
+        <strong>{formatCount(summary?.reason_recorded_count)}</strong><span>{t("quality.recordedJobs")}</span>
+      </span>
+    </button>
+    <button type="button" className="metric-card quality-summary-filter" aria-pressed={reasonStatus === "missing"}
+      onClick={() => onReasonStatusClick("missing")}>
       <span className="metric-icon purple" aria-hidden="true"><ClipboardList size={21} /></span>
-      <div><strong>{formatNumber(summary.reason_missing_count, language)}</strong><span>{t("quality.missingJobs")}</span></div>
-    </article>
+      <span className="quality-summary-filter-copy">
+        <strong>{formatCount(summary?.reason_missing_count)}</strong><span>{t("quality.missingJobs")}</span>
+      </span>
+    </button>
   </section>;
 }
 
@@ -169,6 +181,7 @@ function RepairRecord({ row }: { row: RepeatRepairQualityRow }) {
 export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
   const { language, t } = useI18n();
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [draft, setDraft] = useState(EMPTY_FILTERS);
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const requestKey = JSON.stringify([filters, offset, revision]);
@@ -200,19 +213,24 @@ export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
         <RefreshCw size={16} aria-hidden="true" /> {t("common.refresh")}
       </button>
     </section>
-    <QualityFilters vehicles={vehicles} reviewers={reviewers} applied={filters} onApply={(next) => {
+    <QualityFilters vehicles={vehicles} reviewers={reviewers} applied={filters} draft={draft} onDraftChange={setDraft} onApply={(next) => {
       setFilters(next);
       setOffset(0);
     }} />
-    {result && <>
-      <QualitySummary summary={result.summary} />
+    {loaded?.result && result !== null && <QualitySummary summary={result?.summary} reasonStatus={filters.reasonStatus}
+      onReasonStatusClick={(status) => {
+        const reasonStatus = filters.reasonStatus === status ? "" : status;
+        setDraft((current) => ({ ...current, reasonStatus }));
+        setFilters({ ...filters, reasonStatus });
+        setOffset(0);
+      }} />}
+    {result &&
       <div className="quality-export">
         <PdfDownloadButton key={JSON.stringify(filters)} pdfPath={(locale) => api.repeatRepairQualityPdfPath(filters, locale)} />
         <a className="ghost-button" href={api.repeatRepairQualityCsvUrl(filters, language)}>
           <Download size={16} aria-hidden="true" /> {t("inventory.exportMovements")}
         </a>
-      </div>
-    </>}
+      </div>}
     {result === undefined ? <p className="loading-card" role="status">{t("common.loading")}</p>
       : result === null ? <p className="inline-warning" role="alert">{t("quality.loadError")}</p>
         : result.rows.length ? <ul className="quality-records">{result.rows.map((row) => <RepairRecord key={row.work_order_id} row={row} />)}</ul>

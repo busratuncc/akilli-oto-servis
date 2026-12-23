@@ -486,6 +486,11 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .quality-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
 .quality-summary .metric-card div > span { margin-top: 5px; color: var(--muted); font-size: .79rem; }
 .quality-summary .metric-card small { margin-top: 4px; }
+.quality-summary-filter { color: inherit; text-align: start; }
+.quality-summary .metric-card > .quality-summary-filter-copy { display: grid; margin: 0; color: inherit; font-size: inherit; }
+.quality-summary-filter:hover, .quality-summary-filter[aria-pressed="true"] { border-color: var(--orange); }
+.quality-summary-filter[aria-pressed="true"] { outline: 1px solid var(--orange); outline-offset: -2px; }
+.quality-summary-filter:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .quality-filters select { width: 100%; }
 .quality-export { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .quality-record { display: grid; gap: 15px; overflow-wrap: anywhere; }
