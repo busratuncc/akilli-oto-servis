@@ -49,8 +49,24 @@ export function PartReminderSavedFilters({ filters, units, canSave, busy, apply,
     if (comparingId || !filterId) return;
     comparisonFocusId.current = null;
     const button = filterButtons.current.get(filterId);
-    if (button && !button.disabled) button.focus();
-    else heading.current?.focus();
+    if (!button || button.disabled) {
+      heading.current?.focus();
+      return;
+    }
+    button.focus({ preventScroll: true });
+    const bounds = button.getBoundingClientRect();
+    const headerBottom = button.closest(".workspace")?.querySelector(".topbar")?.getBoundingClientRect().bottom ?? 0;
+    if (bounds.top < Math.max(0, headerBottom) || bounds.bottom > window.innerHeight ||
+      bounds.left < 0 || bounds.right > document.documentElement.clientWidth) {
+      button.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    }
+    const highlight = "0 0 0 4px color-mix(in srgb, var(--blue) 55%, transparent)";
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    button.animate([
+      { boxShadow: highlight },
+      { boxShadow: highlight, offset: 0.75 },
+      { boxShadow: "0 0 0 4px transparent" },
+    ], { duration: 1800, easing: reducedMotion ? "steps(1, end)" : "ease-out" });
   }, [comparingId]);
 
   useEffect(() => {
