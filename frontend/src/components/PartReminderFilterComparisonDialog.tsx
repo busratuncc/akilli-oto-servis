@@ -254,10 +254,16 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
         {clearedLabel && <div className="queue-reminder-comparison-actions queue-reminder-comparison-undo">
           <p>{clearedLabel}</p>
           <div className="queue-reminder-comparison-actions">
-            <button type="button" className="ghost-button" aria-keyshortcuts="Control+Z" disabled={selectionDisabled || !lastClearedFields}
-              onClick={restoreClearedSelection}>{undoLabel}</button>
-            <button type="button" className="ghost-button" aria-keyshortcuts="Control+Y" disabled={selectionDisabled || !nextClearFields}
-              onClick={repeatClearedSelection}>{redoLabel}</button>
+            <div className="queue-reminder-comparison-shortcut">
+              <button type="button" className="ghost-button" aria-keyshortcuts="Control+Z" disabled={selectionDisabled || !lastClearedFields}
+                onClick={restoreClearedSelection}>{undoLabel}</button>
+              <span aria-hidden="true">Ctrl+Z</span>
+            </div>
+            <div className="queue-reminder-comparison-shortcut">
+              <button type="button" className="ghost-button" aria-keyshortcuts="Control+Y" disabled={selectionDisabled || !nextClearFields}
+                onClick={repeatClearedSelection}>{redoLabel}</button>
+              <span aria-hidden="true">Ctrl+Y</span>
+            </div>
           </div>
         </div>}
         <div className="queue-reminder-comparison-summary" role="group" aria-label={t("queue.reminderComparisonPreviewView")}>

@@ -1135,6 +1135,26 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-comparison-actions, .queue-reminder-comparison-summary { display: flex; flex-wrap: wrap; gap: 8px; }
 .queue-reminder-comparison-undo { align-items: center; justify-content: space-between; gap: 6px 12px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; font-size: .85rem; }
 .queue-reminder-comparison-undo button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.queue-reminder-comparison-shortcut { position: relative; }
+.queue-reminder-comparison-shortcut span {
+  visibility: hidden;
+  position: absolute;
+  z-index: 1;
+  inset-block-end: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: #fff;
+  background: var(--navy);
+  white-space: nowrap;
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .queue-reminder-comparison-shortcut:hover span { visibility: visible; }
+}
+.queue-reminder-comparison-shortcut button:focus-visible + span { visibility: visible; }
 .queue-reminder-comparison-summary .ghost-button { padding-inline: 10px; font-size: .8rem; }
 .queue-reminder-comparison-summary button:hover,
 .queue-reminder-comparison-summary button[aria-pressed="true"] { border-color: currentColor; }
