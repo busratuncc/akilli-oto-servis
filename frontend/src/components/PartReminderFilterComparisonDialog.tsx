@@ -30,12 +30,17 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const unselectedViewButton = useRef<HTMLButtonElement>(null);
   const updatedViewButton = useRef<HTMLButtonElement>(null);
   const removedViewButton = useRef<HTMLButtonElement>(null);
+  const returnToComparisonButton = useRef<HTMLButtonElement>(null);
+  const focusBeforeDiscard = useRef<HTMLElement | null>(null);
   const titleId = useId();
+  const discardTitleId = useId();
+  const discardDescriptionId = useId();
   const [comparison, setComparison] = useState<PartReminderFilterComparison | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [selected, setSelected] = useState<Set<FilterField>>(() => new Set());
   const [clearHistory, setClearHistory] = useState<{ applied: FilterField[][]; undone: FilterField[][] }>({
     applied: [],
@@ -50,6 +55,15 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     dialog?.showModal();
     return () => dialog?.close();
   }, []);
+
+  useEffect(() => {
+    if (confirmingDiscard) {
+      returnToComparisonButton.current?.focus();
+    } else {
+      focusBeforeDiscard.current?.focus();
+      focusBeforeDiscard.current = null;
+    }
+  }, [confirmingDiscard]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -73,10 +87,19 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   }
 
   function close() {
-    if (saving) return;
-    if (selected.size > 0 && !window.confirm(t("queue.reminderConfirmDiscardSelection"))) return;
     if (unavailable) onUnavailable();
     onClose();
+  }
+
+  function requestClose() {
+    if (saving) return;
+    if (selected.size === 0) {
+      close();
+      return;
+    }
+    const activeElement = document.activeElement;
+    focusBeforeDiscard.current = activeElement instanceof HTMLElement ? activeElement : null;
+    setConfirmingDiscard(true);
   }
 
   async function confirm() {
@@ -194,7 +217,8 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 
   function handleShortcut(event: KeyboardEvent<HTMLDialogElement>) {
     const hasShortcutModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    if (event.defaultPrevented || selectionDisabled || !hasShortcutModifier || event.altKey || event.nativeEvent.isComposing) return;
+    if (event.defaultPrevented || confirmingDiscard || selectionDisabled || !hasShortcutModifier ||
+      event.altKey || event.nativeEvent.isComposing) return;
 
     const key = event.key.toLowerCase();
     const isConfirm = key === "enter" && !event.shiftKey;
@@ -237,10 +261,16 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     else repeatClearedSelection();
   }
 
-  return <dialog ref={dialogRef} className="appointment-dialog queue-reminder-comparison" aria-labelledby={titleId}
+  return <dialog ref={dialogRef} className="appointment-dialog queue-reminder-comparison"
+    aria-labelledby={confirmingDiscard ? discardTitleId : titleId}
+    aria-describedby={confirmingDiscard ? discardDescriptionId : undefined}
     onKeyDown={handleShortcut}
-    onCancel={(event) => { event.preventDefault(); close(); }}>
-    <div className="queue-reminder-comparison-body">
+    onCancel={(event) => {
+      event.preventDefault();
+      if (confirmingDiscard) setConfirmingDiscard(false);
+      else requestClose();
+    }}>
+    <div className="queue-reminder-comparison-body" hidden={confirmingDiscard}>
       <h3 id={titleId}>{t("queue.reminderComparisonTitle")}</h3>
       {comparison && <>
         <p>{t("queue.reminderConfirmSourceRefresh")}</p>
@@ -364,7 +394,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       <div className="appointment-dialog-actions">
         <div className="queue-reminder-comparison-shortcut">
           <button type="button" className="ghost-button" aria-keyshortcuts="Escape" disabled={saving}
-            onClick={close}>{t("common.cancel")}</button>
+            onClick={requestClose}>{t("common.cancel")}</button>
           <kbd aria-hidden="true">Esc</kbd>
         </div>
         {(stale || (!comparison && !!error && !unavailable)) &&
@@ -376,5 +406,14 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
         </div>}
       </div>
     </div>
+    {confirmingDiscard && <div className="queue-reminder-comparison-body">
+      <h3 id={discardTitleId}>{t("queue.reminderDiscardTitle")}</h3>
+      <p id={discardDescriptionId}>{t("queue.reminderConfirmDiscardSelection", { count: selected.size })}</p>
+      <div className="appointment-dialog-actions">
+        <button ref={returnToComparisonButton} type="button" className="ghost-button" aria-keyshortcuts="Escape"
+          onClick={() => setConfirmingDiscard(false)}>{t("queue.reminderReturnToComparison")}</button>
+        <button type="button" className="primary-button" onClick={close}>{t("queue.reminderExitWithoutSaving")}</button>
+      </div>
+    </div>}
   </dialog>;
 }
