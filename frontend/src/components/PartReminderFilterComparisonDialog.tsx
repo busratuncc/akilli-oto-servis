@@ -43,6 +43,7 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   });
   const [view, setView] = useState<ComparisonView>("all");
   const unavailable = error === "queue.reminderSourceUnavailable";
+  const isMac = navigator.platform.startsWith("Mac");
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -184,11 +185,11 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   }
 
   function handleHistoryShortcut(event: KeyboardEvent<HTMLDialogElement>) {
-    if (event.defaultPrevented || selectionDisabled || !event.ctrlKey || event.altKey ||
-      event.metaKey || event.nativeEvent.isComposing) return;
+    const hasShortcutModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (event.defaultPrevented || selectionDisabled || !hasShortcutModifier || event.altKey || event.nativeEvent.isComposing) return;
 
     const key = event.key.toLowerCase();
-    if (key !== "z" && (key !== "y" || event.shiftKey)) return;
+    if (key !== "z" && (key !== "y" || event.shiftKey || isMac)) return;
     const isUndo = key === "z" && !event.shiftKey;
 
     const target = event.target;
@@ -256,15 +257,16 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
           <p>{clearedLabel}</p>
           <div className="queue-reminder-comparison-actions">
             <div className="queue-reminder-comparison-shortcut">
-              <button type="button" className="ghost-button" aria-keyshortcuts="Control+Z" disabled={selectionDisabled || !lastClearedFields}
+              <button type="button" className="ghost-button" aria-keyshortcuts={isMac ? "Meta+Z" : "Control+Z"}
+                disabled={selectionDisabled || !lastClearedFields}
                 onClick={restoreClearedSelection}>{undoLabel}</button>
-              <span aria-hidden="true">Ctrl+Z</span>
+              <span aria-hidden="true">{isMac ? "Cmd+Z" : "Ctrl+Z"}</span>
             </div>
             <div className="queue-reminder-comparison-shortcut">
-              <button type="button" className="ghost-button" aria-keyshortcuts="Control+Y Control+Shift+Z"
+              <button type="button" className="ghost-button" aria-keyshortcuts={isMac ? "Meta+Shift+Z" : "Control+Y Control+Shift+Z"}
                 disabled={selectionDisabled || !nextClearFields}
                 onClick={repeatClearedSelection}>{redoLabel}</button>
-              <span aria-hidden="true">Ctrl+Y<br />Ctrl+Shift+Z</span>
+              <span aria-hidden="true">{isMac ? "Cmd+Shift+Z" : <>Ctrl+Y<br />Ctrl+Shift+Z</>}</span>
             </div>
           </div>
         </div>}
