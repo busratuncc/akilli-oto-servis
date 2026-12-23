@@ -51,8 +51,10 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
   const [view, setView] = useState<ComparisonView>("all");
   const unavailable = error === "queue.reminderSourceUnavailable";
   const isMac = navigator.platform.startsWith("Mac");
-  const saveKey = isMac ? "Cmd+Enter" : "Ctrl+Enter";
-  const saveAriaShortcut = isMac ? "Meta+Enter" : "Control+Enter";
+  const shortcutKey = isMac ? "Cmd" : "Ctrl";
+  const ariaModifier = isMac ? "Meta" : "Control";
+  const saveKey = `${shortcutKey}+Enter`;
+  const saveAriaShortcut = `${ariaModifier}+Enter`;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -226,17 +228,19 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 
   function handleShortcut(event: KeyboardEvent<HTMLDialogElement>) {
     const hasShortcutModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    if (event.defaultPrevented || selectionDisabled || !hasShortcutModifier ||
+    if (event.defaultPrevented || saving || !hasShortcutModifier ||
       event.altKey || event.nativeEvent.isComposing) return;
 
     const key = event.key.toLowerCase();
     const isConfirm = key === "enter" && !event.shiftKey;
-    if (confirmingDiscard && !isConfirm) return;
+    const isDiscard = confirmingDiscard && key === "enter" && event.shiftKey;
+    if (confirmingDiscard && !isConfirm && !isDiscard) return;
+    if (selectionDisabled && !isDiscard) return;
     const isSelectAll = key === "a" && !event.shiftKey;
     const isClearVisible = key === "backspace" && !event.shiftKey && resultViewButton !== null;
     const isUndo = key === "z" && !event.shiftKey;
     const isRedo = (key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey && !isMac);
-    if (!isConfirm && !isSelectAll && !isClearVisible && !isUndo && !isRedo) return;
+    if (!isDiscard && !isConfirm && !isSelectAll && !isClearVisible && !isUndo && !isRedo) return;
 
     const target = event.target;
     if (target instanceof HTMLElement && (target.isContentEditable ||
@@ -244,6 +248,10 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
 
     event.preventDefault();
     if (event.repeat) return;
+    if (isDiscard) {
+      close();
+      return;
+    }
     if (isConfirm) {
       void confirm();
       return;
@@ -445,7 +453,11 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
       <div className="appointment-dialog-actions">
         <button ref={returnToComparisonButton} type="button" className="ghost-button" aria-keyshortcuts="Escape" disabled={saving}
           onClick={() => setConfirmingDiscard(false)}>{t("queue.reminderReturnToComparison")}</button>
-        <button type="button" className="ghost-button" disabled={saving} onClick={close}>{t("queue.reminderExitWithoutSaving")}</button>
+        <div className="queue-reminder-comparison-shortcut">
+          <button type="button" className="ghost-button" aria-keyshortcuts={`${ariaModifier}+Shift+Enter`}
+            disabled={saving} onClick={close}>{t("queue.reminderExitWithoutSaving")}</button>
+          <kbd aria-hidden="true">{shortcutKey}+Shift+Enter</kbd>
+        </div>
         <div className="queue-reminder-comparison-shortcut">
           <button type="button" className="primary-button" aria-keyshortcuts={saveAriaShortcut}
             disabled={!canConfirm} onClick={() => void confirm()}>{t(saving ? "common.saving" : "queue.reminderSaveAndExit")}</button>
