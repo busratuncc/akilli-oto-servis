@@ -1132,6 +1132,13 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .queue-reminder-comparison { width: min(760px, calc(100% - 16px)); }
 .queue-reminder-comparison-body { display: grid; gap: 14px; padding: clamp(12px, 3vw, 22px); }
 .queue-reminder-comparison-body[hidden] { display: none; }
+.queue-reminder-comparison-discard-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-inline-start: 24px;
+  overflow-wrap: anywhere;
+}
 .queue-reminder-comparison :is(h3, p) { margin: 0; }
 .queue-reminder-comparison-actions, .queue-reminder-comparison-summary { display: flex; flex-wrap: wrap; gap: 8px; }
 .queue-reminder-comparison-undo { align-items: center; justify-content: space-between; gap: 6px 12px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; font-size: .85rem; }

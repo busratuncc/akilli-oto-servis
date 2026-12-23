@@ -409,6 +409,10 @@ export function PartReminderFilterComparisonDialog({ filterId, describe, onClose
     {confirmingDiscard && <div className="queue-reminder-comparison-body">
       <h3 id={discardTitleId}>{t("queue.reminderDiscardTitle")}</h3>
       <p id={discardDescriptionId}>{t("queue.reminderConfirmDiscardSelection", { count: selected.size })}</p>
+      <ul className="queue-reminder-comparison-discard-list">
+        {differences.filter(({ field }) => selected.has(field)).map(({ field, label }) =>
+          <li key={field}>{t(label)}</li>)}
+      </ul>
       <div className="appointment-dialog-actions">
         <button ref={returnToComparisonButton} type="button" className="ghost-button" aria-keyshortcuts="Escape"
           onClick={() => setConfirmingDiscard(false)}>{t("queue.reminderReturnToComparison")}</button>
