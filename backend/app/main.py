@@ -3366,6 +3366,9 @@ def export_repeat_repair_quality(
     workshop = workshop_name(db, owner_id) if file_type == "pdf" else None
     db.rollback()
     filename = "kalite-takibi"
+    if reason_status is not None:
+        suffix = "kaydedildi" if reason_status == "recorded" else "kaydedilmedi"
+        filename = f"{filename}-{suffix}"
     if workshop is not None:
         return pdf_response(quality_report.render_pdf(
             data, date_range, vehicle_description, workshop, language,

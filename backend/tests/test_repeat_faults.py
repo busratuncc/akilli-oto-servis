@@ -228,6 +228,7 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
 
     unfiltered_csv = owner.get(f"{endpoint}/export.csv", params={"vehicle_id": vehicle})
     assert unfiltered_csv.status_code == 200
+    assert unfiltered_csv.headers["content-disposition"] == 'attachment; filename="kalite-takibi.csv"'
     unfiltered_rows = list(csv.reader(StringIO(unfiltered_csv.content.decode("utf-8-sig"))))
     unfiltered_summary = {row[0]: row[1] for row in unfiltered_rows[unfiltered_rows.index([]) + 1:]}
     assert unfiltered_summary["Nedeni kaydedilen iş oranı (%)"] == "66.7"
@@ -252,8 +253,10 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
         assert checked(outsider.get(endpoint, params=filters))["summary"] == no_returns
 
         expected_codes = [f"SE-{row['work_order_id'][:6].upper()}" for row in expected_rows]
+        filename = f"kalite-takibi-{status_label.lower()}"
         exported = owner.get(f"{endpoint}/export.csv", params=filters)
         assert exported.status_code == 200
+        assert exported.headers["content-disposition"] == f'attachment; filename="{filename}.csv"'
         csv_rows = list(csv.reader(StringIO(exported.content.decode("utf-8-sig"))))
         assert [row[2] for row in csv_rows[1:] if row and row[2]] == expected_codes
         csv_summary = {row[0]: row[1] for row in csv_rows[csv_rows.index([]) + 1:]}
@@ -266,7 +269,7 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
         assert csv_summary["Nedeni kaydedilmeyen iş oranı (%)"] == f"{missing_rate}.0"
 
         pdf_response = owner.get(f"{endpoint}/export.pdf", params=filters)
-        pdf = " ".join(" ".join(pdf_pages(pdf_response, "kalite-takibi")).split())
+        pdf = " ".join(" ".join(pdf_pages(pdf_response, filename)).split())
         assert f"Tekrar nedeni durumu · {status_label}" in pdf
         assert "Toplam iş sayısı" in pdf
         assert (f"Nedeni kaydedilmeyen işler {len(expected_rows)} 1 {average} 1 "
