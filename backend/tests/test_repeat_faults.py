@@ -383,6 +383,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     checked(owner.patch(f"/api/vehicles/{vehicle}/archive", json={"archived": True}))
     base = "/api/quality/repeat-repairs"
     filters = {"start_date": "2026-10-11", "end_date": "2026-10-11", "vehicle_id": vehicle, "limit": 1}
+    date_filename = "kalite-takibi-2026-10-11_2026-10-11"
     listing = checked(owner.get(base, params=filters))
     assert len(listing["rows"]) == 1 and listing["has_more"]
     assert listing["summary"] == {
@@ -393,7 +394,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     saved_csv = owner.get(f"{base}/export.csv", params=filters)
     assert saved_csv.status_code == 200
     assert saved_csv.headers["content-type"] == "text/csv; charset=utf-8"
-    assert saved_csv.headers["content-disposition"] == 'attachment; filename="kalite-takibi.csv"'
+    assert saved_csv.headers["content-disposition"] == f'attachment; filename="{date_filename}.csv"'
     assert saved_csv.headers["cache-control"] == "private, no-store"
     assert saved_csv.content.startswith(b"\xef\xbb\xbf")
     rows = list(csv.reader(StringIO(saved_csv.content.decode("utf-8-sig"))))
@@ -412,7 +413,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
         "Dönüş başlangıç tarihi": "11.10.2026", "Dönüş bitiş tarihi": "11.10.2026", "Seçilen araç": "QA-EXPORT · Test Car",
     }
 
-    pdf = "\n".join(pdf_pages(owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi"))
+    pdf = "\n".join(pdf_pages(owner.get(f"{base}/export.pdf", params=filters), date_filename))
     pdf_content = " ".join(pdf.split())
     assert "Nedeni kaydedilmeyen işler 3 1 3,5 2 3 · %100 0 · %0" in pdf_content
     for text in (
@@ -429,6 +430,17 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
         assert outsider.get(path, params=filters).status_code == 200
         assert "QA-EXPORT" not in outsider.get(path, params=filters).text
         assert owner.get(path, params={"start_date": "2026-10-12", "end_date": "2026-10-11"}).status_code == 422
+        for dates, suffix in (
+            ({"start_date": "2026-10-11"}, "baslangic-2026-10-11"),
+            ({"end_date": "2026-10-12"}, "bitis-2026-10-12"),
+            ({"start_date": "2026-10-11", "end_date": "2026-10-12"}, "2026-10-11_2026-10-12"),
+        ):
+            for status, label in (("recorded", "kaydedildi"), ("missing", "kaydedilmedi")):
+                exported = owner.get(path, params={**dates, "reason_status": status})
+                assert exported.status_code == 200
+                assert exported.headers["content-disposition"] == (
+                    f'attachment; filename="kalite-takibi-{label}-{suffix}.{format}"'
+                )
     empty_filters = {**filters, "language": "en"}
     empty_csv = outsider.get(f"{base}/export.csv", params=empty_filters)
     empty_rows = list(csv.reader(StringIO(empty_csv.content.decode("utf-8-sig"))))
@@ -438,7 +450,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     assert empty_summary["Jobs with a recorded cause (%)"] == "0.0"
     assert empty_summary["Jobs without a recorded cause (%)"] == "0.0"
     empty_pdf_response = outsider.get(f"{base}/export.pdf", params=empty_filters)
-    empty_pdf = "\n".join(pdf_pages(empty_pdf_response, "kalite-takibi"))
+    empty_pdf = "\n".join(pdf_pages(empty_pdf_response, date_filename))
     empty_pdf_content = " ".join(empty_pdf.split())
     assert "Total work orders" in empty_pdf_content
     assert "Jobs without a recorded cause 0 0 Unavailable 0 0 · 0% 0 · 0%" in empty_pdf_content
@@ -461,7 +473,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
         ["Tekrar nedeni filtresi", "SOKETİ GEVSEK"],
     ]
     assert next(row[1] for row in reason_rows if row and row[0] == "Ortalama dönüş süresi (gün)") == "0.0"
-    reason_pdf = " ".join(" ".join(pdf_pages(owner.get(f"{base}/export.pdf", params=reason_filters), "kalite-takibi")).split())
+    reason_pdf = " ".join(" ".join(pdf_pages(owner.get(f"{base}/export.pdf", params=reason_filters), date_filename)).split())
     assert "Tekrar nedeni filtresi · SOKETİ GEVSEK" in reason_pdf
     assert first in reason_pdf
     assert all(code not in reason_pdf for code in (second, missing, outside_date, outside_vehicle, outside_owner))
@@ -548,7 +560,9 @@ def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads
     assert metadata["Dönüş başlangıç tarihi"] == metadata["Dönüş bitiş tarihi"] == "11.10.2026"
     assert metadata["Ortalama dönüş süresi (gün)"] == "3.0"
 
-    pdf = " ".join(" ".join(pdf_pages(owner.get(f"{path}/export.pdf", params=filters), "kalite-takibi")).split())
+    pdf = " ".join(" ".join(pdf_pages(
+        owner.get(f"{path}/export.pdf", params=filters), "kalite-takibi-2026-10-11_2026-10-11",
+    )).split())
     assert "Neden kayıt başlangıç tarihi · 14.10.2026" in pdf
     assert "Neden kayıt bitiş tarihi · 14.10.2026" in pdf
     assert "Dönüş başlangıç tarihi · 11.10.2026" in pdf
@@ -640,7 +654,9 @@ def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(cl
     assert exported[0][-3:] == ["Kaydeden usta", "Neden kayıt tarihi ve saati", "Tekrar nedeni"]
     assert exported[1][-3:] == ["Çağrı Usta", "2026-10-16T23:35:42+03:00", "Bobin soketi hasarlı. Pin gevşek."]
     assert any(row[:2] == ["Kaydeden usta filtresi", "Çağrı Usta"] for row in exported)
-    pdf = " ".join(" ".join(pdf_pages(owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi")).split())
+    pdf = " ".join(" ".join(pdf_pages(
+        owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi-baslangic-2026-10-11",
+    )).split())
     assert "Kaydeden usta filtresi · Çağrı Usta" in pdf
     assert "Kaydeden usta ve kayıt zamanı" in pdf
     assert "Çağrı Usta 16.10.2026 23:35 Bobin soketi hasarlı." in pdf
