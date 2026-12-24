@@ -69,6 +69,33 @@ def label(name: str, language: schemas.Language) -> str:
     return LABELS[name][0 if language == "tr" else 1]
 
 
+def _date_range_suffix(dates: DateRange) -> str | None:
+    start, end = dates.start_date, dates.end_date
+    if start and end:
+        return f"{start.isoformat()}_{end.isoformat()}"
+    if start:
+        return f"baslangic-{start.isoformat()}"
+    if end:
+        return f"bitis-{end.isoformat()}"
+    return None
+
+
+def export_filename(
+    dates: DateRange, recorded_dates: DateRange, reason_status: schemas.RepeatRepairReasonStatus | None,
+) -> str:
+    parts = ["kalite-takibi"]
+    if reason_status is not None:
+        parts.append("kaydedildi" if reason_status == "recorded" else "kaydedilmedi")
+
+    return_suffix = _date_range_suffix(dates)
+    recorded_suffix = _date_range_suffix(recorded_dates)
+    if return_suffix:
+        parts.append(f"donus-{return_suffix}" if recorded_suffix else return_suffix)
+    if recorded_suffix:
+        parts.append(f"kayit-{recorded_suffix}")
+    return "-".join(parts)
+
+
 def _order_code(order_id: UUID) -> str:
     return f"SE-{order_id.hex[:6].upper()}"
 

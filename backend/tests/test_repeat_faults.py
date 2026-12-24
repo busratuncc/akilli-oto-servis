@@ -541,6 +541,7 @@ def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads
     }
 
     filters = {**recorded_dates, **return_dates, "limit": 1}
+    filename = "kalite-takibi-donus-2026-10-11_2026-10-11-kayit-2026-10-14_2026-10-14"
     listing = checked(owner.get(path, params=filters))
     assert [row["work_order_id"] for row in listing["rows"]] == [closing]
     assert listing["has_more"]
@@ -551,6 +552,7 @@ def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads
 
     csv_response = owner.get(f"{path}/export.csv", params=filters)
     assert csv_response.status_code == 200
+    assert csv_response.headers["content-disposition"] == f'attachment; filename="{filename}.csv"'
     rows = list(csv.reader(StringIO(csv_response.content.decode("utf-8-sig"))))
     assert [row[2] for row in rows[1:3]] == [f"SE-{id_[:6].upper()}" for id_ in (closing, opening)]
     assert [row[-1] for row in rows[1:3]] == ["Son dahil kayıt.", "İlk dahil kayıt."]
@@ -561,7 +563,7 @@ def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads
     assert metadata["Ortalama dönüş süresi (gün)"] == "3.0"
 
     pdf = " ".join(" ".join(pdf_pages(
-        owner.get(f"{path}/export.pdf", params=filters), "kalite-takibi-2026-10-11_2026-10-11",
+        owner.get(f"{path}/export.pdf", params=filters), filename,
     )).split())
     assert "Neden kayıt başlangıç tarihi · 14.10.2026" in pdf
     assert "Neden kayıt bitiş tarihi · 14.10.2026" in pdf
@@ -571,6 +573,17 @@ def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads
     assert all(f"SE-{id_[:6].upper()}" not in pdf for id_ in (before, after, missing, other_return))
     for endpoint in (path, f"{path}/export.pdf", f"{path}/export.csv"):
         assert owner.get(endpoint, params={**recorded_dates, "recorded_end_date": "2026-10-13"}).status_code == 422
+    for extension in ("pdf", "csv"):
+        for params, suffix in (
+            (recorded_dates, "kayit-2026-10-14_2026-10-14"),
+            ({"recorded_start_date": "2026-10-14"}, "kayit-baslangic-2026-10-14"),
+            ({"recorded_end_date": "2026-10-14"}, "kayit-bitis-2026-10-14"),
+            ({**filters, "reason_status": "recorded"},
+             "kaydedildi-donus-2026-10-11_2026-10-11-kayit-2026-10-14_2026-10-14"),
+        ):
+            report = owner.get(f"{path}/export.{extension}", params=params)
+            assert report.status_code == 200
+            assert report.headers["content-disposition"] == f'attachment; filename="kalite-takibi-{suffix}.{extension}"'
 
 
 def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(clients, monkeypatch):

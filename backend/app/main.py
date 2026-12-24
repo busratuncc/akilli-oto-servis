@@ -3365,17 +3365,7 @@ def export_repeat_repair_quality(
     )
     workshop = workshop_name(db, owner_id) if file_type == "pdf" else None
     db.rollback()
-    filename = "kalite-takibi"
-    if reason_status is not None:
-        suffix = "kaydedildi" if reason_status == "recorded" else "kaydedilmedi"
-        filename = f"{filename}-{suffix}"
-    start_date, end_date = date_range.start_date, date_range.end_date
-    if start_date and end_date:
-        filename += f"-{start_date.isoformat()}_{end_date.isoformat()}"
-    elif start_date:
-        filename += f"-baslangic-{start_date.isoformat()}"
-    elif end_date:
-        filename += f"-bitis-{end_date.isoformat()}"
+    filename = quality_report.export_filename(date_range, recorded_dates, reason_status)
     if workshop is not None:
         return pdf_response(quality_report.render_pdf(
             data, date_range, vehicle_description, workshop, language,
