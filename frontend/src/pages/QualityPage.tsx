@@ -205,16 +205,21 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
   </section>;
 }
 
-function WarrantyCounts({ counts }: { counts: RepeatRepairQualitySummary["warranty_counts"] }) {
+function WarrantyCounts({ counts, selected, onSelect }: {
+  counts?: RepeatRepairQualitySummary["warranty_counts"];
+  selected: RepeatRepairQualityFilters["warrantyStatus"];
+  onSelect: (status: RepeatRepairQualityFilters["warrantyStatus"]) => void;
+}) {
   const { language, t } = useI18n();
-  return <section className="panel quality-warranty-counts" aria-labelledby="quality-warranty-counts">
+  return <section className="panel quality-warranty-counts" aria-labelledby="quality-warranty-counts" aria-busy={counts === undefined}>
     <h3 id="quality-warranty-counts">{t("quality.warrantyCounts")}</h3>
-    <dl>
-      {warrantyFilters.map((status) => <div key={status}>
-        <dt>{t(`warranty.status.${status}`)}</dt>
-        <dd>{formatNumber(counts[status], language)}</dd>
-      </div>)}
-    </dl>
+    <div className="quality-warranty-grid">
+      {warrantyFilters.map((status) => <button key={status} type="button" className="quality-warranty-card quality-summary-filter"
+        aria-pressed={selected === status} onClick={() => onSelect(selected === status ? "" : status)}>
+        <span>{t(`warranty.status.${status}`)}</span>
+        <strong>{counts ? formatNumber(counts[status], language) : "—"}</strong>
+      </button>)}
+    </div>
   </section>;
 }
 
@@ -295,10 +300,14 @@ export default function QualityPage({ vehicles, role }: { vehicles: Vehicle[]; r
   const [revision, setRevision] = useState(0);
   const requestKey = JSON.stringify([filters, offset, revision]);
   const reasonCountsKey = JSON.stringify([{ ...filters, reasonStatus: "" }, revision]);
-  const [loaded, setLoaded] = useState<{ key: string; reasonCountsKey: string; result: RepeatRepairQualityPage | null }>();
+  const warrantyCountsKey = JSON.stringify([{ ...filters, warrantyStatus: "" }, revision]);
+  const [loaded, setLoaded] = useState<{
+    key: string; reasonCountsKey: string; warrantyCountsKey: string; result: RepeatRepairQualityPage | null;
+  }>();
   const [reviewers, setReviewers] = useState<RepeatRepairQualityReviewer[] | null>();
   const result = loaded?.key === requestKey ? loaded.result : undefined;
   const reasonCounts = loaded?.reasonCountsKey === reasonCountsKey ? loaded.result?.summary : undefined;
+  const warrantyCounts = loaded?.warrantyCountsKey === warrantyCountsKey ? loaded.result?.summary.warranty_counts : undefined;
   const hasFilters = Object.values(filters).some(Boolean);
   const refresh = () => setRevision((current) => current + 1);
 
@@ -313,10 +322,10 @@ export default function QualityPage({ vehicles, role }: { vehicles: Vehicle[]; r
   useEffect(() => {
     const controller = new AbortController();
     void api.repeatRepairQuality(filters, offset, PAGE_SIZE, controller.signal)
-      .then((result) => { if (!controller.signal.aborted) setLoaded({ key: requestKey, reasonCountsKey, result }); })
-      .catch(() => { if (!controller.signal.aborted) setLoaded({ key: requestKey, reasonCountsKey, result: null }); });
+      .then((result) => { if (!controller.signal.aborted) setLoaded({ key: requestKey, reasonCountsKey, warrantyCountsKey, result }); })
+      .catch(() => { if (!controller.signal.aborted) setLoaded({ key: requestKey, reasonCountsKey, warrantyCountsKey, result: null }); });
     return () => controller.abort();
-  }, [filters, offset, requestKey, reasonCountsKey]);
+  }, [filters, offset, requestKey, reasonCountsKey, warrantyCountsKey]);
 
   return <div className="page-stack">
     <section className="page-title-row">
@@ -338,7 +347,12 @@ export default function QualityPage({ vehicles, role }: { vehicles: Vehicle[]; r
           setOffset(0);
         }
       }} />}
-    {result?.summary.warranty_counts && <WarrantyCounts counts={result.summary.warranty_counts} />}
+    {loaded?.result && result !== null && <WarrantyCounts counts={warrantyCounts} selected={filters.warrantyStatus}
+      onSelect={(warrantyStatus) => {
+        setDraft((current) => ({ ...current, warrantyStatus }));
+        setFilters((current) => ({ ...current, warrantyStatus }));
+        setOffset(0);
+      }} />}
     {result &&
       <div className="quality-export">
         <PdfDownloadButton key={JSON.stringify(filters)} pdfPath={(locale) => api.repeatRepairQualityPdfPath(filters, locale)} />

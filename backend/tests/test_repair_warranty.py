@@ -153,7 +153,7 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
         assert listing["summary"]["reason_recorded_count"] == 1
         assert listing["summary"]["vehicle_count"] == 1
         counts = {key: int(key == status) for key in labels}
-        assert listing["summary"]["warranty_counts"] == counts
+        assert listing["summary"]["warranty_counts"] == dict.fromkeys(labels, 1)
 
         response = owner.get(f"{path}/export.csv", params=params)
         assert response.status_code == 200

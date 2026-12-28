@@ -30,7 +30,7 @@ def _return_time(
 
 def _quality_query(
     owner_id: UUID, date_range: DateRange, vehicle_id: UUID | None, reason: str, reviewer_id: UUID | None,
-    *, recorded_dates: DateRange = DateRange(), warranty_status: schemas.WarrantyStatusFilter | None = None,
+    *, recorded_dates: DateRange = DateRange(),
 ):
     review, current, vehicle = models.RepeatFaultReview, models.WorkOrder, models.Vehicle
     decision = models.ReturnWarrantyDecision
@@ -70,9 +70,14 @@ def _quality_query(
             review.repeat_reason.is_not(None), review.reviewed_at.is_not(None),
             *recorded_dates.conditions(review.reviewed_at),
         )
-    if warranty_status is not None:
-        query = query.where(decision.status.is_(None) if warranty_status == "unrecorded" else decision.status == warranty_status)
     return query
+
+
+def _filter_warranty_status(query, warranty_status: schemas.WarrantyStatusFilter | None):
+    if warranty_status is None:
+        return query
+    status = models.ReturnWarrantyDecision.status
+    return query.where(status.is_(None) if warranty_status == "unrecorded" else status == warranty_status)
 
 
 def _filter_reason_status(query, reason_status: schemas.RepeatRepairReasonStatus | None):
@@ -98,19 +103,25 @@ def quality_reviewers(db: Session, owner_id: UUID, reviewer_id: UUID | None = No
 def _summarize_returns(
     visits: Iterable[tuple[UUID, int | None, bool, schemas.WarrantyStatus | None]],
     *, reason_status: schemas.RepeatRepairReasonStatus | None = None,
+    warranty_status: schemas.WarrantyStatusFilter | None = None,
 ) -> schemas.RepeatRepairQualitySummary:
     returned_vehicles = set()
     measured_returns = total_days = 0
     recorded_count = missing_count = 0
     warranty_counts = dict.fromkeys(get_args(schemas.WarrantyStatusFilter), 0)
-    for vehicle_id, days, has_reason, warranty_status in visits:
+    for vehicle_id, days, has_reason, status in visits:
+        warranty = status or "unrecorded"
+        matches_reason = reason_status is None or has_reason == (reason_status == "recorded")
+        if matches_reason:
+            warranty_counts[warranty] += 1
+        if warranty_status is not None and warranty != warranty_status:
+            continue
         if has_reason:
             recorded_count += 1
         else:
             missing_count += 1
-        if reason_status is not None and has_reason != (reason_status == "recorded"):
+        if not matches_reason:
             continue
-        warranty_counts[warranty_status or "unrecorded"] += 1
         returned_vehicles.add(vehicle_id)
         if days is not None:
             total_days += days
@@ -158,10 +169,10 @@ def quality_page(
 ) -> schemas.RepeatRepairQualityPage:
     current = models.WorkOrder
     base_query = _quality_query(
-        owner_id, date_range, vehicle_id, reason, reviewer_id, recorded_dates=recorded_dates, warranty_status=warranty_status,
+        owner_id, date_range, vehicle_id, reason, reviewer_id, recorded_dates=recorded_dates,
     )
 
-    # Keep recurrence-cause cards available while applying all filters to return and warranty metrics.
+    # Each set of status cards applies the other filters, so every option remains visible when switching statuses.
     columns = base_query.selected_columns
     summary_query = base_query.with_only_columns(
         columns.vehicle_id, columns.returned_at, columns.previous_completed_at, columns.previous_delivered_at,
@@ -171,10 +182,10 @@ def quality_page(
         summary = _summarize_returns(
             ((matched_vehicle, _return_time(returned, completed, delivered)[0], has_reason, status)
              for matched_vehicle, returned, completed, delivered, has_reason, status in matching),
-            reason_status=reason_status,
+            reason_status=reason_status, warranty_status=warranty_status,
         )
     page_query = (
-        _filter_reason_status(base_query, reason_status)
+        _filter_reason_status(_filter_warranty_status(base_query, warranty_status), reason_status)
         .order_by(current.created_at.desc(), current.id.desc())
         .offset(offset).limit(limit + 1)
     )
@@ -189,9 +200,10 @@ def quality_export(
 ) -> schemas.RepeatRepairQualityPage:
     current = models.WorkOrder
     base_query = _quality_query(
-        owner_id, date_range, vehicle_id, reason, reviewer_id, recorded_dates=recorded_dates, warranty_status=warranty_status,
+        owner_id, date_range, vehicle_id, reason, reviewer_id, recorded_dates=recorded_dates,
     )
-    query = _filter_reason_status(base_query, reason_status).order_by(current.created_at.desc(), current.id.desc())
+    query = _filter_reason_status(_filter_warranty_status(base_query, warranty_status), reason_status)
+    query = query.order_by(current.created_at.desc(), current.id.desc())
     records = list(_quality_rows(db, query))
     return schemas.RepeatRepairQualityPage(
         rows=[row for _, row in records], has_more=False,

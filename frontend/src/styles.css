@@ -524,11 +524,11 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .quality-reason-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .quality-reason-legend i { width: 9px; height: 9px; border-radius: 2px; }
 .quality-warranty-counts { display: grid; gap: 12px; }
-.quality-warranty-counts :is(h3, dl, dd) { margin: 0; }
-.quality-warranty-counts dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; }
-.quality-warranty-counts dl > div { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; }
-.quality-warranty-counts dt { color: var(--muted); font-size: .82rem; }
-.quality-warranty-counts dd { font-size: 1.25rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.quality-warranty-counts h3 { margin: 0; }
+.quality-warranty-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; }
+.quality-warranty-card { display: flex; flex-direction: column; align-items: start; justify-content: space-between; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.quality-warranty-card > span { color: var(--muted); font-size: .82rem; }
+.quality-warranty-card > strong { font-size: 1.25rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 .quality-filters select { width: 100%; }
 .quality-export { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .quality-record { display: grid; gap: 15px; overflow-wrap: anywhere; }
