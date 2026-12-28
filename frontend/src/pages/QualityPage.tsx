@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 
 import { api } from "../api";
 import { PdfDownloadButton } from "../components/PdfDownloadButton";
-import { ReturnWarranty, WarrantyTerms } from "../components/RepairWarranty";
+import { ReturnWarranty, WarrantyTerms, WARRANTY_STATUSES } from "../components/RepairWarranty";
 import { useI18n } from "../i18n";
 import type { RepeatRepairQualityFilters, RepeatRepairQualityPage, RepeatRepairQualityReviewer, RepeatRepairQualityRow, RepeatRepairQualitySummary, Vehicle, WorkshopRole } from "../types";
 import { formatDate, formatNumber, orderCode } from "../utils";
@@ -12,7 +12,7 @@ import { formatDate, formatNumber, orderCode } from "../utils";
 const PAGE_SIZE = 25;
 const EMPTY_FILTERS: RepeatRepairQualityFilters = {
   startDate: "", endDate: "", recordedStartDate: "", recordedEndDate: "",
-  vehicleId: "", reason: "", reasonStatus: "", reviewerId: "",
+  vehicleId: "", reason: "", reasonStatus: "", warrantyStatus: "", reviewerId: "",
 };
 
 function QualityFilters({ vehicles, reviewers, applied, draft, onDraftChange, onApply }: {
@@ -24,7 +24,7 @@ function QualityFilters({ vehicles, reviewers, applied, draft, onDraftChange, on
   onApply: (filters: RepeatRepairQualityFilters) => void;
 }) {
   const { t } = useI18n();
-  const { startDate, endDate, recordedStartDate, recordedEndDate, vehicleId, reason, reasonStatus, reviewerId } = draft;
+  const { startDate, endDate, recordedStartDate, recordedEndDate, vehicleId, reason, reasonStatus, warrantyStatus, reviewerId } = draft;
   const reversedReturns = Boolean(startDate && endDate && startDate > endDate);
   const reversedRecordings = Boolean(recordedStartDate && recordedEndDate && recordedStartDate > recordedEndDate);
   const invalid = reversedReturns || reversedRecordings;
@@ -59,6 +59,12 @@ function QualityFilters({ vehicles, reviewers, applied, draft, onDraftChange, on
         <option value="">{t("quality.allReasonStatuses")}</option>
         <option value="recorded">{t("quality.reasonRecorded")}</option>
         <option value="missing">{t("quality.reasonMissing")}</option>
+      </select></label>
+      <label>{t("warranty.status")}<select value={warrantyStatus}
+        onChange={(event) => onDraftChange({ ...draft, warrantyStatus: event.target.value as RepeatRepairQualityFilters["warrantyStatus"] })}>
+        <option value="">{t("quality.allWarrantyStatuses")}</option>
+        {[...WARRANTY_STATUSES, "unrecorded"].map((status) =>
+          <option key={status} value={status}>{t(`warranty.status.${status}`)}</option>)}
       </select></label>
       <label>{t("quality.reviewer")}<select value={reviewerId} disabled={!reviewers}
         onChange={(event) => onDraftChange({ ...draft, reviewerId: event.target.value })}>
@@ -198,10 +204,11 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
   </section>;
 }
 
-function RepairRecord({ row, canManage, onRefresh }: {
+function RepairRecord({ row, canManage, onRefresh, onWarrantySaved }: {
   row: RepeatRepairQualityRow;
   canManage: boolean;
   onRefresh: () => void;
+  onWarrantySaved: () => void;
 }) {
   const { language, t } = useI18n();
   const previousTime = row.return_clock === "delivery" ? row.previous_delivered_at : row.previous_completed_at;
@@ -260,7 +267,7 @@ function RepairRecord({ row, canManage, onRefresh }: {
             </dd>
           </div>}
         </dl>
-        <ReturnWarranty row={row} canManage={canManage} onRefresh={onRefresh} />
+        <ReturnWarranty row={row} canManage={canManage} onRefresh={onRefresh} onSaved={onWarrantySaved} />
       </section>
     </div>
   </li>;
@@ -327,7 +334,13 @@ export default function QualityPage({ vehicles, role }: { vehicles: Vehicle[]; r
     {result === undefined ? <p className="loading-card" role="status">{t("common.loading")}</p>
       : result === null ? <p className="inline-warning" role="alert">{t("quality.loadError")}</p>
         : result.rows.length ? <ul className="quality-records">{result.rows.map((row) =>
-          <RepairRecord key={row.work_order_id} row={row} canManage={role !== "mechanic"} onRefresh={refresh} />)}</ul>
+          <RepairRecord key={row.work_order_id} row={row} canManage={role !== "mechanic"} onRefresh={refresh}
+            onWarrantySaved={() => {
+              if (filters.warrantyStatus) {
+                setOffset(0);
+                refresh();
+              }
+            }} />)}</ul>
           : <div className="panel empty-state"><ShieldCheck size={26} aria-hidden="true" />
             <p>{t(hasFilters ? "quality.noFilterMatches" : "quality.empty")}</p></div>}
     {result && (offset > 0 || result.has_more) && <nav className="quality-pagination" aria-label={t("quality.title")}>

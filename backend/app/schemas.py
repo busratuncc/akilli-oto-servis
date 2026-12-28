@@ -788,6 +788,7 @@ class RepeatFaultRead(BaseModel):
 
 
 WarrantyStatus = Literal["covered", "partial", "not_covered", "under_review"]
+WarrantyStatusFilter = Literal[WarrantyStatus, "unrecorded"]
 WarrantyText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
 
 

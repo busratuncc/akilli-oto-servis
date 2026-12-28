@@ -28,6 +28,9 @@ LABELS = {
     "selected_vehicle": ("Seçilen araç", "Selected vehicle"),
     "reason_filter": ("Tekrar nedeni filtresi", "Recurrence cause filter"),
     "reason_status": ("Tekrar nedeni durumu", "Cause recording status"),
+    "warranty_status": ("Garanti durumu", "Warranty status"),
+    "warranty_filter": ("Garanti durumu filtresi", "Warranty status filter"),
+    "warranty_reason": ("Garanti kararı gerekçesi", "Reason for the warranty decision"),
     "recorded_count": ("Nedeni kaydedilen işler", "Jobs with a recorded cause"),
     "missing_count": ("Nedeni kaydedilmeyen işler", "Jobs without a recorded cause"),
     "recorded_rate": ("Nedeni kaydedilen iş oranı (%)", "Jobs with a recorded cause (%)"),
@@ -51,6 +54,7 @@ LABELS = {
     "returned": ("Dönüş tarihi", "Return date"),
     "duration": ("Dönüş süresi (gün)", "Time to return (days)"),
     "baseline": ("Hesaplama başlangıcı", "Measured from"),
+    "pdf_baseline": ("Başlangıç", "Measured from"),
     "reason": ("Tekrar nedeni", "Cause of recurrence"),
     "delivery": ("Önceki teslim", "Previous handover"),
     "repair_completion": ("Onarım bitişi", "Repair completion"),
@@ -59,14 +63,26 @@ LABELS = {
     "no_reason": ("Kaydedilmedi", "Not recorded"),
 }
 COMMON_HEADERS = ("vehicle", "previous", "visit", "returned", "duration", "baseline")
-CSV_HEADERS = (*COMMON_HEADERS, "reviewer", "recorded", "reason")
-PDF_HEADERS = (*COMMON_HEADERS, "pdf_reviewer", "reason")
+WARRANTY_HEADERS = ("warranty_status", "warranty_reason")
+CSV_HEADERS = (*COMMON_HEADERS, "reviewer", "recorded", "reason", *WARRANTY_HEADERS)
+PDF_HEADERS = (*COMMON_HEADERS[:-1], "pdf_baseline", "pdf_reviewer", "reason", *WARRANTY_HEADERS)
+WARRANTY_LABELS: dict[schemas.WarrantyStatusFilter, tuple[str, str]] = {
+    "covered": ("Garanti kapsamında", "Covered"),
+    "partial": ("Kısmen garanti kapsamında", "Partially covered"),
+    "not_covered": ("Garanti dışında", "Not covered"),
+    "under_review": ("İnceleme gerekiyor", "Needs review"),
+    "unrecorded": ("Karar kaydedilmemiş", "No decision recorded"),
+}
 RECORDED_COLOR = colors.HexColor("#168765")
 MISSING_COLOR = colors.HexColor("#7857c5")
 
 
 def label(name: str, language: schemas.Language) -> str:
     return LABELS[name][0 if language == "tr" else 1]
+
+
+def _warranty_label(status: schemas.WarrantyStatusFilter, language: schemas.Language) -> str:
+    return WARRANTY_LABELS[status][0 if language == "tr" else 1]
 
 
 def _date_range_suffix(dates: DateRange) -> str | None:
@@ -103,6 +119,7 @@ def _order_code(order_id: UUID) -> str:
 def _filter_rows(
     dates: DateRange, selected_vehicle: str | None, language: schemas.Language, reason: str, selected_reviewer: str | None,
     *, recorded_dates: DateRange, reason_status: schemas.RepeatRepairReasonStatus | None,
+    warranty_status: schemas.WarrantyStatusFilter | None,
 ) -> list[tuple[str, str]]:
     rows = [
         (label(key, language), display_date(day, language))
@@ -121,6 +138,8 @@ def _filter_rows(
     if reason_status is not None:
         status_label = "has_reason" if reason_status == "recorded" else "no_reason"
         rows.append((label("reason_status", language), label(status_label, language)))
+    if warranty_status is not None:
+        rows.append((label("warranty_filter", language), _warranty_label(warranty_status, language)))
     if selected_reviewer is not None:
         rows.append((label("reviewer_filter", language), selected_reviewer))
     return rows
@@ -187,11 +206,14 @@ def _row_values(row: schemas.RepeatRepairQualityRow, language: schemas.Language,
         if not reason:
             reason = label("no_reason", language)
     attribution = ["\n".join(filter(None, (reviewer, recorded_at)))] if for_pdf else [reviewer, recorded_at]
+    warranty = row.warranty_decision
     return [
         f"{row.vehicle_code} · {row.vehicle_description}", previous, _order_code(row.work_order_id),
         _report_timestamp(row.returned_at, language, for_pdf=for_pdf), duration,
         label(row.return_clock, language) if row.return_clock else "",
         *attribution, reason,
+        _warranty_label(warranty.status if warranty else "unrecorded", language),
+        warranty.reason if warranty else None,
     ]
 
 
@@ -199,6 +221,7 @@ def render_csv(
     data: schemas.RepeatRepairQualityPage, dates: DateRange, selected_vehicle: str | None, language: schemas.Language,
     *, reason: str = "", selected_reviewer: str | None = None, recorded_dates: DateRange,
     reason_status: schemas.RepeatRepairReasonStatus | None,
+    warranty_status: schemas.WarrantyStatusFilter | None,
 ) -> str:
     output = StringIO(newline="")
     writer = csv.writer(output)
@@ -209,7 +232,7 @@ def render_csv(
     for name, value in [
         *_summary_rows(data, language, for_pdf=False),
         *_filter_rows(dates, selected_vehicle, language, reason, selected_reviewer,
-                      recorded_dates=recorded_dates, reason_status=reason_status),
+                      recorded_dates=recorded_dates, reason_status=reason_status, warranty_status=warranty_status),
     ]:
         writer.writerow([name, csv_cell(value), *([""] * (len(CSV_HEADERS) - 2))])
     return "\ufeff" + output.getvalue()
@@ -220,6 +243,7 @@ def render_pdf(
     workshop: str, language: schemas.Language,
     *, reason: str = "", selected_reviewer: str | None = None, recorded_dates: DateRange,
     reason_status: schemas.RepeatRepairReasonStatus | None,
+    warranty_status: schemas.WarrantyStatusFilter | None,
 ) -> bytes:
     prepare_fonts()
     page_size = landscape(A4)
@@ -241,7 +265,7 @@ def render_pdf(
     story = [paragraph(workshop, caption), paragraph(title, heading)]
     story.extend(paragraph(f"{name} · {value}", meta) for name, value in
                  _filter_rows(dates, selected_vehicle, language, reason, selected_reviewer,
-                              recorded_dates=recorded_dates, reason_status=reason_status))
+                              recorded_dates=recorded_dates, reason_status=reason_status, warranty_status=warranty_status))
     stats = [
         [paragraph(name, meta), paragraph(str(value), stat_unavailable if value == label("not_measured", language) else stat_value)]
         for name, value in _summary_rows(data, language, for_pdf=True)
@@ -261,7 +285,8 @@ def render_pdf(
         rows.extend([paragraph("" if value is None else str(value), body)
                      for value in _row_values(row, language, for_pdf=True)] for row in data.rows)
         table = LongTable(
-            rows, colWidths=[94, 104, 72, 77, 82, 73, 89, width - 591], repeatRows=1, splitInRow=1, hAlign="LEFT",
+            rows, colWidths=[73, 77, 62, 64, 80, 63, 77, 86, 75, width - 657],
+            repeatRows=1, splitInRow=1, hAlign="LEFT",
         )
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), INK),

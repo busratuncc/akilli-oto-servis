@@ -153,6 +153,7 @@ export type RepairWarrantyTerms = {
 };
 
 export type WarrantyStatus = "covered" | "partial" | "not_covered" | "under_review";
+export type WarrantyStatusFilter = WarrantyStatus | "unrecorded";
 export type ReturnWarrantyDecision = {
   status: WarrantyStatus;
   reason: string;
@@ -213,6 +214,7 @@ export type RepeatRepairQualityFilters = {
   vehicleId: string;
   reason: string;
   reasonStatus: "" | "recorded" | "missing";
+  warrantyStatus: "" | WarrantyStatusFilter;
   reviewerId: string;
 };
 

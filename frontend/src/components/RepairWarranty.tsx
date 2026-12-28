@@ -7,7 +7,7 @@ import type { RepairWarrantyTerms, RepeatRepairQualityRow, WarrantyStatus } from
 import { formatDate, formatDateOnly } from "../utils";
 
 const scopes = ["part", "labor"] as const;
-const statuses: WarrantyStatus[] = ["covered", "partial", "not_covered", "under_review"];
+export const WARRANTY_STATUSES: readonly WarrantyStatus[] = ["covered", "partial", "not_covered", "under_review"];
 
 export function WarrantyTerms({ terms, returnedAt }: { terms?: RepairWarrantyTerms | null; returnedAt?: string }) {
   const { language, t } = useI18n();
@@ -105,10 +105,11 @@ export function RepairWarrantyEditor({ orderId, canManage }: { orderId: string; 
   </section>;
 }
 
-export function ReturnWarranty({ row, canManage, onRefresh }: {
+export function ReturnWarranty({ row, canManage, onRefresh, onSaved }: {
   row: RepeatRepairQualityRow;
   canManage: boolean;
   onRefresh: () => void;
+  onSaved: () => void;
 }) {
   const { language, t } = useI18n();
   const [decision, setDecision] = useState(row.warranty_decision);
@@ -128,6 +129,7 @@ export function ReturnWarranty({ row, canManage, onRefresh }: {
         terms_revision: termsRevision, revision: decision?.revision ?? 0, status: draft.status, reason: draft.reason.trim(),
       }));
       setDraft(undefined);
+      onSaved();
     } catch (err) {
       setError(err instanceof ApiError && err.status === 409 ? "stale" : "saveError");
     } finally {
@@ -150,11 +152,11 @@ export function ReturnWarranty({ row, canManage, onRefresh }: {
     {draft ? <form className="warranty-form" onSubmit={save}>
       <label>{t("warranty.status")}
         <select required disabled={saving} value={draft.status} onChange={(event) => {
-          const status = statuses.find((value) => value === event.target.value) ?? "";
+          const status = WARRANTY_STATUSES.find((value) => value === event.target.value) ?? "";
           setDraft({ ...draft, status });
         }}>
           <option value="">{t("common.select")}</option>
-          {statuses.map((status) => <option key={status} value={status}>{t(`warranty.status.${status}`)}</option>)}
+          {WARRANTY_STATUSES.map((status) => <option key={status} value={status}>{t(`warranty.status.${status}`)}</option>)}
         </select>
       </label>
       <label>{t("warranty.reason")}

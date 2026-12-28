@@ -1,5 +1,8 @@
+import csv
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 
+from test_financial_pdf import pdf_pages
 from test_repeat_faults import set_times
 from test_team_and_photos import checked, create_invite
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
@@ -101,3 +104,71 @@ def test_relink_discards_decision_for_old_repair_and_keeps_audit_history(clients
     checked(owner.patch(f"/api/work-orders/{current['id']}", json={"status": "cancelled"}))
     assert owner.put(decision_path, json=payload).status_code == 409
     assert checked(owner.get("/api/quality/repeat-repairs"))["rows"] == []
+
+
+def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients):
+    owner, outsider = clients
+    previous, _, current, _, now = setup_return(owner)
+    path = "/api/quality/repeat-repairs"
+    codes = {}
+    reasons = {
+        "covered": "Parça değişimi onaylandı.\nMontaj işçiliği de kapsamda.",
+        "partial": '=HYPERLINK("örnek")',
+        "not_covered": "Yeni sorun önceki onarımdan bağımsız.",
+        "under_review": "Parça tedarikçisinin yanıtı bekleniyor.",
+        "unrecorded": "",
+    }
+    labels = {
+        "covered": "Garanti kapsamında",
+        "partial": "Kısmen garanti kapsamında",
+        "not_covered": "Garanti dışında",
+        "under_review": "İnceleme gerekiyor",
+        "unrecorded": "Karar kaydedilmemiş",
+    }
+    for status, reason in reasons.items():
+        visit = create_order(owner, current["vehicle_id"], "P0300")
+        set_times(visit, now)
+        review = checked(owner.put(f"/api/work-orders/{visit['id']}/repeat-fault", json={
+            "previous_order_id": previous["id"], "decision": "confirmed", "repeat_reason": "Garanti filtre testi", "version": None,
+        }))
+        if reason:
+            checked(owner.put(f"{path}/{visit['id']}/warranty", json={
+                "previous_order_id": previous["id"], "repeat_review_version": review["reviewed_at"],
+                "terms_revision": 0, "revision": 0, "status": status, "reason": reason,
+            }))
+        codes[status] = visit["id"]
+
+    filters = {"vehicle_id": current["vehicle_id"], "reason": "FİLTRE TESTİ", "reason_status": "recorded"}
+    for status, label in labels.items():
+        params = {**filters, "warranty_status": status}
+        listing = checked(owner.get(path, params=params))
+        assert [record["work_order_id"] for record in listing["rows"]] == [codes[status]]
+        assert listing["summary"]["reason_recorded_count"] == 1
+        assert listing["summary"]["vehicle_count"] == 1
+
+        response = owner.get(f"{path}/export.csv", params=params)
+        assert response.status_code == 200
+        records = list(csv.reader(StringIO(response.content.decode("utf-8-sig"))))
+        assert records[0][-2:] == ["Garanti durumu", "Garanti kararı gerekçesi"]
+        code = f"SE-{codes[status][:6].upper()}"
+        assert records[1][2] == code
+        assert records[1][-2:] == [label, "'" + reasons[status] if status == "partial" else reasons[status]]
+        assert records[2] == []
+        summary = {row[0]: row[1] for row in records[3:]}
+        assert summary["Toplam iş sayısı"] == "1"
+        assert summary["Garanti durumu filtresi"] == label
+
+        document = owner.get(f"{path}/export.pdf", params=params)
+        text = " ".join(" ".join(pdf_pages(document, "kalite-takibi-kaydedildi")).split())
+        assert f"Garanti durumu filtresi · {label}" in text
+        assert "Garanti kararı gerekçesi" in text
+        assert code in text
+        assert all(f"SE-{other[:6].upper()}" not in text for other in codes.values() if other != codes[status])
+        # PDF extraction may insert whitespace when a long token wraps in a cell.
+        assert "".join(reasons[status].split()) in "".join(text.split())
+
+    for endpoint in (path, f"{path}/export.csv", f"{path}/export.pdf"):
+        assert owner.get(endpoint, params={"warranty_status": "invalid"}).status_code == 422
+    assert checked(outsider.get(path, params={"warranty_status": "covered"}))["rows"] == []
+    empty = checked(owner.get(path, params={**filters, "warranty_status": "unrecorded", "end_date": "2000-01-01"}))
+    assert empty["rows"] == [] and empty["summary"]["reason_recorded_count"] == 0

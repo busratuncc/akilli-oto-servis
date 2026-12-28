@@ -161,6 +161,7 @@ function qualityQuery(filters: RepeatRepairQualityFilters) {
   if (filters.vehicleId) query.set("vehicle_id", filters.vehicleId);
   if (filters.reason) query.set("reason", filters.reason);
   if (filters.reasonStatus) query.set("reason_status", filters.reasonStatus);
+  if (filters.warrantyStatus) query.set("warranty_status", filters.warrantyStatus);
   if (filters.reviewerId) query.set("reviewer_id", filters.reviewerId);
   return query;
 }

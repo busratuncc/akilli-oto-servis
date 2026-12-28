@@ -400,11 +400,12 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     rows = list(csv.reader(StringIO(saved_csv.content.decode("utf-8-sig"))))
     assert rows[0][4:] == [
         "Dönüş süresi (gün)", "Hesaplama başlangıcı", "Kaydeden usta", "Neden kayıt tarihi ve saati", "Tekrar nedeni",
+        "Garanti durumu", "Garanti kararı gerekçesi",
     ]
     assert [row[2] for row in rows[1:4]] == [missing, second, first]
     assert [row[4] for row in rows[1:4]] == ["", "7", "0"]
-    assert rows[2][-1] == "'=2+3"
-    assert rows[3][-1] == "Bobin soketi gevşek, ölçüm tekrarlandı.\nİkinci satır."
+    assert rows[2][8] == "'=2+3"
+    assert rows[3][8] == "Bobin soketi gevşek, ölçüm tekrarlandı.\nİkinci satır."
     assert {row[0]: row[1] for row in rows[5:]} == {
         "Toplam iş sayısı": "3",
         "Geri dönen araç sayısı": "1", "Ortalama dönüş süresi (gün)": "3.5", "Süresi hesaplanan dönüşler": "2",
@@ -555,7 +556,7 @@ def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads
     assert csv_response.headers["content-disposition"] == f'attachment; filename="{filename}.csv"'
     rows = list(csv.reader(StringIO(csv_response.content.decode("utf-8-sig"))))
     assert [row[2] for row in rows[1:3]] == [f"SE-{id_[:6].upper()}" for id_ in (closing, opening)]
-    assert [row[-1] for row in rows[1:3]] == ["Son dahil kayıt.", "İlk dahil kayıt."]
+    assert [row[8] for row in rows[1:3]] == ["Son dahil kayıt.", "İlk dahil kayıt."]
     assert rows[3] == []
     metadata = {row[0]: row[1] for row in rows[4:]}
     assert metadata["Neden kayıt başlangıç tarihi"] == metadata["Neden kayıt bitiş tarihi"] == "14.10.2026"
@@ -664,8 +665,8 @@ def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(cl
     csv_response = owner.get(f"{base}/export.csv", params=filters)
     assert csv_response.status_code == 200
     exported = list(csv.reader(StringIO(csv_response.content.decode("utf-8-sig"))))
-    assert exported[0][-3:] == ["Kaydeden usta", "Neden kayıt tarihi ve saati", "Tekrar nedeni"]
-    assert exported[1][-3:] == ["Çağrı Usta", "2026-10-16T23:35:42+03:00", "Bobin soketi hasarlı. Pin gevşek."]
+    assert exported[0][6:9] == ["Kaydeden usta", "Neden kayıt tarihi ve saati", "Tekrar nedeni"]
+    assert exported[1][6:9] == ["Çağrı Usta", "2026-10-16T23:35:42+03:00", "Bobin soketi hasarlı. Pin gevşek."]
     assert any(row[:2] == ["Kaydeden usta filtresi", "Çağrı Usta"] for row in exported)
     pdf = " ".join(" ".join(pdf_pages(
         owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi-baslangic-2026-10-11",
