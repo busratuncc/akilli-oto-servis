@@ -211,16 +211,31 @@ function WarrantyCounts({ counts, selected, onSelect }: {
   onSelect: (status: RepeatRepairQualityFilters["warrantyStatus"]) => void;
 }) {
   const { language, t } = useI18n();
+  const tooltipId = useId();
+  const track = useRef<HTMLDivElement>(null);
+  const [tooltipDismissed, setTooltipDismissed] = useState(false);
+  useEffect(() => {
+    function dismissTooltip(event: KeyboardEvent) {
+      if (event.key === "Escape" && track.current?.matches(":hover, :focus-within")) {
+        setTooltipDismissed(true);
+      }
+    }
+    document.addEventListener("keydown", dismissTooltip);
+    return () => document.removeEventListener("keydown", dismissTooltip);
+  }, []);
+
   const totalJobs = counts && Object.values(counts).reduce((total, count) => total + count, 0);
   const percentFormat = new Intl.NumberFormat(language === "tr" ? "tr-TR" : "en-GB", {
     style: "percent", maximumFractionDigits: 1,
   });
-  const distribution = warrantyFilters.map((status) => ({
-    status,
-    label: t(`warranty.status.${status}`),
-    count: counts?.[status],
-    share: totalJobs ? (counts?.[status] ?? 0) / totalJobs : 0,
-  }));
+  let precedingShare = 0;
+  const distribution = warrantyFilters.map((status) => {
+    const count = counts?.[status];
+    const share = totalJobs && count ? count / totalJobs : 0;
+    const midpoint = precedingShare + share / 2;
+    precedingShare += share;
+    return { status, label: t(`warranty.status.${status}`), count, share, midpoint };
+  });
   const cards = [{ status: "" as const, label: t("quality.allJobs"), count: totalJobs, share: 0 }, ...distribution];
   const toggleStatus = (status: RepeatRepairQualityFilters["warrantyStatus"]) => onSelect(selected === status ? "" : status);
 
@@ -239,12 +254,21 @@ function WarrantyCounts({ counts, selected, onSelect }: {
         </span>
       </button>)}
     </div>
-    <div className="quality-warranty-track" data-filtered={Boolean(selected)}
+    <div ref={track} className="quality-warranty-track" data-filtered={Boolean(selected)} data-tooltip-dismissed={tooltipDismissed}
       role="group" aria-label={t("warranty.status")} aria-hidden={!totalJobs}>
-      {distribution.filter(({ share }) => share > 0).map(({ status, label, share }) =>
-        <button key={status} type="button" className={`quality-warranty-segment quality-warranty-${status}`}
-          style={{ width: `${share * 100}%` }} aria-label={`${label} ${percentFormat.format(share)}`}
-          aria-pressed={selected === status} onClick={() => toggleStatus(status)} />)}
+      {distribution.filter(({ share }) => share > 0).map(({ status, label, count, share, midpoint }) =>
+        <div key={status} className="quality-warranty-bar-item" style={{ width: `${share * 100}%` }}
+          onPointerEnter={() => setTooltipDismissed(false)}>
+          <button type="button" className={`quality-warranty-segment quality-warranty-${status}`}
+            aria-label={`${label} ${percentFormat.format(share)}`} aria-describedby={`${tooltipId}-${status}-count`}
+            aria-pressed={selected === status} onFocus={() => setTooltipDismissed(false)} onClick={() => toggleStatus(status)} />
+          <span className="quality-warranty-tooltip" role="tooltip"
+            style={{ insetInlineStart: `clamp(0px, calc(${midpoint * 100}% - 5rem), calc(100% - 10rem))` }}>
+            <strong>{label}</strong>
+            <span id={`${tooltipId}-${status}-count`}>{t("quality.segmentJobCount", { count: formatNumber(count ?? 0, language) })}</span>
+            <span>{percentFormat.format(share)}</span>
+          </span>
+        </div>)}
     </div>
   </section>;
 }
