@@ -538,7 +538,8 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .quality-warranty-track[data-filtered="true"] .quality-warranty-segment[aria-pressed="false"]:not(:hover, :focus-visible) { opacity: .45; }
 .quality-warranty-segment:is(:focus-visible, [aria-pressed="true"]) { outline: 2px solid #fff; outline-offset: -4px; }
 .quality-warranty-segment:focus-visible { outline-style: dashed; }
-.quality-warranty-segment:focus-visible + .quality-warranty-tooltip { visibility: visible; }
+.quality-warranty-segment:focus-visible + .quality-warranty-tooltip,
+.quality-warranty-bar-item[data-tooltip-touched="true"] > .quality-warranty-tooltip { visibility: visible; }
 @media (hover: hover) {
   .quality-warranty-bar-item:hover > .quality-warranty-tooltip { visibility: visible; }
   .quality-warranty-track:has(.quality-warranty-bar-item:hover) .quality-warranty-bar-item:not(:hover) > .quality-warranty-tooltip { visibility: hidden; }

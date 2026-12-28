@@ -213,16 +213,28 @@ function WarrantyCounts({ counts, selected, onSelect }: {
   const { language, t } = useI18n();
   const tooltipId = useId();
   const track = useRef<HTMLDivElement>(null);
+  const touchActivation = useRef(false);
   const [tooltipDismissed, setTooltipDismissed] = useState(false);
+  const [touchedStatus, setTouchedStatus] = useState<(typeof warrantyFilters)[number]>();
   useEffect(() => {
     function dismissTooltip(event: KeyboardEvent) {
-      if (event.key === "Escape" && track.current?.matches(":hover, :focus-within")) {
-        setTooltipDismissed(true);
-      }
+      if (event.key !== "Escape") return;
+      if (track.current?.matches(":hover, :focus-within")) setTooltipDismissed(true);
+      setTouchedStatus(undefined);
     }
     document.addEventListener("keydown", dismissTooltip);
     return () => document.removeEventListener("keydown", dismissTooltip);
   }, []);
+  useEffect(() => {
+    if (!touchedStatus) return;
+    function dismissOnOutsidePress(event: PointerEvent) {
+      if (event.target instanceof Node && !track.current?.contains(event.target)) {
+        setTouchedStatus(undefined);
+      }
+    }
+    document.addEventListener("pointerdown", dismissOnOutsidePress);
+    return () => document.removeEventListener("pointerdown", dismissOnOutsidePress);
+  }, [touchedStatus]);
 
   const totalJobs = counts && Object.values(counts).reduce((total, count) => total + count, 0);
   const percentFormat = new Intl.NumberFormat(language === "tr" ? "tr-TR" : "en-GB", {
@@ -258,10 +270,23 @@ function WarrantyCounts({ counts, selected, onSelect }: {
       role="group" aria-label={t("warranty.status")} aria-hidden={!totalJobs}>
       {distribution.filter(({ share }) => share > 0).map(({ status, label, count, share, midpoint }) =>
         <div key={status} className="quality-warranty-bar-item" style={{ width: `${share * 100}%` }}
-          onPointerEnter={() => setTooltipDismissed(false)}>
+          data-tooltip-touched={selected === status && touchedStatus === status}
+          onPointerEnter={(event) => {
+            setTooltipDismissed(false);
+            if (event.pointerType === "mouse") setTouchedStatus(undefined);
+          }}>
           <button type="button" className={`quality-warranty-segment quality-warranty-${status}`}
             aria-label={`${label} ${percentFormat.format(share)}`} aria-describedby={`${tooltipId}-${status}-count`}
-            aria-pressed={selected === status} onFocus={() => setTooltipDismissed(false)} onClick={() => toggleStatus(status)} />
+            aria-pressed={selected === status} onFocus={() => setTooltipDismissed(false)}
+            onPointerDown={(event) => { touchActivation.current = event.pointerType === "touch"; }}
+            onPointerCancel={() => { touchActivation.current = false; }}
+            onClick={(event) => {
+              const tapped = touchActivation.current && event.detail > 0;
+              touchActivation.current = false;
+              setTouchedStatus(tapped && selected !== status ? status : undefined);
+              setTooltipDismissed(tapped && selected === status);
+              toggleStatus(status);
+            }} />
           <span className="quality-warranty-tooltip" role="tooltip"
             style={{ insetInlineStart: `clamp(0px, calc(${midpoint * 100}% - 5rem), calc(100% - 10rem))` }}>
             <strong>{label}</strong>
