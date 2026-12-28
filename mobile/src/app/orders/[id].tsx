@@ -21,6 +21,7 @@ import { useSession } from "../../session";
 import { WorkOrderCustomerPhoneEditor } from "../../workOrderCustomerPhoneEditor";
 import { WorkOrderCustomerNotifications } from "../../workOrderCustomerNotifications";
 import { WorkOrderRepairTimer } from "../../workOrderRepairTimer";
+import { WorkOrderProfit } from "../../workOrderProfit";
 import { Button, Card, Copy, Field, Heading, Kicker, Notice, Screen, StatusBadge, Title } from "../../ui";
 
 const photoLimit = 12;
@@ -165,6 +166,8 @@ export default function OrderDetails() {
         </Card>
         {session && data.order.id === id && <WorkOrderRepairTimer key={id}
           session={session} orderId={id} canOperate={canUpload} onStatusChange={updateTimerStatus} />}
+        {session && data.order.id === id && account.user.role === "owner" && <WorkOrderProfit
+          key={`profit:${id}:${data.order.status}`} session={session} orderId={id} />}
         {(partNotifications.length > 0 || partNotificationsError) && <Card>
           <Title small>{t("partsReady.readHistory")}</Title>
           {partNotificationsError && <Notice message={t("partsReady.historyError")} />}

@@ -1,7 +1,7 @@
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 
-import type { Appointment, AuthMessage, AuthUser, CustomerNotification, DashboardSummary, DeliverySuggestion, DeliverySuggestionInput, Estimate, HandoverDetails, ManualDepositPayload, PartNotificationStatus, PartReadyNotification, RegistrationPayload, RepairTimer, RepairTimerChange, Vehicle, VehicleHistory, WorkOrder, WorkOrderCustomerPhone, WorkOrderCustomerPhoneUpdate, WorkOrderHandover, WorkOrderPhoto } from "../../frontend/src/types";
+import type { Appointment, AuthMessage, AuthUser, CustomerNotification, DashboardSummary, DeliverySuggestion, DeliverySuggestionInput, Estimate, HandoverDetails, ManualDepositPayload, PartNotificationStatus, PartReadyNotification, RegistrationPayload, RepairTimer, RepairTimerChange, Vehicle, VehicleHistory, WorkOrder, WorkOrderCustomerPhone, WorkOrderCustomerPhoneUpdate, WorkOrderHandover, WorkOrderPhoto, WorkOrderProfit } from "../../frontend/src/types";
 
 export type { AuthUser, Vehicle, WorkOrder, WorkOrderPhoto };
 export type PhotoStage = WorkOrderPhoto["stage"];
@@ -185,6 +185,8 @@ export const api = {
   order: (session: string, orderId: string) => json<WorkOrder>(`/work-orders/${encodeURIComponent(orderId)}`, { session }),
   repairTimer: (session: string, orderId: string) =>
     json<RepairTimer>(`/work-orders/${encodeURIComponent(orderId)}/repair-timer`, { session }),
+  orderProfit: (session: string, orderId: string) =>
+    json<WorkOrderProfit>(`/work-orders/${encodeURIComponent(orderId)}/profit`, { session }),
   changeRepairTimer: (session: string, orderId: string, payload: RepairTimerChange) =>
     json<RepairTimer>(`/work-orders/${encodeURIComponent(orderId)}/repair-timer`, { session, method: "POST", json: payload }),
   workOrderCustomerPhone: (session: string, orderId: string) =>

@@ -45,7 +45,7 @@ def list_for_work_order(db: Session, work_order_id: UUID, owner_id: UUID) -> lis
     return [schemas.ReservedWorkOrderPart.model_validate(row) for row in rows]
 
 
-def requirements(items: Iterable[StockItem]) -> dict[UUID, Decimal]:
+def requirements(items: Iterable[StockItem | models.InvoiceLineItem]) -> dict[UUID, Decimal]:
     quantities: dict[UUID, Decimal] = {}
     for item in items:
         part_id = item.inventory_part_id

@@ -20,13 +20,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy import BigInteger, JSON, String, and_, case, delete, extract, func, literal, or_, select, text, true, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session, aliased, load_only, selectinload
+from sqlalchemy.orm import Session, aliased, joinedload, load_only, selectinload
 from sqlalchemy.sql import ColumnElement
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
 from app import access, customer_tracking, financial_pdf, handover_pdf, obd, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
-from app import delivery_suggestions, part_reminder_report, quality_report, repair_timer
+from app import delivery_suggestions, part_reminder_report, quality_report, repair_timer, work_order_profit
 from app.config import settings
 from app.csv_export import csv_cell
 from app.database import SessionLocal, get_db
@@ -875,10 +875,13 @@ def require_no_pending_extra(db: Session, invoice_id: uuid.UUID) -> None:
 
 
 def apply_invoice_stock(
-    db: Session, invoice: models.Invoice, items: list[schemas.InvoiceLineCreate], *, estimate_id: uuid.UUID | None = None,
+    db: Session, invoice: models.Invoice, items: list[models.InvoiceLineItem], *, estimate_id: uuid.UUID | None = None,
 ) -> int:
     part_requirements = stock_allocation.requirements(items)
     parts = stock_allocation.available_parts(db, invoice.owner_id, part_requirements, estimate_id=estimate_id)
+    costs = {part.id: part.purchase_price for part in parts if part.purchase_price > 0}
+    for item in items:
+        item.part_unit_cost = costs.get(item.inventory_part_id)
     for part in parts:
         delta, balance = inventory.apply_movement(part.stock_quantity, "invoice_sale", part_requirements[part.id])
         part.stock_quantity = balance
@@ -943,7 +946,7 @@ def build_invoice_record(
         ],
     )
     db.add(invoice)
-    return invoice, apply_invoice_stock(db, invoice, payload.line_items, estimate_id=estimate_id)
+    return invoice, apply_invoice_stock(db, invoice, invoice.line_items, estimate_id=estimate_id)
 
 
 def validate_estimate_payload(
@@ -2051,6 +2054,56 @@ def get_work_order(
 def get_repair_timer(work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db)) -> schemas.RepairTimerRead:
     order = get_work_order_or_404(work_order_id, request.state.owner_id, db)
     return repair_timer.read(order, datetime.now(timezone.utc))
+
+
+def profit_invoice(db: Session, work_order_id: uuid.UUID, owner_id: uuid.UUID) -> models.Invoice | None:
+    return db.execute(select(models.Invoice).options(joinedload(models.Invoice.line_items)).where(
+        models.Invoice.work_order_id == work_order_id, models.Invoice.owner_id == owner_id,
+    )).unique().scalar_one_or_none()
+
+
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/profit", response_model=schemas.WorkOrderProfitRead)
+def get_work_order_profit(
+    work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db),
+) -> schemas.WorkOrderProfitRead:
+    owner_id = request.state.owner_id
+    order = get_work_order_or_404(work_order_id, owner_id, db)
+    return work_order_profit.read(order, profit_invoice(db, order.id, owner_id), datetime.now(timezone.utc))
+
+
+@app.patch(f"{settings.api_prefix}/work-orders/{{work_order_id}}/costs", response_model=schemas.WorkOrderProfitRead)
+def update_work_order_costs(
+    work_order_id: uuid.UUID, payload: schemas.WorkOrderCostsUpdate, request: Request, db: Session = Depends(get_db),
+) -> schemas.WorkOrderProfitRead:
+    owner_id = request.state.owner_id
+    order = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    invoice = profit_invoice(db, order.id, owner_id)
+    rate_changed = "hourly_labor_cost" in payload.model_fields_set and payload.hourly_labor_cost != order.hourly_labor_cost
+    if rate_changed and payload.previous_hourly_labor_cost != order.hourly_labor_cost:
+        raise HTTPException(status_code=409, detail="Saatlik maliyet değişti. Güncel kaydı açıp tekrar deneyin")
+    if payload.part_costs and (invoice is None or invoice.status == "cancelled"):
+        raise HTTPException(status_code=409, detail="Parça maliyeti için geçerli fatura gerekiyor")
+    lines = {line.id: line for line in invoice.line_items if line.item_type == "part"} if invoice else {}
+    changed_lines = []
+    for item in payload.part_costs:
+        line = lines.get(item.line_id)
+        if line is None:
+            raise HTTPException(status_code=422, detail="Parça kalemi iş emrinin faturasına ait olmalı")
+        if line.part_unit_cost == item.unit_cost:
+            continue
+        if line.part_unit_cost != item.previous_unit_cost:
+            raise HTTPException(status_code=409, detail="Parçanın maliyeti değişti. Güncel kaydı açıp tekrar deneyin")
+        line.part_unit_cost = item.unit_cost
+        changed_lines.append(str(line.id))
+    if rate_changed:
+        order.hourly_labor_cost = payload.hourly_labor_cost
+    if rate_changed or changed_lines:
+        auth.add_audit_event(
+            db, owner_id, "work_order.costs_updated", entity_type="work_order", entity_id=order.id,
+            event_data={"hourly_rate_changed": rate_changed, "part_line_ids": changed_lines},
+        )
+        db.commit()
+    return work_order_profit.read(order, invoice, datetime.now(timezone.utc))
 
 
 @app.post(f"{settings.api_prefix}/work-orders/{{work_order_id}}/repair-timer", response_model=schemas.RepairTimerRead)
@@ -6980,10 +7033,11 @@ def decide_estimate_extra(
                 description=extra.description, quantity=extra.quantity, unit_price=extra.unit_price,
                 tax_rate=extra.tax_rate,
             )
-            apply_invoice_stock(db, invoice, [item])
-            invoice.line_items.append(models.InvoiceLineItem(
+            line = models.InvoiceLineItem(
                 **item.model_dump(), line_total=extra.line_total, discount_eligible=False,
-            ))
+            )
+            apply_invoice_stock(db, invoice, [line])
+            invoice.line_items.append(line)
             invoice.subtotal += extra.line_total
             invoice.tax_amount += extra.charged_amount - extra.line_total
             invoice.total_amount += extra.charged_amount

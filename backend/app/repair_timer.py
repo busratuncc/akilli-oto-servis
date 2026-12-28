@@ -8,22 +8,21 @@ _MILLISECOND = timedelta(milliseconds=1)
 
 
 def read(order: models.WorkOrder, now: datetime) -> schemas.RepairTimerRead:
-    elapsed = _elapsed_ms(order, now)
-    active_ms, waiting_ms = order.active_repair_ms, order.repair_wait_ms
     reason = order.repair_timer_wait_reason
-    if reason:
-        waiting_ms += elapsed
-    else:
-        active_ms += elapsed
+    waiting_ms = order.repair_wait_ms + (_elapsed_ms(order, now) if reason else 0)
     return schemas.RepairTimerRead(
         revision=order.repair_timer_revision,
         state=("waiting" if reason else "active") if order.repair_timer_since else "idle",
-        active_seconds=active_ms // 1000,
+        active_seconds=active_milliseconds(order, now) // 1000,
         waiting_seconds=waiting_ms // 1000,
         wait_reason=reason,
         work_order_status=order.status,
         can_change=order.delivered_at is None and order.status not in {"completed", "cancelled"},
     )
+
+
+def active_milliseconds(order: models.WorkOrder, now: datetime) -> int:
+    return order.active_repair_ms + (_elapsed_ms(order, now) if order.repair_timer_wait_reason is None else 0)
 
 
 def _elapsed_ms(order: models.WorkOrder, now: datetime) -> int:

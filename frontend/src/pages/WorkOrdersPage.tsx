@@ -22,6 +22,7 @@ import { RepeatFaultPanel, RepeatFaultPreview } from "../components/RepeatFaultP
 import { StatusBadge } from "../components/StatusBadge";
 import { parseDtcInput, WorkOrderComparison } from "../components/WorkOrderComparison";
 import { WorkOrderPhotos } from "../components/WorkOrderPhotos";
+import { WorkOrderProfit } from "../components/WorkOrderProfit";
 import { WorkOrderReviewPanel } from "../components/WorkOrderReviewPanel";
 import { WorkOrderReservedParts } from "../components/WorkOrderReservedParts";
 import { CreationPage, useCreationPage } from "../components/CreationPage";
@@ -450,6 +451,7 @@ export function WorkOrdersPage({
                 </div>
                 <WorkOrderReservedParts key={`reservations:${selectedOrder.id}:${selectedOrder.updated_at}`}
                   orderId={selectedOrder.id} canOpenStock={canOpenPage(role, "/inventory")} />
+                {role === "owner" && <WorkOrderProfit key={selectedOrder.id} orderId={selectedOrder.id} notify={notify} />}
                 <WorkOrderPartOrders key={`part-orders:${selectedOrder.id}:${role}`} orderId={selectedOrder.id}
                   canManage={intake} canCreate={intake && !selectedOrder.delivered_at && !["completed", "cancelled"].includes(selectedOrder.status)}
                   onReceipt={onChanged}

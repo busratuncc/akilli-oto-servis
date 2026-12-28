@@ -7,6 +7,8 @@ import type {
   Vehicle,
   VehicleHistory,
   WorkOrder,
+  WorkOrderCostsUpdate,
+  WorkOrderProfit,
   WorkOrderCustomerPhone,
   WorkOrderCustomerPhoneUpdate,
   CustomerNotification,
@@ -269,6 +271,10 @@ export const api = {
   listWorkOrders: () => request<WorkOrder[]>("/work-orders"),
   getWorkOrder: (id: string, signal?: AbortSignal) =>
     request<WorkOrder>(`/work-orders/${encodeURIComponent(id)}`, { signal }),
+  getWorkOrderProfit: (id: string, signal?: AbortSignal) =>
+    request<WorkOrderProfit>(`/work-orders/${encodeURIComponent(id)}/profit`, { signal, cache: "no-store" }),
+  updateWorkOrderCosts: (id: string, payload: WorkOrderCostsUpdate) =>
+    request<WorkOrderProfit>(`/work-orders/${encodeURIComponent(id)}/costs`, { method: "PATCH", body: JSON.stringify(payload) }),
   listWorkOrderReservedParts: (id: string, signal?: AbortSignal) =>
     request<ReservedWorkOrderPart[]>(`/work-orders/${id}/reserved-parts`, { signal }),
   listPartOrders: (id: string, signal?: AbortSignal) =>

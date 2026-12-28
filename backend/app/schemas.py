@@ -51,6 +51,41 @@ class RepairTimerRead(BaseModel):
     can_change: bool
 
 
+CostAmount = Annotated[Decimal, Field(ge=0, le=100_000_000, decimal_places=2)]
+
+
+class WorkOrderPartCostUpdate(BaseModel):
+    line_id: uuid.UUID
+    unit_cost: CostAmount
+    previous_unit_cost: CostAmount | None = None
+
+
+class WorkOrderCostsUpdate(BaseModel):
+    hourly_labor_cost: CostAmount | None = None
+    previous_hourly_labor_cost: CostAmount | None = None
+    part_costs: list[WorkOrderPartCostUpdate] = Field(default_factory=list, max_length=100)
+
+
+class WorkOrderPartCostRead(BaseModel):
+    line_id: uuid.UUID
+    description: str
+    quantity: Decimal
+    unit_cost: Decimal | None
+
+
+class WorkOrderProfitRead(BaseModel):
+    invoice_state: Literal["missing", "cancelled", "issued"]
+    currency: str
+    provisional: bool
+    invoice_net: Decimal | None
+    part_cost: Decimal | None
+    active_seconds: int | None
+    hourly_labor_cost: Decimal | None
+    labor_cost: Decimal | None
+    gross_profit: Decimal | None
+    parts: list[WorkOrderPartCostRead]
+
+
 AppointmentStatus = Literal[
     "scheduled",
     "confirmed",

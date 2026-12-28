@@ -63,6 +63,25 @@ export type RepairTimer = {
   can_change: boolean;
 };
 
+export type WorkOrderProfit = {
+  invoice_state: "missing" | "cancelled" | "issued";
+  currency: string;
+  provisional: boolean;
+  invoice_net: string | null;
+  part_cost: string | null;
+  active_seconds: number | null;
+  hourly_labor_cost: string | null;
+  labor_cost: string | null;
+  gross_profit: string | null;
+  parts: { line_id: string; description: string; quantity: string; unit_cost: string | null }[];
+};
+
+export type WorkOrderCostsUpdate = {
+  hourly_labor_cost?: string | null;
+  previous_hourly_labor_cost?: string | null;
+  part_costs: { line_id: string; unit_cost: string; previous_unit_cost: string | null }[];
+};
+
 export type WorkOrder = {
   id: string;
   vehicle_id: string;
