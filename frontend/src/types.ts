@@ -197,6 +197,7 @@ export type RepeatRepairQualitySummary = {
   measured_returns: number;
   reason_recorded_count: number;
   reason_missing_count: number;
+  warranty_counts: Record<WarrantyStatusFilter, number>;
 };
 
 export type RepeatRepairQualityPage = {

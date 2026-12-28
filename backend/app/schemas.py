@@ -854,6 +854,7 @@ class RepeatRepairQualitySummary(BaseModel):
     measured_returns: int
     reason_recorded_count: int
     reason_missing_count: int
+    warranty_counts: dict[WarrantyStatusFilter, int]
 
 
 class RepeatRepairQualityReviewer(BaseModel):

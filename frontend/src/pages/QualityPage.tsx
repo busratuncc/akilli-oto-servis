@@ -10,6 +10,7 @@ import type { RepeatRepairQualityFilters, RepeatRepairQualityPage, RepeatRepairQ
 import { formatDate, formatNumber, orderCode } from "../utils";
 
 const PAGE_SIZE = 25;
+const warrantyFilters = [...WARRANTY_STATUSES, "unrecorded"] as const;
 const EMPTY_FILTERS: RepeatRepairQualityFilters = {
   startDate: "", endDate: "", recordedStartDate: "", recordedEndDate: "",
   vehicleId: "", reason: "", reasonStatus: "", warrantyStatus: "", reviewerId: "",
@@ -63,7 +64,7 @@ function QualityFilters({ vehicles, reviewers, applied, draft, onDraftChange, on
       <label>{t("warranty.status")}<select value={warrantyStatus}
         onChange={(event) => onDraftChange({ ...draft, warrantyStatus: event.target.value as RepeatRepairQualityFilters["warrantyStatus"] })}>
         <option value="">{t("quality.allWarrantyStatuses")}</option>
-        {[...WARRANTY_STATUSES, "unrecorded"].map((status) =>
+        {warrantyFilters.map((status) =>
           <option key={status} value={status}>{t(`warranty.status.${status}`)}</option>)}
       </select></label>
       <label>{t("quality.reviewer")}<select value={reviewerId} disabled={!reviewers}
@@ -204,6 +205,19 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
   </section>;
 }
 
+function WarrantyCounts({ counts }: { counts: RepeatRepairQualitySummary["warranty_counts"] }) {
+  const { language, t } = useI18n();
+  return <section className="panel quality-warranty-counts" aria-labelledby="quality-warranty-counts">
+    <h3 id="quality-warranty-counts">{t("quality.warrantyCounts")}</h3>
+    <dl>
+      {warrantyFilters.map((status) => <div key={status}>
+        <dt>{t(`warranty.status.${status}`)}</dt>
+        <dd>{formatNumber(counts[status], language)}</dd>
+      </div>)}
+    </dl>
+  </section>;
+}
+
 function RepairRecord({ row, canManage, onRefresh, onWarrantySaved }: {
   row: RepeatRepairQualityRow;
   canManage: boolean;
@@ -324,6 +338,7 @@ export default function QualityPage({ vehicles, role }: { vehicles: Vehicle[]; r
           setOffset(0);
         }
       }} />}
+    {result?.summary.warranty_counts && <WarrantyCounts counts={result.summary.warranty_counts} />}
     {result &&
       <div className="quality-export">
         <PdfDownloadButton key={JSON.stringify(filters)} pdfPath={(locale) => api.repeatRepairQualityPdfPath(filters, locale)} />
@@ -336,10 +351,8 @@ export default function QualityPage({ vehicles, role }: { vehicles: Vehicle[]; r
         : result.rows.length ? <ul className="quality-records">{result.rows.map((row) =>
           <RepairRecord key={row.work_order_id} row={row} canManage={role !== "mechanic"} onRefresh={refresh}
             onWarrantySaved={() => {
-              if (filters.warrantyStatus) {
-                setOffset(0);
-                refresh();
-              }
+              if (filters.warrantyStatus) setOffset(0);
+              refresh();
             }} />)}</ul>
           : <div className="panel empty-state"><ShieldCheck size={26} aria-hidden="true" />
             <p>{t(hasFilters ? "quality.noFilterMatches" : "quality.empty")}</p></div>}

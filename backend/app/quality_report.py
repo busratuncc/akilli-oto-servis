@@ -31,6 +31,7 @@ LABELS = {
     "warranty_status": ("Garanti durumu", "Warranty status"),
     "warranty_filter": ("Garanti durumu filtresi", "Warranty status filter"),
     "warranty_reason": ("Garanti kararı gerekçesi", "Reason for the warranty decision"),
+    "warranty_counts": ("Garanti durumuna göre iş sayısı", "Work orders by warranty status"),
     "recorded_count": ("Nedeni kaydedilen işler", "Jobs with a recorded cause"),
     "missing_count": ("Nedeni kaydedilmeyen işler", "Jobs without a recorded cause"),
     "recorded_rate": ("Nedeni kaydedilen iş oranı (%)", "Jobs with a recorded cause (%)"),
@@ -173,6 +174,10 @@ def _summary_rows(data: schemas.RepeatRepairQualityPage, language: schemas.Langu
     return rows
 
 
+def _warranty_summary_rows(data: schemas.RepeatRepairQualityPage, language: schemas.Language) -> list[tuple[str, int]]:
+    return [(_warranty_label(status, language), data.summary.warranty_counts[status]) for status in WARRANTY_LABELS]
+
+
 def _reason_distribution(data: schemas.RepeatRepairQualityPage, language: schemas.Language, width: float) -> Drawing:
     chart = Drawing(width, 27)
     chart.add(Rect(0, 17, width, 8, fillColor=BORDER, strokeColor=None))
@@ -231,6 +236,8 @@ def render_csv(
     writer.writerow([])
     for name, value in [
         *_summary_rows(data, language, for_pdf=False),
+        (label("warranty_counts", language), ""),
+        *_warranty_summary_rows(data, language),
         *_filter_rows(dates, selected_vehicle, language, reason, selected_reviewer,
                       recorded_dates=recorded_dates, reason_status=reason_status, warranty_status=warranty_status),
     ]:
@@ -266,19 +273,27 @@ def render_pdf(
     story.extend(paragraph(f"{name} · {value}", meta) for name, value in
                  _filter_rows(dates, selected_vehicle, language, reason, selected_reviewer,
                               recorded_dates=recorded_dates, reason_status=reason_status, warranty_status=warranty_status))
-    stats = [
-        [paragraph(name, meta), paragraph(str(value), stat_unavailable if value == label("not_measured", language) else stat_value)]
-        for name, value in _summary_rows(data, language, for_pdf=True)
-    ]
-    cards = Table(list(zip(*stats)), colWidths=[width / len(stats)] * len(stats), hAlign="LEFT")
-    cards.setStyle(TableStyle([
+    card_style = TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), PALE),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LINEBELOW", (0, -1), (-1, -1), 0.4, BORDER),
         ("TOPPADDING", (0, 0), (-1, 0), 8),
         ("BOTTOMPADDING", (0, -1), (-1, -1), 8),
-    ]))
-    story.extend([Spacer(1, 6), cards, Spacer(1, 9), _reason_distribution(data, language, width), Spacer(1, 11)])
+    ])
+
+    def stat_cards(rows):
+        stats = [
+            [paragraph(name, meta), paragraph(str(value), stat_unavailable if value == label("not_measured", language) else stat_value)]
+            for name, value in rows
+        ]
+        return Table(list(zip(*stats)), colWidths=[width / len(stats)] * len(stats), hAlign="LEFT", style=card_style)
+
+    story.extend([
+        Spacer(1, 6), stat_cards(_summary_rows(data, language, for_pdf=True)),
+        Spacer(1, 9), _reason_distribution(data, language, width), Spacer(1, 8),
+        paragraph(label("warranty_counts", language), caption),
+        stat_cards(_warranty_summary_rows(data, language)), Spacer(1, 11),
+    ])
 
     if data.rows:
         rows = [[paragraph(label(key, language), header) for key in PDF_HEADERS]]

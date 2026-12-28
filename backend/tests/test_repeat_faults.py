@@ -12,6 +12,8 @@ from test_financial_pdf import pdf_pages
 from test_team_and_photos import checked, create_invite
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
 
+NO_WARRANTY_DECISIONS = {"covered": 0, "partial": 0, "not_covered": 0, "under_review": 0, "unrecorded": 0}
+
 
 def set_times(order, created, completed=None):
     with main.SessionLocal.begin() as db:
@@ -198,6 +200,7 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
     no_returns = {
         "vehicle_count": 0, "average_days_to_return": None, "measured_returns": 0,
         "reason_recorded_count": 0, "reason_missing_count": 0,
+        "warranty_counts": NO_WARRANTY_DECISIONS,
     }
     assert checked(outsider.get(endpoint)) == {"rows": [], "has_more": False, "summary": no_returns}
     assert owner.get(endpoint, params={"limit": 0}).status_code == 422
@@ -208,6 +211,7 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
     assert data["summary"] == {
         "vehicle_count": 1, "average_days_to_return": 0.5, "measured_returns": 2,
         "reason_recorded_count": 2, "reason_missing_count": 1,
+        "warranty_counts": {**NO_WARRANTY_DECISIONS, "unrecorded": 3},
     }
     assert [row["work_order_id"] for row in (first, second, third)] == [legacy_return["id"], same_day["id"], linked["id"]]
     assert all(row["work_order_id"] not in {cancelled["id"], separate["id"]} for row in (first, second, third))
@@ -249,6 +253,7 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
         assert filtered["summary"] == {
             "vehicle_count": 1, "average_days_to_return": average, "measured_returns": 1,
             "reason_recorded_count": 2, "reason_missing_count": 1,
+            "warranty_counts": {**NO_WARRANTY_DECISIONS, "unrecorded": len(expected_rows)},
         }
         assert checked(outsider.get(endpoint, params=filters))["summary"] == no_returns
 
@@ -330,6 +335,7 @@ def test_quality_filters_by_istanbul_return_date_and_vehicle_before_aggregating(
     assert selected["summary"] == {
         "vehicle_count": 2, "average_days_to_return": 4, "measured_returns": 3,
         "reason_recorded_count": 0, "reason_missing_count": 3,
+        "warranty_counts": {**NO_WARRANTY_DECISIONS, "unrecorded": 3},
     }
     paged = checked(owner.get(path, params={**date_filters, "limit": 1}))
     assert paged["rows"] == [selected["rows"][0]] and paged["has_more"]
@@ -340,6 +346,7 @@ def test_quality_filters_by_istanbul_return_date_and_vehicle_before_aggregating(
     assert archived["summary"] == {
         "vehicle_count": 1, "average_days_to_return": 3, "measured_returns": 2,
         "reason_recorded_count": 0, "reason_missing_count": 2,
+        "warranty_counts": {**NO_WARRANTY_DECISIONS, "unrecorded": 2},
     }
     from_only = checked(owner.get(path, params={"start_date": date_filters["start_date"]}))
     assert [row["work_order_id"] for row in from_only["rows"]] == [after, closing, across, opening]
@@ -352,6 +359,7 @@ def test_quality_filters_by_istanbul_return_date_and_vehicle_before_aggregating(
         "summary": {
             "vehicle_count": 0, "average_days_to_return": None, "measured_returns": 0,
             "reason_recorded_count": 0, "reason_missing_count": 0,
+            "warranty_counts": NO_WARRANTY_DECISIONS,
         },
     }
 
@@ -389,6 +397,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     assert listing["summary"] == {
         "vehicle_count": 1, "average_days_to_return": 3.5, "measured_returns": 2,
         "reason_recorded_count": 3, "reason_missing_count": 0,
+        "warranty_counts": {**NO_WARRANTY_DECISIONS, "unrecorded": 3},
     }
 
     saved_csv = owner.get(f"{base}/export.csv", params=filters)
@@ -411,6 +420,9 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
         "Geri dönen araç sayısı": "1", "Ortalama dönüş süresi (gün)": "3.5", "Süresi hesaplanan dönüşler": "2",
         "Nedeni kaydedilen işler": "3", "Nedeni kaydedilmeyen işler": "0",
         "Nedeni kaydedilen iş oranı (%)": "100.0", "Nedeni kaydedilmeyen iş oranı (%)": "0.0",
+        "Garanti durumuna göre iş sayısı": "",
+        "Garanti kapsamında": "0", "Kısmen garanti kapsamında": "0", "Garanti dışında": "0",
+        "İnceleme gerekiyor": "0", "Karar kaydedilmemiş": "3",
         "Dönüş başlangıç tarihi": "11.10.2026", "Dönüş bitiş tarihi": "11.10.2026", "Seçilen araç": "QA-EXPORT · Test Car",
     }
 
@@ -466,6 +478,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     assert reason_page["summary"] == {
         "vehicle_count": 1, "average_days_to_return": 0, "measured_returns": 1,
         "reason_recorded_count": 1, "reason_missing_count": 0,
+        "warranty_counts": {**NO_WARRANTY_DECISIONS, "unrecorded": 1},
     }
     reason_csv = owner.get(f"{base}/export.csv", params=reason_filters)
     reason_rows = list(csv.reader(StringIO(reason_csv.content.decode("utf-8-sig"))))
@@ -539,6 +552,7 @@ def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads
     assert on_return_date["summary"] == {
         "vehicle_count": 1, "average_days_to_return": 5, "measured_returns": 1,
         "reason_recorded_count": 4, "reason_missing_count": 1,
+        "warranty_counts": {**NO_WARRANTY_DECISIONS, "unrecorded": 1},
     }
 
     filters = {**recorded_dates, **return_dates, "limit": 1}
@@ -549,6 +563,7 @@ def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads
     assert listing["summary"] == {
         "vehicle_count": 1, "average_days_to_return": 3, "measured_returns": 2,
         "reason_recorded_count": 2, "reason_missing_count": 0,
+        "warranty_counts": {**NO_WARRANTY_DECISIONS, "unrecorded": 2},
     }
 
     csv_response = owner.get(f"{path}/export.csv", params=filters)
@@ -658,6 +673,7 @@ def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(cl
     assert filtered["summary"] == {
         "vehicle_count": 1, "average_days_to_return": 6, "measured_returns": 1,
         "reason_recorded_count": 1, "reason_missing_count": 0,
+        "warranty_counts": {**NO_WARRANTY_DECISIONS, "unrecorded": 1},
     }
     assert [row["work_order_id"] for row in checked(owner.get(base, params={"reviewer_id": owner_id}))["rows"]] == [owner_visit]
     assert checked(owner.get(base, params={"reviewer_id": mechanic_id, "end_date": "2026-10-14"}))["rows"] == []
