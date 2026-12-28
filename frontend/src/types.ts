@@ -48,6 +48,21 @@ export type WorkOrderStatus =
   | "completed"
   | "cancelled";
 
+export type RepairWaitReason = "parts" | "customer_approval" | "other_job" | "other";
+export type RepairTimerChange = {
+  revision: number;
+} & ({ action: "pause"; reason: RepairWaitReason } | { action: "start" | "resume" | "finish" });
+
+export type RepairTimer = {
+  revision: number;
+  state: "idle" | "active" | "waiting";
+  active_seconds: number;
+  waiting_seconds: number;
+  wait_reason: RepairWaitReason | null;
+  work_order_status: WorkOrderStatus;
+  can_change: boolean;
+};
+
 export type WorkOrder = {
   id: string;
   vehicle_id: string;
@@ -183,6 +198,7 @@ export type WorkshopQueueItem = {
   initial_delivery_time: string | null;
   completed_at: string | null;
   repair_vs_initial_seconds: number | null;
+  repair_timer?: RepairTimer | null;
   repair_vs_current_seconds: number | null;
   handover_vs_current_seconds: number | null;
   delivery_delay_reason?: string | null;

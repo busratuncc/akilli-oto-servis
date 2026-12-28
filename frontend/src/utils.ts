@@ -47,6 +47,13 @@ export function formatCurrency(value: number | string, language: "tr" | "en" = "
   }).format(Number(value));
 }
 
+export function formatRepairDuration(seconds: number, language: "tr" | "en") {
+  const hours = formatNumber(Math.floor(seconds / 3600), language);
+  const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, "0");
+  const remainder = String(seconds % 60).padStart(2, "0");
+  return `${hours}:${minutes}:${remainder}`;
+}
+
 export function formatDateOnly(value: string, language: "tr" | "en" = "tr") {
   return new Intl.DateTimeFormat(language === "tr" ? "tr-TR" : "en-GB", {
     dateStyle: "medium",

@@ -25,6 +25,32 @@ WorkOrderStatus = Literal[
     "completed",
     "cancelled",
 ]
+RepairWaitReason = Literal["parts", "customer_approval", "other_job", "other"]
+RepairTimerAction = Literal["start", "pause", "resume", "finish"]
+
+
+class RepairTimerChange(BaseModel):
+    action: RepairTimerAction
+    revision: int = Field(ge=0)
+    reason: RepairWaitReason | None = None
+
+    @model_validator(mode="after")
+    def validate_reason(self):
+        if (self.action == "pause") != (self.reason is not None):
+            raise ValueError("Duraklatırken bir bekleme nedeni seçin")
+        return self
+
+
+class RepairTimerRead(BaseModel):
+    revision: int
+    state: Literal["idle", "active", "waiting"]
+    active_seconds: int
+    waiting_seconds: int
+    wait_reason: RepairWaitReason | None
+    work_order_status: WorkOrderStatus
+    can_change: bool
+
+
 AppointmentStatus = Literal[
     "scheduled",
     "confirmed",
@@ -640,6 +666,7 @@ class WorkshopQueueItem(BaseModel):
     handover_vs_current_seconds: int | None = None
     delivery_delay_reason: str | None = None
     repair_delay_reason: str | None = None
+    repair_timer: RepairTimerRead | None = None
     delivery_state: DeliveryState
     customer_notification_state: Literal["pending", "notified", "renotify"] | None = None
     customer_notified_at: UtcTimestamp | None = None

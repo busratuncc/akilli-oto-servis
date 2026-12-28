@@ -26,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
 from app import access, customer_tracking, financial_pdf, handover_pdf, obd, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
-from app import delivery_suggestions, part_reminder_report, quality_report
+from app import delivery_suggestions, part_reminder_report, quality_report, repair_timer
 from app.config import settings
 from app.csv_export import csv_cell
 from app.database import SessionLocal, get_db
@@ -555,6 +555,15 @@ def require_repair_clearance(record: models.Estimate | None) -> None:
         raise HTTPException(status_code=409, detail="İşleme başlamak için müşteri teklifi onaylamalı")
     if deposit_state(record) not in {"not_required", "paid"}:
         raise HTTPException(status_code=409, detail="Kapora ödenmeden onarım veya usta ataması yapılamaz")
+
+
+def require_no_open_part_orders(db: Session, work_order_id: uuid.UUID) -> None:
+    if db.scalar(select(
+        select(models.PartOrder.id).where(
+            models.PartOrder.work_order_id == work_order_id, models.PartOrder.status == "ordered",
+        ).exists()
+    )):
+        raise HTTPException(status_code=409, detail="İş emri tamamlanmadan önce açık parça siparişlerini sonuçlandırın")
 
 
 def check_repair_appointment(
@@ -1930,7 +1939,8 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
         .options(
             load_only(order.id, order.status, order.expected_delivery_on, order.expected_delivery_time, order.delivery_delay_reason,
                       order.initial_delivery_on, order.initial_delivery_time, order.completed_at, order.repair_delay_reason,
-                      order.delivery_plan_revision, order.delivered_at, order.delivered_by_name),
+                      order.repair_timer_revision, order.repair_timer_since, order.repair_timer_wait_reason,
+                      order.active_repair_ms, order.repair_wait_ms, order.delivery_plan_revision, order.delivered_at, order.delivered_by_name),
             selectinload(invoice.payments),
         )
         .where(vehicle.owner_id == owner_id, order.status != "cancelled")
@@ -1982,6 +1992,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
             handover_vs_current_seconds=scheduling.delivery_plan_variance(job.delivered_at, job.expected_delivery_on, job.expected_delivery_time),
             delivery_delay_reason=job.delivery_delay_reason,
             repair_delay_reason=job.repair_delay_reason,
+            repair_timer=repair_timer.read(job, local_now) if job.repair_timer_revision else None,
             delivery_state=delivery_state,
             customer_notification_state=notification_state,
             customer_notified_at=notified_at if notification_state else None,
@@ -2034,6 +2045,43 @@ def get_work_order(
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
     return get_work_order_or_404(work_order_id, request.state.owner_id, db)
+
+
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/repair-timer", response_model=schemas.RepairTimerRead)
+def get_repair_timer(work_order_id: uuid.UUID, request: Request, db: Session = Depends(get_db)) -> schemas.RepairTimerRead:
+    order = get_work_order_or_404(work_order_id, request.state.owner_id, db)
+    return repair_timer.read(order, datetime.now(timezone.utc))
+
+
+@app.post(f"{settings.api_prefix}/work-orders/{{work_order_id}}/repair-timer", response_model=schemas.RepairTimerRead)
+def change_repair_timer(
+    work_order_id: uuid.UUID, payload: schemas.RepairTimerChange, request: Request, db: Session = Depends(get_db),
+) -> schemas.RepairTimerRead:
+    order = get_work_order_or_404(work_order_id, request.state.owner_id, db, lock_for_update=True)
+    now = datetime.now(timezone.utc)
+    timer = repair_timer.read(order, now)
+    allowed = {
+        "idle": {"start"},
+        "active": {"pause", "finish"},
+        "waiting": {"resume", "finish"},
+    }
+    if payload.revision != timer.revision:
+        raise HTTPException(status_code=409, detail="Süre takibi değişti. Güncel durumu kontrol edip tekrar deneyin")
+    if not timer.can_change or payload.action not in allowed[timer.state]:
+        raise HTTPException(status_code=409, detail="Onarımın mevcut durumunda bu işlem yapılamaz")
+    if payload.action != "pause":
+        require_repair_clearance(work_order_estimate(order.id, db))
+    if payload.action == "finish":
+        require_no_open_part_orders(db, order.id)
+        order.status = "completed"
+        order.completed_at = now
+    elif payload.action == "pause" and payload.reason == "parts":
+        order.status = "waiting_parts"
+    elif payload.action in {"start", "resume"}:
+        order.status = "repairing"
+    repair_timer.move(db, order, now, payload.action, payload.reason)
+    db.commit()
+    return repair_timer.read(order, now)
 
 
 def part_order_read(order: models.PartOrder, part: models.InventoryPart) -> schemas.PartOrderRead:
@@ -3499,12 +3547,8 @@ def update_work_order(
     if update_data.get("approved_by_mechanic", "not-set") is None:
         raise HTTPException(status_code=422, detail="Usta onayı boş bırakılamaz")
     new_status = update_data.get("status", work_order.status)
-    if new_status == "completed" and new_status != work_order.status and db.scalar(select(
-        select(models.PartOrder.id).where(
-            models.PartOrder.work_order_id == work_order.id, models.PartOrder.status == "ordered",
-        ).exists()
-    )):
-        raise HTTPException(status_code=409, detail="İş emri tamamlanmadan önce açık parça siparişlerini sonuçlandırın")
+    if new_status == "completed" and new_status != work_order.status:
+        require_no_open_part_orders(db, work_order.id)
     if (request.state.role == "advisor" and work_order.status in {"repairing", "waiting_parts", "completed"}
             and new_status not in {work_order.status, "cancelled"}):
         raise HTTPException(status_code=403, detail="Devam eden onarımın durumunu yalnızca usta değiştirebilir")
@@ -3538,11 +3582,15 @@ def update_work_order(
     for field, value in update_data.items():
         setattr(work_order, field, value)
 
-    if work_order.status == "completed" and previous_status != "completed":
-        work_order.completed_at = datetime.now(timezone.utc)
-    elif work_order.status != "completed" and previous_status == "completed":
-        work_order.completed_at = None
-        work_order.repair_delay_reason = None
+    if work_order.status != previous_status:
+        changed_at = datetime.now(timezone.utc)
+        if work_order.repair_timer_since and work_order.status != "repairing":
+            repair_timer.move(db, work_order, changed_at, "finish" if work_order.status == "completed" else "stop")
+        if work_order.status == "completed":
+            work_order.completed_at = changed_at
+        elif previous_status == "completed":
+            work_order.completed_at = None
+            work_order.repair_delay_reason = None
 
     if payload.dtc_codes is not None:
         work_order.dtc_codes = [
@@ -7014,6 +7062,8 @@ def cancel_and_refund_deposit(
         invoice.status = "cancelled"
     record.status = "cancelled"
     stock_allocation.release(db, [record.id])
+    if record.work_order.repair_timer_since:
+        repair_timer.move(db, record.work_order, datetime.now(timezone.utc), "stop")
     record.work_order.status = "cancelled"
     record.work_order.completed_at = None
     record.work_order.repair_delay_reason = None

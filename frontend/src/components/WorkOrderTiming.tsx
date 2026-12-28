@@ -3,7 +3,7 @@ import { type FormEvent, useState } from "react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type { Notify, WorkshopQueueItem } from "../types";
-import { formatDate, formatDateOnly, formatNumber } from "../utils";
+import { formatDate, formatDateOnly, formatNumber, formatRepairDuration } from "../utils";
 
 function PlannedTime({ date, time, label }: { date: string | null; time: string | null; label: string }) {
   const { language, t } = useI18n();
@@ -42,6 +42,7 @@ export function WorkOrderTiming({ order, onChanged, notify }: {
   const completedAt = order.completed_at;
   const initialDifference = order.repair_vs_initial_seconds;
   const currentDifference = order.repair_vs_current_seconds;
+  const timer = order.repair_timer;
   const showReason = (initialDifference ?? 0) > 0 || (currentDifference ?? 0) > 0 || Boolean(order.repair_delay_reason);
 
   async function saveReason(event: FormEvent<HTMLFormElement>) {
@@ -67,6 +68,20 @@ export function WorkOrderTiming({ order, onChanged, notify }: {
 
   return <section className="queue-timing" aria-label={t("queue.timing.title")}>
     <h4>{t("queue.timing.title")}</h4>
+    {timer && <dl className="queue-timing-grid" aria-label={t("repairTimer.title")}>
+      <div>
+        <dt>{t("repairTimer.active")}</dt>
+        <dd>{formatRepairDuration(timer.active_seconds, language)}</dd>
+      </div>
+      <div>
+        <dt>{t("repairTimer.waiting")}</dt>
+        <dd>{formatRepairDuration(timer.waiting_seconds, language)}</dd>
+      </div>
+      {timer.state !== "idle" && <div>
+        <dt>{t(`repairTimer.state.${timer.state}`)}</dt>
+        {timer.wait_reason && <dd>{t(`repairTimer.reason.${timer.wait_reason}`)}</dd>}
+      </div>}
+    </dl>}
     <dl className="queue-timing-grid">
       <PlannedTime date={order.initial_delivery_on} time={order.initial_delivery_time} label={t("queue.timing.initialPlan")} />
       <PlannedTime date={order.expected_delivery_on} time={order.expected_delivery_time} label={t("queue.timing.currentPlan")} />

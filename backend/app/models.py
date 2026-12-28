@@ -3,7 +3,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, Text, Time, UniqueConstraint, false, func, select, text, true
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, Numeric, String, Text, Time, UniqueConstraint, false, func, select, text, true
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
@@ -87,6 +87,11 @@ class WorkOrder(Base):
     delivery_plan_revision: Mapped[int] = mapped_column(Integer, server_default="0")
     delivery_delay_reason: Mapped[str | None] = mapped_column(String(600))
     repair_delay_reason: Mapped[str | None] = mapped_column(String(600))
+    repair_timer_revision: Mapped[int] = mapped_column(Integer, server_default="0")
+    repair_timer_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    repair_timer_wait_reason: Mapped[str | None] = mapped_column(String(32))
+    active_repair_ms: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    repair_wait_ms: Mapped[int] = mapped_column(BigInteger, server_default="0")
     customer_update_note: Mapped[str | None] = mapped_column(String(600))
     customer_show_delivery_date: Mapped[bool] = mapped_column(Boolean, server_default=true())
     customer_show_delivery_time: Mapped[bool] = mapped_column(Boolean, server_default=false())

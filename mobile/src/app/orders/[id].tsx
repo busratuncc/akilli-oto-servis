@@ -20,6 +20,7 @@ import { OrderPhotoComparison } from "../../orderPhotoComparison";
 import { useSession } from "../../session";
 import { WorkOrderCustomerPhoneEditor } from "../../workOrderCustomerPhoneEditor";
 import { WorkOrderCustomerNotifications } from "../../workOrderCustomerNotifications";
+import { WorkOrderRepairTimer } from "../../workOrderRepairTimer";
 import { Button, Card, Copy, Field, Heading, Kicker, Notice, Screen, StatusBadge, Title } from "../../ui";
 
 const photoLimit = 12;
@@ -40,6 +41,10 @@ export default function OrderDetails() {
   const retry = useRef<(() => void) | null>(null);
   const running = useRef(false);
   const session = account?.session;
+  const updateTimerStatus = useCallback((status: WorkOrder["status"]) => {
+    setData((current) => current && current.order.id === id && current.order.status !== status
+      ? { ...current, order: { ...current.order, status } } : current);
+  }, [id]);
 
   useFocusEffect(useCallback(() => {
     if (!id || !session) return;
@@ -158,6 +163,8 @@ export default function OrderDetails() {
             <Button label={t("handover.open")} secondary
               onPress={() => router.push({ pathname: "/vehicle-handover", params: { orderId: data.order.id } })} />}
         </Card>
+        {session && data.order.id === id && <WorkOrderRepairTimer key={id}
+          session={session} orderId={id} canOperate={canUpload} onStatusChange={updateTimerStatus} />}
         {(partNotifications.length > 0 || partNotificationsError) && <Card>
           <Title small>{t("partsReady.readHistory")}</Title>
           {partNotificationsError && <Notice message={t("partsReady.historyError")} />}
