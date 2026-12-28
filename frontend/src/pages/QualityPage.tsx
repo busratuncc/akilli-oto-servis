@@ -211,8 +211,12 @@ function WarrantyCounts({ counts, selected, onSelect }: {
   onSelect: (status: RepeatRepairQualityFilters["warrantyStatus"]) => void;
 }) {
   const { language, t } = useI18n();
+  const totalJobs = counts && Object.values(counts).reduce((total, count) => total + count, 0);
+  const percentFormat = new Intl.NumberFormat(language === "tr" ? "tr-TR" : "en-GB", {
+    style: "percent", maximumFractionDigits: 1,
+  });
   const cards = [
-    { status: "" as const, label: t("quality.allJobs"), count: counts && Object.values(counts).reduce((total, count) => total + count, 0) },
+    { status: "" as const, label: t("quality.allJobs"), count: totalJobs },
     ...warrantyFilters.map((status) => ({ status, label: t(`warranty.status.${status}`), count: counts?.[status] })),
   ];
   return <section className="panel quality-warranty-counts" aria-labelledby="quality-warranty-counts" aria-busy={counts === undefined}>
@@ -221,7 +225,10 @@ function WarrantyCounts({ counts, selected, onSelect }: {
       {cards.map(({ status, label, count }) => <button key={status} type="button" className="quality-warranty-card quality-summary-filter"
         aria-pressed={selected === status} onClick={() => onSelect(selected === status ? "" : status)}>
         <span>{label}</span>
-        <strong>{count === undefined ? "—" : formatNumber(count, language)}</strong>
+        <span className="quality-summary-filter-value">
+          <strong>{count === undefined ? "—" : formatNumber(count, language)}</strong>
+          {status && count !== undefined && <small>{percentFormat.format(totalJobs ? count / totalJobs : 0)}</small>}
+        </span>
       </button>)}
     </div>
   </section>;

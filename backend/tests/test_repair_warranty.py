@@ -146,6 +146,10 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
     overall_rows = list(csv.reader(StringIO(overall_csv.content.decode("utf-8-sig"))))
     overall_summary = {row[0]: row[1] for row in overall_rows[overall_rows.index([]) + 1:]}
     assert {label: overall_summary[label] for label in labels.values()} == dict.fromkeys(labels.values(), "1")
+    assert [overall_summary[f"{label} (%)"] for label in labels.values()] == ["20.0"] * len(labels)
+    overall_document = owner.get(f"{path}/export.pdf", params=filters)
+    overall_text = " ".join(" ".join(pdf_pages(overall_document, "kalite-takibi-kaydedildi")).split())
+    assert f"Garanti durumuna göre iş sayısı {' '.join(labels.values())} {' '.join(['1 · %20'] * len(labels))}" in overall_text
     for status, label in labels.items():
         params = {**filters, "warranty_status": status}
         listing = checked(owner.get(path, params=params))
@@ -167,11 +171,14 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
         assert summary["Toplam iş sayısı"] == "1"
         assert summary["Garanti durumu filtresi"] == label
         assert {name: summary[name] for name in labels.values()} == {labels[key]: str(count) for key, count in counts.items()}
+        assert [summary[f"{name} (%)"] for name in labels.values()] == [
+            "100.0" if count else "0.0" for count in counts.values()
+        ]
 
         document = owner.get(f"{path}/export.pdf", params=params)
         text = " ".join(" ".join(pdf_pages(document, "kalite-takibi-kaydedildi")).split())
         assert f"Garanti durumu filtresi · {label}" in text
-        count_row = " ".join(str(count) for count in counts.values())
+        count_row = " ".join(f"{count} · %{100 if count else 0}" for count in counts.values())
         assert f"Garanti durumuna göre iş sayısı {' '.join(labels.values())} {count_row}" in text
         assert "Garanti kararı gerekçesi" in text
         assert code in text

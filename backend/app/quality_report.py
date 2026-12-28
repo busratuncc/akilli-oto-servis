@@ -146,6 +146,17 @@ def _filter_rows(
     return rows
 
 
+def _percentage(count: int, total: int) -> Decimal:
+    return (Decimal(100 * count) / total if total else Decimal(0)).quantize(
+        Decimal("0.1"), rounding=ROUND_HALF_UP,
+    )
+
+
+def _format_percentage(rate: Decimal, language: schemas.Language) -> str:
+    value = number(rate, language, money=False)
+    return f"%{value}" if language == "tr" else f"{value}%"
+
+
 def _summary_rows(data: schemas.RepeatRepairQualityPage, language: schemas.Language, *, for_pdf: bool):
     summary = data.summary
     total_jobs = len(data.rows)
@@ -162,20 +173,27 @@ def _summary_rows(data: schemas.RepeatRepairQualityPage, language: schemas.Langu
         ("recorded_count", "recorded_rate", summary.reason_recorded_count),
         ("missing_count", "missing_rate", summary.reason_missing_count),
     ):
-        rate = (Decimal(100 * count) / total_jobs if total_jobs else Decimal(0)).quantize(
-            Decimal("0.1"), rounding=ROUND_HALF_UP,
-        )
+        rate = _percentage(count, total_jobs)
         if for_pdf:
-            value = number(rate, language, money=False)
-            formatted_rate = f"%{value}" if language == "tr" else f"{value}%"
-            rows.append((label(count_label, language), f"{count} · {formatted_rate}"))
+            rows.append((label(count_label, language), f"{count} · {_format_percentage(rate, language)}"))
         else:
             rows.extend(((label(count_label, language), count), (label(rate_label, language), rate)))
     return rows
 
 
-def _warranty_summary_rows(data: schemas.RepeatRepairQualityPage, language: schemas.Language) -> list[tuple[str, int]]:
-    return [(_warranty_label(status, language), data.summary.warranty_counts[status]) for status in WARRANTY_LABELS]
+def _warranty_summary_rows(
+    data: schemas.RepeatRepairQualityPage, language: schemas.Language, *, for_pdf: bool,
+) -> list[tuple[str, int | Decimal | str]]:
+    rows: list[tuple[str, int | Decimal | str]] = []
+    for status in WARRANTY_LABELS:
+        name = _warranty_label(status, language)
+        count = data.summary.warranty_counts[status]
+        rate = _percentage(count, len(data.rows))
+        if for_pdf:
+            rows.append((name, f"{count} · {_format_percentage(rate, language)}"))
+        else:
+            rows.extend(((name, count), (f"{name} (%)", rate)))
+    return rows
 
 
 def _reason_distribution(data: schemas.RepeatRepairQualityPage, language: schemas.Language, width: float) -> Drawing:
@@ -237,7 +255,7 @@ def render_csv(
     for name, value in [
         *_summary_rows(data, language, for_pdf=False),
         (label("warranty_counts", language), ""),
-        *_warranty_summary_rows(data, language),
+        *_warranty_summary_rows(data, language, for_pdf=False),
         *_filter_rows(dates, selected_vehicle, language, reason, selected_reviewer,
                       recorded_dates=recorded_dates, reason_status=reason_status, warranty_status=warranty_status),
     ]:
@@ -292,7 +310,7 @@ def render_pdf(
         Spacer(1, 6), stat_cards(_summary_rows(data, language, for_pdf=True)),
         Spacer(1, 9), _reason_distribution(data, language, width), Spacer(1, 8),
         paragraph(label("warranty_counts", language), caption),
-        stat_cards(_warranty_summary_rows(data, language)), Spacer(1, 11),
+        stat_cards(_warranty_summary_rows(data, language, for_pdf=True)), Spacer(1, 11),
     ])
 
     if data.rows:

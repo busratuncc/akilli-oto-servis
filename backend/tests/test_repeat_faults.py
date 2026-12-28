@@ -423,6 +423,8 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
         "Garanti durumuna göre iş sayısı": "",
         "Garanti kapsamında": "0", "Kısmen garanti kapsamında": "0", "Garanti dışında": "0",
         "İnceleme gerekiyor": "0", "Karar kaydedilmemiş": "3",
+        "Garanti kapsamında (%)": "0.0", "Kısmen garanti kapsamında (%)": "0.0", "Garanti dışında (%)": "0.0",
+        "İnceleme gerekiyor (%)": "0.0", "Karar kaydedilmemiş (%)": "100.0",
         "Dönüş başlangıç tarihi": "11.10.2026", "Dönüş bitiş tarihi": "11.10.2026", "Seçilen araç": "QA-EXPORT · Test Car",
     }
 
@@ -462,11 +464,14 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     empty_summary = {row[0]: row[1] for row in empty_rows[2:]}
     assert empty_summary["Jobs with a recorded cause (%)"] == "0.0"
     assert empty_summary["Jobs without a recorded cause (%)"] == "0.0"
+    assert empty_summary["Covered (%)"] == empty_summary["No decision recorded (%)"] == "0.0"
     empty_pdf_response = outsider.get(f"{base}/export.pdf", params=empty_filters)
     empty_pdf = "\n".join(pdf_pages(empty_pdf_response, date_filename))
     empty_pdf_content = " ".join(empty_pdf.split())
     assert "Total work orders" in empty_pdf_content
     assert "Jobs without a recorded cause 0 0 Unavailable 0 0 · 0% 0 · 0%" in empty_pdf_content
+    assert ("Work orders by warranty status Covered Partially covered Not covered Needs review No decision recorded "
+            "0 · 0% 0 · 0% 0 · 0% 0 · 0% 0 · 0%") in empty_pdf_content
     assert distribution_widths(empty_pdf_response) == []
     assert "No return visits match the selected filters." in empty_pdf
     assert "QA-EXPORT" not in empty_pdf
