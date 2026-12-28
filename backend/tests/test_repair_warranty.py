@@ -2,8 +2,10 @@ import csv
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 
+import pytest
+
 from test_financial_pdf import pdf_pages
-from test_repeat_faults import set_times
+from test_repeat_faults import distribution_widths, set_times
 from test_team_and_photos import checked, create_invite
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
 
@@ -150,6 +152,7 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
     overall_document = owner.get(f"{path}/export.pdf", params=filters)
     overall_text = " ".join(" ".join(pdf_pages(overall_document, "kalite-takibi-kaydedildi")).split())
     assert f"Garanti durumuna göre iş sayısı {' '.join(labels.values())} {' '.join(['1 · %20'] * len(labels))}" in overall_text
+    assert distribution_widths(overall_document, track_y=0) == pytest.approx([1 / len(labels)] * len(labels))
     for status, label in labels.items():
         params = {**filters, "warranty_status": status}
         listing = checked(owner.get(path, params=params))
@@ -180,6 +183,7 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
         assert f"Garanti durumu filtresi · {label}" in text
         count_row = " ".join(f"{count} · %{100 if count else 0}" for count in counts.values())
         assert f"Garanti durumuna göre iş sayısı {' '.join(labels.values())} {count_row}" in text
+        assert distribution_widths(document, track_y=0) == [1]
         assert "Garanti kararı gerekçesi" in text
         assert code in text
         assert all(f"SE-{other[:6].upper()}" not in text for other in codes.values() if other != codes[status])

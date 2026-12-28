@@ -215,21 +215,32 @@ function WarrantyCounts({ counts, selected, onSelect }: {
   const percentFormat = new Intl.NumberFormat(language === "tr" ? "tr-TR" : "en-GB", {
     style: "percent", maximumFractionDigits: 1,
   });
-  const cards = [
-    { status: "" as const, label: t("quality.allJobs"), count: totalJobs },
-    ...warrantyFilters.map((status) => ({ status, label: t(`warranty.status.${status}`), count: counts?.[status] })),
-  ];
+  const distribution = warrantyFilters.map((status) => ({
+    status,
+    label: t(`warranty.status.${status}`),
+    count: counts?.[status],
+    share: totalJobs ? (counts?.[status] ?? 0) / totalJobs : 0,
+  }));
+  const cards = [{ status: "" as const, label: t("quality.allJobs"), count: totalJobs, share: 0 }, ...distribution];
   return <section className="panel quality-warranty-counts" aria-labelledby="quality-warranty-counts" aria-busy={counts === undefined}>
     <h3 id="quality-warranty-counts">{t("quality.warrantyCounts")}</h3>
     <div className="quality-warranty-grid">
-      {cards.map(({ status, label, count }) => <button key={status} type="button" className="quality-warranty-card quality-summary-filter"
+      {cards.map(({ status, label, count, share }) => <button key={status} type="button" className="quality-warranty-card quality-summary-filter"
         aria-pressed={selected === status} onClick={() => onSelect(selected === status ? "" : status)}>
-        <span>{label}</span>
+        <span className="quality-warranty-label">
+          {status && <i className={`quality-warranty-swatch quality-warranty-${status}`} aria-hidden="true" />}
+          {label}
+        </span>
         <span className="quality-summary-filter-value">
           <strong>{count === undefined ? "—" : formatNumber(count, language)}</strong>
-          {status && count !== undefined && <small>{percentFormat.format(totalJobs ? count / totalJobs : 0)}</small>}
+          {status && count !== undefined && <small>{percentFormat.format(share)}</small>}
         </span>
       </button>)}
+    </div>
+    <div className="quality-warranty-track" data-filtered={Boolean(selected)} aria-hidden="true">
+      {distribution.filter(({ share }) => share > 0).map(({ status, share }) =>
+        <span key={status} className={`quality-warranty-${status}`} data-selected={selected === status}
+          style={{ width: `${share * 100}%` }} />)}
     </div>
   </section>;
 }

@@ -22,11 +22,11 @@ def set_times(order, created, completed=None):
         record.completed_at = completed
 
 
-def distribution_widths(response):
+def distribution_widths(response, *, track_y=17):
     widths = [
         float(operands[2])
         for operands, operator in PdfReader(BytesIO(response.content)).pages[0].get_contents().operations
-        if operator == b"re" and operands[1] == 17 and operands[3] == 8
+        if operator == b"re" and operands[1] == track_y and operands[3] == 8
     ]
     track, *segments = widths
     return [segment / track for segment in segments]
@@ -473,6 +473,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     assert ("Work orders by warranty status Covered Partially covered Not covered Needs review No decision recorded "
             "0 · 0% 0 · 0% 0 · 0% 0 · 0% 0 · 0%") in empty_pdf_content
     assert distribution_widths(empty_pdf_response) == []
+    assert distribution_widths(empty_pdf_response, track_y=0) == []
     assert "No return visits match the selected filters." in empty_pdf
     assert "QA-EXPORT" not in empty_pdf
 

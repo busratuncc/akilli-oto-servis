@@ -527,8 +527,16 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .quality-warranty-counts h3 { margin: 0; }
 .quality-warranty-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; }
 .quality-warranty-card { display: flex; flex-direction: column; align-items: start; justify-content: space-between; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
-.quality-warranty-card > span:first-child { color: var(--muted); font-size: .82rem; }
+.quality-warranty-label { display: inline-flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: .82rem; }
+.quality-warranty-swatch { flex: 0 0 9px; height: 9px; border-radius: 2px; }
 .quality-warranty-card strong { font-size: 1.25rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.quality-warranty-track { display: flex; height: 12px; overflow: hidden; border-radius: 999px; background: var(--border); }
+.quality-warranty-track[data-filtered="true"] > [data-selected="false"] { opacity: .45; }
+.quality-warranty-covered { background: var(--green); }
+.quality-warranty-partial { background: var(--blue); }
+.quality-warranty-not_covered { background: #c34e44; }
+.quality-warranty-under_review { background: var(--purple); }
+.quality-warranty-unrecorded { background: #687789; }
 .quality-filters select { width: 100%; }
 .quality-export { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .quality-record { display: grid; gap: 15px; overflow-wrap: anywhere; }

@@ -8,7 +8,7 @@ from reportlab.graphics.shapes import Drawing, Rect, String
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.platypus import LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import KeepTogether, LongTable, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app import scheduling, schemas
 from app.csv_export import csv_cell
@@ -76,6 +76,13 @@ WARRANTY_LABELS: dict[schemas.WarrantyStatusFilter, tuple[str, str]] = {
 }
 RECORDED_COLOR = colors.HexColor("#168765")
 MISSING_COLOR = colors.HexColor("#7857c5")
+WARRANTY_COLORS = {
+    "covered": RECORDED_COLOR,
+    "partial": colors.HexColor("#3468d4"),
+    "not_covered": colors.HexColor("#c34e44"),
+    "under_review": MISSING_COLOR,
+    "unrecorded": colors.HexColor("#687789"),
+}
 
 
 def label(name: str, language: schemas.Language) -> str:
@@ -210,6 +217,20 @@ def _reason_distribution(data: schemas.RepeatRepairQualityPage, language: schema
     return chart
 
 
+def _warranty_distribution(data: schemas.RepeatRepairQualityPage, width: float) -> Drawing:
+    chart = Drawing(width, 8)
+    chart.add(Rect(0, 0, width, 8, fillColor=BORDER, strokeColor=None))
+    total = len(data.rows)
+    left = 0.0
+    for status in WARRANTY_LABELS:
+        count = data.summary.warranty_counts[status]
+        if count and total:
+            segment_width = width * count / total
+            chart.add(Rect(left, 0, segment_width, 8, fillColor=WARRANTY_COLORS[status], strokeColor=None))
+            left += segment_width
+    return chart
+
+
 def _report_timestamp(value: datetime, language: schemas.Language, *, for_pdf: bool) -> str:
     local = value.astimezone(scheduling.WORKSHOP_TIMEZONE)
     return f"{display_date(local.date(), language)} {local:%H:%M}" if for_pdf else local.isoformat(timespec="seconds")
@@ -306,11 +327,18 @@ def render_pdf(
         ]
         return Table(list(zip(*stats)), colWidths=[width / len(stats)] * len(stats), hAlign="LEFT", style=card_style)
 
+    warranty_cards = stat_cards(_warranty_summary_rows(data, language, for_pdf=True))
+    warranty_cards.setStyle(TableStyle([
+        ("LINEABOVE", (index, 0), (index, 0), 2, WARRANTY_COLORS[status])
+        for index, status in enumerate(WARRANTY_LABELS)
+    ]))
     story.extend([
         Spacer(1, 6), stat_cards(_summary_rows(data, language, for_pdf=True)),
         Spacer(1, 9), _reason_distribution(data, language, width), Spacer(1, 8),
-        paragraph(label("warranty_counts", language), caption),
-        stat_cards(_warranty_summary_rows(data, language, for_pdf=True)), Spacer(1, 11),
+        KeepTogether([
+            paragraph(label("warranty_counts", language), caption),
+            warranty_cards, Spacer(1, 6), _warranty_distribution(data, width), Spacer(1, 11),
+        ]),
     ])
 
     if data.rows:
