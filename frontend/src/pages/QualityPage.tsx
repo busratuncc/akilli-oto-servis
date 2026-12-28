@@ -211,13 +211,17 @@ function WarrantyCounts({ counts, selected, onSelect }: {
   onSelect: (status: RepeatRepairQualityFilters["warrantyStatus"]) => void;
 }) {
   const { language, t } = useI18n();
+  const cards = [
+    { status: "" as const, label: t("quality.allJobs"), count: counts && Object.values(counts).reduce((total, count) => total + count, 0) },
+    ...warrantyFilters.map((status) => ({ status, label: t(`warranty.status.${status}`), count: counts?.[status] })),
+  ];
   return <section className="panel quality-warranty-counts" aria-labelledby="quality-warranty-counts" aria-busy={counts === undefined}>
     <h3 id="quality-warranty-counts">{t("quality.warrantyCounts")}</h3>
     <div className="quality-warranty-grid">
-      {warrantyFilters.map((status) => <button key={status} type="button" className="quality-warranty-card quality-summary-filter"
+      {cards.map(({ status, label, count }) => <button key={status} type="button" className="quality-warranty-card quality-summary-filter"
         aria-pressed={selected === status} onClick={() => onSelect(selected === status ? "" : status)}>
-        <span>{t(`warranty.status.${status}`)}</span>
-        <strong>{counts ? formatNumber(counts[status], language) : "—"}</strong>
+        <span>{label}</span>
+        <strong>{count === undefined ? "—" : formatNumber(count, language)}</strong>
       </button>)}
     </div>
   </section>;
@@ -350,8 +354,10 @@ export default function QualityPage({ vehicles, role }: { vehicles: Vehicle[]; r
     {loaded?.result && result !== null && <WarrantyCounts counts={warrantyCounts} selected={filters.warrantyStatus}
       onSelect={(warrantyStatus) => {
         setDraft((current) => ({ ...current, warrantyStatus }));
-        setFilters((current) => ({ ...current, warrantyStatus }));
-        setOffset(0);
+        if (warrantyStatus !== filters.warrantyStatus) {
+          setFilters((current) => ({ ...current, warrantyStatus }));
+          setOffset(0);
+        }
       }} />}
     {result &&
       <div className="quality-export">
