@@ -222,11 +222,13 @@ function WarrantyCounts({ counts, selected, onSelect }: {
     share: totalJobs ? (counts?.[status] ?? 0) / totalJobs : 0,
   }));
   const cards = [{ status: "" as const, label: t("quality.allJobs"), count: totalJobs, share: 0 }, ...distribution];
+  const toggleStatus = (status: RepeatRepairQualityFilters["warrantyStatus"]) => onSelect(selected === status ? "" : status);
+
   return <section className="panel quality-warranty-counts" aria-labelledby="quality-warranty-counts" aria-busy={counts === undefined}>
     <h3 id="quality-warranty-counts">{t("quality.warrantyCounts")}</h3>
     <div className="quality-warranty-grid">
       {cards.map(({ status, label, count, share }) => <button key={status} type="button" className="quality-warranty-card quality-summary-filter"
-        aria-pressed={selected === status} onClick={() => onSelect(selected === status ? "" : status)}>
+        aria-pressed={selected === status} onClick={() => toggleStatus(status)}>
         <span className="quality-warranty-label">
           {status && <i className={`quality-warranty-swatch quality-warranty-${status}`} aria-hidden="true" />}
           {label}
@@ -237,10 +239,12 @@ function WarrantyCounts({ counts, selected, onSelect }: {
         </span>
       </button>)}
     </div>
-    <div className="quality-warranty-track" data-filtered={Boolean(selected)} aria-hidden="true">
-      {distribution.filter(({ share }) => share > 0).map(({ status, share }) =>
-        <span key={status} className={`quality-warranty-${status}`} data-selected={selected === status}
-          style={{ width: `${share * 100}%` }} />)}
+    <div className="quality-warranty-track" data-filtered={Boolean(selected)}
+      role="group" aria-label={t("warranty.status")} aria-hidden={!totalJobs}>
+      {distribution.filter(({ share }) => share > 0).map(({ status, label, share }) =>
+        <button key={status} type="button" className={`quality-warranty-segment quality-warranty-${status}`}
+          style={{ width: `${share * 100}%` }} aria-label={`${label} ${percentFormat.format(share)}`}
+          aria-pressed={selected === status} onClick={() => toggleStatus(status)} />)}
     </div>
   </section>;
 }
