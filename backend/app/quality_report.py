@@ -74,6 +74,13 @@ WARRANTY_LABELS: dict[schemas.WarrantyStatusFilter, tuple[str, str]] = {
     "under_review": ("İnceleme gerekiyor", "Needs review"),
     "unrecorded": ("Karar kaydedilmemiş", "No decision recorded"),
 }
+WARRANTY_FILENAME_SUFFIXES: dict[schemas.WarrantyStatusFilter, str] = {
+    "covered": "garanti-kapsaminda",
+    "partial": "kismen-garanti-kapsaminda",
+    "not_covered": "garanti-disinda",
+    "under_review": "garanti-inceleme-gerekiyor",
+    "unrecorded": "garanti-karari-kaydedilmemis",
+}
 RECORDED_COLOR = colors.HexColor("#168765")
 MISSING_COLOR = colors.HexColor("#7857c5")
 WARRANTY_COLORS = {
@@ -106,6 +113,7 @@ def _date_range_suffix(dates: DateRange) -> str | None:
 
 def export_filename(
     dates: DateRange, recorded_dates: DateRange, reason_status: schemas.RepeatRepairReasonStatus | None,
+    *, warranty_status: schemas.WarrantyStatusFilter | None,
 ) -> str:
     parts = ["kalite-takibi"]
     if reason_status is not None:
@@ -117,6 +125,8 @@ def export_filename(
         parts.append(f"donus-{return_suffix}" if recorded_suffix else return_suffix)
     if recorded_suffix:
         parts.append(f"kayit-{recorded_suffix}")
+    if warranty_status is not None:
+        parts.append(WARRANTY_FILENAME_SUFFIXES[warranty_status])
     return "-".join(parts)
 
 

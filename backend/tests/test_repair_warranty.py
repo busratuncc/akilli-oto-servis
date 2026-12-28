@@ -4,6 +4,7 @@ from io import StringIO
 
 import pytest
 
+from app import scheduling
 from test_financial_pdf import pdf_pages
 from test_repeat_faults import distribution_widths, set_times
 from test_team_and_photos import checked, create_invite
@@ -127,6 +128,13 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
         "under_review": "İnceleme gerekiyor",
         "unrecorded": "Karar kaydedilmemiş",
     }
+    filename_suffixes = {
+        "covered": "garanti-kapsaminda",
+        "partial": "kismen-garanti-kapsaminda",
+        "not_covered": "garanti-disinda",
+        "under_review": "garanti-inceleme-gerekiyor",
+        "unrecorded": "garanti-karari-kaydedilmemis",
+    }
     for status, reason in reasons.items():
         visit = create_order(owner, current["vehicle_id"], "P0300")
         set_times(visit, now)
@@ -155,6 +163,7 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
     assert distribution_widths(overall_document, track_y=0) == pytest.approx([1 / len(labels)] * len(labels))
     for status, label in labels.items():
         params = {**filters, "warranty_status": status}
+        filename = f"kalite-takibi-kaydedildi-{filename_suffixes[status]}"
         listing = checked(owner.get(path, params=params))
         assert [record["work_order_id"] for record in listing["rows"]] == [codes[status]]
         assert listing["summary"]["reason_recorded_count"] == 1
@@ -164,6 +173,7 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
 
         response = owner.get(f"{path}/export.csv", params=params)
         assert response.status_code == 200
+        assert response.headers["content-disposition"] == f'attachment; filename="{filename}.csv"'
         records = list(csv.reader(StringIO(response.content.decode("utf-8-sig"))))
         assert records[0][-2:] == ["Garanti durumu", "Garanti kararı gerekçesi"]
         code = f"SE-{codes[status][:6].upper()}"
@@ -179,7 +189,7 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
         ]
 
         document = owner.get(f"{path}/export.pdf", params=params)
-        text = " ".join(" ".join(pdf_pages(document, "kalite-takibi-kaydedildi")).split())
+        text = " ".join(" ".join(pdf_pages(document, filename)).split())
         assert f"Garanti durumu filtresi · {label}" in text
         count_row = " ".join(f"{count} · %{100 if count else 0}" for count in counts.values())
         assert f"Garanti durumuna göre iş sayısı {' '.join(labels.values())} {count_row}" in text
@@ -189,6 +199,19 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
         assert all(f"SE-{other[:6].upper()}" not in text for other in codes.values() if other != codes[status])
         # PDF extraction may insert whitespace when a long token wraps in a cell.
         assert "".join(reasons[status].split()) in "".join(text.split())
+
+    return_day = now.astimezone(scheduling.WORKSHOP_TIMEZONE).date().isoformat()
+    recorded_day = datetime.now(scheduling.WORKSHOP_TIMEZONE).date().isoformat()
+    for extension in ("pdf", "csv"):
+        combined_report = owner.get(f"{path}/export.{extension}", params={
+            **filters, "warranty_status": "not_covered", "language": "en", "start_date": return_day,
+            "end_date": return_day, "recorded_start_date": return_day, "recorded_end_date": recorded_day,
+        })
+        assert combined_report.status_code == 200
+        assert combined_report.headers["content-disposition"] == (
+            f'attachment; filename="kalite-takibi-kaydedildi-donus-{return_day}_{return_day}'
+            f'-kayit-{return_day}_{recorded_day}-garanti-disinda.{extension}"'
+        )
 
     for endpoint in (path, f"{path}/export.csv", f"{path}/export.pdf"):
         assert owner.get(endpoint, params={"warranty_status": "invalid"}).status_code == 422

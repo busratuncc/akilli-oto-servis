@@ -3555,7 +3555,7 @@ def export_repeat_repair_quality(
     )
     workshop = workshop_name(db, owner_id) if file_type == "pdf" else None
     db.rollback()
-    filename = quality_report.export_filename(date_range, recorded_dates, reason_status)
+    filename = quality_report.export_filename(date_range, recorded_dates, reason_status, warranty_status=warranty_status)
     if workshop is not None:
         return pdf_response(quality_report.render_pdf(
             data, date_range, vehicle_description, workshop, language,
