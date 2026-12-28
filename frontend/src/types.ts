@@ -144,6 +144,29 @@ export type RepeatFault = {
   review: RepeatFaultReview | null;
 };
 
+export type RepairWarrantyTerms = {
+  part_valid_until: string | null;
+  part_terms: string | null;
+  labor_valid_until: string | null;
+  labor_terms: string | null;
+  revision: number;
+};
+
+export type WarrantyStatus = "covered" | "partial" | "not_covered" | "under_review";
+export type ReturnWarrantyDecision = {
+  status: WarrantyStatus;
+  reason: string;
+  decided_by_name: string;
+  decided_at: string;
+  terms_revision: number;
+  revision: number;
+};
+
+export type ReturnWarrantyInput = Pick<ReturnWarrantyDecision, "status" | "reason" | "terms_revision" | "revision"> & {
+  previous_order_id: string;
+  repeat_review_version: string;
+};
+
 export type RepeatRepairQualityRow = {
   work_order_id: string;
   vehicle_code: string;
@@ -162,6 +185,9 @@ export type RepeatRepairQualityRow = {
   repeat_reason: string | null;
   reviewer_name: string | null;
   reason_recorded_at: string | null;
+  warranty_terms?: RepairWarrantyTerms | null;
+  warranty_decision?: ReturnWarrantyDecision | null;
+  repeat_review_version?: string | null;
 };
 
 export type RepeatRepairQualitySummary = {

@@ -31,6 +31,9 @@ import type {
   RepeatRepairQualityPage,
   RepeatRepairQualityFilters,
   RepeatRepairQualityReviewer,
+  RepairWarrantyTerms,
+  ReturnWarrantyDecision,
+  ReturnWarrantyInput,
   SpeechObdCorrection,
   TranscriptionResult,
   AuthMessage,
@@ -328,6 +331,16 @@ export const api = {
     `${API_URL}${qualityExportPath(filters, language, "csv")}`,
   repeatRepairQualityReviewers: (signal: AbortSignal) =>
     request<RepeatRepairQualityReviewer[]>("/quality/repeat-repairs/reviewers", { cache: "no-store", signal }),
+  getRepairWarrantyTerms: (id: string, signal: AbortSignal) =>
+    request<RepairWarrantyTerms>(`/work-orders/${encodeURIComponent(id)}/warranty-terms`, { cache: "no-store", signal }),
+  saveRepairWarrantyTerms: (id: string, terms: RepairWarrantyTerms) =>
+    request<RepairWarrantyTerms>(`/work-orders/${encodeURIComponent(id)}/warranty-terms`, {
+      method: "PUT", body: JSON.stringify(terms),
+    }),
+  saveReturnWarranty: (id: string, decision: ReturnWarrantyInput) =>
+    request<ReturnWarrantyDecision>(`/quality/repeat-repairs/${encodeURIComponent(id)}/warranty`, {
+      method: "PUT", body: JSON.stringify(decision),
+    }),
   saveRepeatFaultReview: (id: string, input: Pick<RepeatFaultReview, "decision" | "previous_order_id"> & { version: string | null; repeat_reason?: string }) =>
     request<RepeatFaultReview>(`/work-orders/${id}/repeat-fault`, {
       method: "PUT", body: JSON.stringify(input),

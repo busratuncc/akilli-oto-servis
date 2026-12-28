@@ -4,8 +4,9 @@ import { Link } from "react-router-dom";
 
 import { api } from "../api";
 import { PdfDownloadButton } from "../components/PdfDownloadButton";
+import { ReturnWarranty, WarrantyTerms } from "../components/RepairWarranty";
 import { useI18n } from "../i18n";
-import type { RepeatRepairQualityFilters, RepeatRepairQualityPage, RepeatRepairQualityReviewer, RepeatRepairQualityRow, RepeatRepairQualitySummary, Vehicle } from "../types";
+import type { RepeatRepairQualityFilters, RepeatRepairQualityPage, RepeatRepairQualityReviewer, RepeatRepairQualityRow, RepeatRepairQualitySummary, Vehicle, WorkshopRole } from "../types";
 import { formatDate, formatNumber, orderCode } from "../utils";
 
 const PAGE_SIZE = 25;
@@ -197,7 +198,11 @@ function QualitySummary({ summary, reasonCounts, reasonStatus, onReasonStatusCli
   </section>;
 }
 
-function RepairRecord({ row }: { row: RepeatRepairQualityRow }) {
+function RepairRecord({ row, canManage, onRefresh }: {
+  row: RepeatRepairQualityRow;
+  canManage: boolean;
+  onRefresh: () => void;
+}) {
   const { language, t } = useI18n();
   const previousTime = row.return_clock === "delivery" ? row.previous_delivered_at : row.previous_completed_at;
   const formatTime = (value: string) => formatDate(value, language, "Europe/Istanbul");
@@ -235,6 +240,10 @@ function RepairRecord({ row }: { row: RepeatRepairQualityRow }) {
             <dt>{t(label)}</dt><dd>{value}</dd>
           </div>)}
         </dl>
+        <section className="return-warranty" aria-label={t("warranty.terms")}>
+          <h5>{t("warranty.terms")}</h5>
+          <WarrantyTerms terms={row.warranty_terms} returnedAt={row.returned_at} />
+        </section>
       </section>
       <section className="quality-visit">
         <h4>{t("quality.returnVisit")}</h4>
@@ -251,12 +260,13 @@ function RepairRecord({ row }: { row: RepeatRepairQualityRow }) {
             </dd>
           </div>}
         </dl>
+        <ReturnWarranty row={row} canManage={canManage} onRefresh={onRefresh} />
       </section>
     </div>
   </li>;
 }
 
-export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
+export default function QualityPage({ vehicles, role }: { vehicles: Vehicle[]; role: WorkshopRole }) {
   const { language, t } = useI18n();
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [draft, setDraft] = useState(EMPTY_FILTERS);
@@ -269,6 +279,7 @@ export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
   const result = loaded?.key === requestKey ? loaded.result : undefined;
   const reasonCounts = loaded?.reasonCountsKey === reasonCountsKey ? loaded.result?.summary : undefined;
   const hasFilters = Object.values(filters).some(Boolean);
+  const refresh = () => setRevision((current) => current + 1);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -289,7 +300,7 @@ export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
   return <div className="page-stack">
     <section className="page-title-row">
       <div><h2>{t("quality.title")}</h2><p>{t("quality.subtitle")}</p></div>
-      <button type="button" className="ghost-button" disabled={result === undefined} onClick={() => setRevision((current) => current + 1)}>
+      <button type="button" className="ghost-button" disabled={result === undefined} onClick={refresh}>
         <RefreshCw size={16} aria-hidden="true" /> {t("common.refresh")}
       </button>
     </section>
@@ -315,7 +326,8 @@ export default function QualityPage({ vehicles }: { vehicles: Vehicle[] }) {
       </div>}
     {result === undefined ? <p className="loading-card" role="status">{t("common.loading")}</p>
       : result === null ? <p className="inline-warning" role="alert">{t("quality.loadError")}</p>
-        : result.rows.length ? <ul className="quality-records">{result.rows.map((row) => <RepairRecord key={row.work_order_id} row={row} />)}</ul>
+        : result.rows.length ? <ul className="quality-records">{result.rows.map((row) =>
+          <RepairRecord key={row.work_order_id} row={row} canManage={role !== "mechanic"} onRefresh={refresh} />)}</ul>
           : <div className="panel empty-state"><ShieldCheck size={26} aria-hidden="true" />
             <p>{t(hasFilters ? "quality.noFilterMatches" : "quality.empty")}</p></div>}
     {result && (offset > 0 || result.has_more) && <nav className="quality-pagination" aria-label={t("quality.title")}>

@@ -118,7 +118,7 @@ def _summarize_returns(
     )
 
 
-def _quality_rows(db: Session, query) -> Iterator[tuple[UUID, schemas.RepeatRepairQualityRow]]:
+def _quality_rows(db: Session, query, *, with_warranty: bool = False) -> Iterator[tuple[UUID, schemas.RepeatRepairQualityRow]]:
     review, user = models.RepeatFaultReview, models.User
     has_reason = review.repeat_reason.is_not(None)
     query = query.outerjoin(
@@ -127,11 +127,24 @@ def _quality_rows(db: Session, query) -> Iterator[tuple[UUID, schemas.RepeatRepa
         user.full_name.label("reviewer_name"),
         case((has_reason, review.reviewed_at)).label("reason_recorded_at"),
     )
+    terms = models.RepairWarrantyTerms
+    decision = models.ReturnWarrantyDecision
+    if with_warranty:
+        query = query.outerjoin(terms, terms.work_order_id == review.previous_order_id).outerjoin(
+            decision, (decision.work_order_id == review.work_order_id) & (decision.previous_order_id == review.previous_order_id),
+        ).add_columns(terms, decision, review.reviewed_at.label("repeat_review_version"))
     with db.execute(query.execution_options(yield_per=250)).mappings() as results:
         for record in results:
             days, clock = _return_time(record["returned_at"], record["previous_completed_at"], record["previous_delivered_at"])
+            warranty = {}
+            if with_warranty:
+                warranty = {
+                    "warranty_terms": record[terms],
+                    "warranty_decision": record[decision],
+                }
             yield record["vehicle_id"], schemas.RepeatRepairQualityRow(
                 **record, vehicle_description=f"{record['brand']} {record['model']}", days_to_return=days, return_clock=clock,
+                **warranty,
             )
 
 
@@ -160,7 +173,7 @@ def quality_page(
         .order_by(current.created_at.desc(), current.id.desc())
         .offset(offset).limit(limit + 1)
     )
-    rows = [row for _, row in _quality_rows(db, page_query)]
+    rows = [row for _, row in _quality_rows(db, page_query, with_warranty=True)]
     return schemas.RepeatRepairQualityPage(rows=rows[:limit], has_more=len(rows) > limit, summary=summary)
 
 

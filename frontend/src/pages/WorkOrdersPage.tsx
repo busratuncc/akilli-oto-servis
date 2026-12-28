@@ -19,6 +19,7 @@ import { canOpenPage } from "../access";
 import { CustomerProgressEditor } from "../components/CustomerProgress";
 import { DeliveryEstimateInput } from "../components/DeliveryEstimateInput";
 import { RepeatFaultPanel, RepeatFaultPreview } from "../components/RepeatFaultPanel";
+import { RepairWarrantyEditor } from "../components/RepairWarranty";
 import { StatusBadge } from "../components/StatusBadge";
 import { parseDtcInput, WorkOrderComparison } from "../components/WorkOrderComparison";
 import { WorkOrderPhotos } from "../components/WorkOrderPhotos";
@@ -458,6 +459,8 @@ export function WorkOrdersPage({
                   onOpen={creation.separate ? () => creation.open("part-order", { record: selectedOrder.id }) : undefined} />
                 <WorkOrderPartNotificationHistory key={`${selectedOrder.id}:${selectedOrder.updated_at}`} orderId={selectedOrder.id} />
                 <RepeatFaultPanel key={`repeat-fault:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} orders={orders} readOnly={!technical} />
+                {selectedOrder.status === "completed" && <RepairWarrantyEditor
+                  key={selectedOrder.id} orderId={selectedOrder.id} canManage={intake} />}
                 <WorkOrderPhotos key={`${selectedOrder.id}:${role}`} orderId={selectedOrder.id} role={role} />
                 <WorkOrderReviewPanel readOnly={!technical} key={`review:${selectedOrder.id}:${selectedOrder.updated_at}`} order={selectedOrder} onSaved={async () => {
                   notify(t("orders.reviewSaved"));

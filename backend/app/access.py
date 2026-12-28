@@ -14,6 +14,7 @@ SHARED = {
     "get_work_order_review", "get_repair_timer", "inspection_template", "list_inspection_reports", "get_work_order_inspection",
     "preview_repeat_faults", "get_repeat_fault", "list_repeat_repair_quality", "export_repeat_repair_quality",
     "list_repeat_repair_quality_reviewers",
+    "get_repair_warranty",
     "list_work_order_photos", "get_work_order_photo",
     "list_part_orders", "list_part_ready_notifications", "read_part_ready_notification", "list_work_order_part_notifications",
 }
@@ -27,6 +28,7 @@ MECHANIC = {
     "delete_evaluation_query", "run_evaluation", "list_evaluation_runs", "evaluation_summary", "export_evaluation_run",
 }
 ADVISOR = {
+    "save_repair_warranty", "save_return_warranty",
     "create_vehicle", "update_vehicle", "set_vehicle_archived", "deliver_work_order", "update_customer_progress", "get_delivery_delay_share", "technician_summary",
     "get_work_order_customer_phone", "update_work_order_customer_phone",
     "update_repair_delay",

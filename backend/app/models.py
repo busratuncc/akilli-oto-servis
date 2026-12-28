@@ -182,6 +182,39 @@ class RepeatFaultReview(Base):
     reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class RepairWarrantyTerms(Base):
+    __tablename__ = "repair_warranty_terms"
+
+    work_order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="CASCADE"), primary_key=True,
+    )
+    part_valid_until: Mapped[date | None] = mapped_column(Date)
+    part_terms: Mapped[str | None] = mapped_column(Text)
+    labor_valid_until: Mapped[date | None] = mapped_column(Date)
+    labor_terms: Mapped[str | None] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer)
+
+
+class ReturnWarrantyDecision(Base):
+    __tablename__ = "return_warranty_decisions"
+    __table_args__ = (
+        CheckConstraint("status in ('covered', 'partial', 'not_covered', 'under_review')", name="ck_return_warranty_status"),
+    )
+
+    work_order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("repeat_fault_reviews.work_order_id", ondelete="CASCADE"), primary_key=True,
+    )
+    previous_order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("work_orders.id", ondelete="CASCADE"),
+    )
+    status: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(Text)
+    decided_by_name: Mapped[str] = mapped_column(String(120))
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    terms_revision: Mapped[int] = mapped_column(Integer)
+    revision: Mapped[int] = mapped_column(Integer)
+
+
 class AIExtraction(Base):
     __tablename__ = "ai_extractions"
 

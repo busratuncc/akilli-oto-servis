@@ -38,6 +38,8 @@ const EVENT_LABEL_KEYS: Record<string, string> = {
   "vehicle.deleted": "settings.eventVehicleDeleted",
   "work_order.created": "settings.eventOrderCreated",
   "work_order.updated": "settings.eventOrderUpdated",
+  "work_order.repair_warranty_updated": "warranty.termsUpdated",
+  "work_order.return_warranty_decided": "warranty.decisionUpdated",
   "work_order.customer_progress_updated": "settings.eventCustomerProgressUpdated",
   "work_order.customer_notified_whatsapp": "customerNotification.recorded",
   "finance.cash_count_saved": "collections.saved",

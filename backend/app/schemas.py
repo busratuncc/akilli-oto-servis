@@ -787,6 +787,40 @@ class RepeatFaultRead(BaseModel):
     review: RepeatFaultReviewRead | None
 
 
+WarrantyStatus = Literal["covered", "partial", "not_covered", "under_review"]
+WarrantyText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
+
+
+class RepairWarrantyTerms(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    part_valid_until: date | None = None
+    part_terms: WarrantyText | None = None
+    labor_valid_until: date | None = None
+    labor_terms: WarrantyText | None = None
+    revision: int = Field(default=0, ge=0)
+
+
+class ReturnWarrantyInput(BaseModel):
+    previous_order_id: uuid.UUID
+    repeat_review_version: UtcTimestamp
+    terms_revision: int = Field(ge=0)
+    revision: int = Field(ge=0)
+    status: WarrantyStatus
+    reason: Annotated[WarrantyText, StringConstraints(min_length=3)]
+
+
+class ReturnWarrantyRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    status: WarrantyStatus
+    reason: str
+    decided_by_name: str
+    decided_at: UtcTimestamp
+    terms_revision: int
+    revision: int
+
+
 class RepeatRepairQualityRow(BaseModel):
     work_order_id: uuid.UUID
     vehicle_code: str
@@ -805,6 +839,9 @@ class RepeatRepairQualityRow(BaseModel):
     repeat_reason: str | None
     reviewer_name: str | None = None
     reason_recorded_at: UtcTimestamp | None = None
+    warranty_terms: RepairWarrantyTerms | None = None
+    warranty_decision: ReturnWarrantyRead | None = None
+    repeat_review_version: UtcTimestamp | None = None
 
 
 RepeatRepairReasonStatus = Literal["recorded", "missing"]

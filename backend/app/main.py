@@ -3436,6 +3436,93 @@ def list_repeat_repair_quality_reviewers(request: Request, response: Response, d
     return repeat_faults.quality_reviewers(db, request.state.owner_id)
 
 
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/warranty-terms", response_model=schemas.RepairWarrantyTerms)
+def get_repair_warranty(
+    work_order_id: uuid.UUID, request: Request, response: Response, db: Session = Depends(get_db),
+) -> schemas.RepairWarrantyTerms:
+    response.headers["Cache-Control"] = "private, no-store"
+    order = get_work_order_or_404(work_order_id, request.state.owner_id, db)
+    terms = db.get(models.RepairWarrantyTerms, order.id)
+    return schemas.RepairWarrantyTerms.model_validate(terms) if terms else schemas.RepairWarrantyTerms()
+
+
+@app.put(f"{settings.api_prefix}/work-orders/{{work_order_id}}/warranty-terms", response_model=schemas.RepairWarrantyTerms)
+def save_repair_warranty(
+    work_order_id: uuid.UUID, payload: schemas.RepairWarrantyTerms, request: Request, db: Session = Depends(get_db),
+) -> models.RepairWarrantyTerms | schemas.RepairWarrantyTerms:
+    owner_id = request.state.owner_id
+    order = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    if order.status != "completed":
+        raise HTTPException(status_code=409, detail="Garanti koşulları tamamlanmış onarıma kaydedilebilir")
+    terms = db.get(models.RepairWarrantyTerms, order.id)
+    revision = terms.revision if terms else 0
+    if payload.revision != revision:
+        raise HTTPException(status_code=409, detail="Garanti koşulları değişti. Güncel kaydı açıp tekrar deneyin")
+    fields = payload.model_dump(exclude={"revision"})
+    for key in ("part_terms", "labor_terms"):
+        fields[key] = fields[key] or None
+    if terms is not None and all(getattr(terms, key) == value for key, value in fields.items()):
+        return terms
+    if terms is None and not any(fields.values()):
+        return schemas.RepairWarrantyTerms()
+    if terms is None:
+        terms = models.RepairWarrantyTerms(work_order_id=order.id)
+        db.add(terms)
+    for key, value in fields.items():
+        setattr(terms, key, value)
+    terms.revision = revision + 1
+    auth.add_audit_event(
+        db, owner_id, "work_order.repair_warranty_updated", entity_type="work_order", entity_id=order.id,
+        event_data={"revision": terms.revision},
+    )
+    db.commit()
+    return terms
+
+
+@app.put(f"{settings.api_prefix}/quality/repeat-repairs/{{work_order_id}}/warranty", response_model=schemas.ReturnWarrantyRead)
+def save_return_warranty(
+    work_order_id: uuid.UUID, payload: schemas.ReturnWarrantyInput, request: Request, db: Session = Depends(get_db),
+) -> models.ReturnWarrantyDecision:
+    owner_id = request.state.owner_id
+    order = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    review = db.get(models.RepeatFaultReview, order.id)
+    if order.status == "cancelled" or review is None or review.decision != "confirmed":
+        raise HTTPException(status_code=409, detail="Garanti kararı için doğrulanmış bir tekrar onarım kaydı gerekiyor")
+    if review.previous_order_id != payload.previous_order_id or schemas.to_utc(review.reviewed_at) != payload.repeat_review_version:
+        raise HTTPException(status_code=409, detail="Önceki onarım bağlantısı değişti. Kalite ekranını yenileyin")
+    previous = repeat_faults.previous_repair(db, order, review.previous_order_id)
+    if previous is None:
+        raise HTTPException(status_code=409, detail="Önceki onarım artık tamamlanmış bir onarım olarak kayıtlı değil")
+    terms = db.get(models.RepairWarrantyTerms, previous.id)
+    terms_revision = terms.revision if terms else 0
+    if terms_revision != payload.terms_revision:
+        raise HTTPException(status_code=409, detail="Önceki onarımın garanti koşulları değişti. Kalite ekranını yenileyin")
+    decision = db.get(models.ReturnWarrantyDecision, order.id)
+    revision = decision.revision if decision else 0
+    if revision != payload.revision:
+        raise HTTPException(status_code=409, detail="Garanti kararı değişti. Kalite ekranını yenileyin")
+    if decision is not None and (decision.terms_revision, decision.status, decision.reason) == (
+        terms_revision, payload.status, payload.reason,
+    ):
+        return decision
+    if decision is None:
+        decision = models.ReturnWarrantyDecision(work_order_id=order.id, previous_order_id=previous.id)
+        db.add(decision)
+    decision.status = payload.status
+    decision.reason = payload.reason
+    decision.decided_at = datetime.now(timezone.utc)
+    decision.decided_by_name = request.state.user.full_name
+    decision.terms_revision = terms_revision
+    decision.revision = revision + 1
+    auth.add_audit_event(
+        db, owner_id, "work_order.return_warranty_decided", entity_type="work_order", entity_id=order.id,
+        event_data={"status": decision.status, "reason": decision.reason, "previous_order_id": str(previous.id),
+                    "terms_revision": terms_revision, "revision": decision.revision},
+    )
+    db.commit()
+    return decision
+
+
 @app.get(f"{settings.api_prefix}/quality/repeat-repairs/export.{{file_type}}")
 def export_repeat_repair_quality(
     request: Request, file_type: Literal["pdf", "csv"], date_range: DateRange = Depends(read_date_range),
@@ -3546,6 +3633,8 @@ def save_repeat_fault_review(
     if review is None:
         review = models.RepeatFaultReview(work_order_id=order.id)
         db.add(review)
+    elif not same_decision:
+        db.execute(delete(models.ReturnWarrantyDecision).where(models.ReturnWarrantyDecision.work_order_id == order.id))
     review.previous_order_id = payload.previous_order_id
     review.decision = payload.decision
     review.matched_codes = matched_codes
