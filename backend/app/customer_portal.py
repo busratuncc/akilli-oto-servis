@@ -73,6 +73,7 @@ class CustomerEstimate(BaseModel):
     id: uuid.UUID
     number: str
     status: str
+    can_respond: bool
     total: Decimal
     currency: str
     created_at: schemas.UtcTimestamp
@@ -188,13 +189,15 @@ def list_customer_vehicles(account: models.CustomerAccount = Depends(require_cus
         vehicles[vehicle.id].visits.append(CustomerVisit(
             id=order.id, reference=vehicle_history_pdf.order_code(order.id), status=order_status(order), created_at=order.created_at,
         ))
-    estimates = db.execute(select(models.Estimate, models.WorkOrder.vehicle_id).join(models.Estimate.work_order)
+    estimates = db.execute(select(models.Estimate, models.WorkOrder).join(models.Estimate.work_order)
         .where(models.WorkOrder.customer_email == account.email, shared_estimate_condition())
         .order_by(models.Estimate.created_at.desc(), models.Estimate.id)).all()
-    for record, vehicle_id in estimates:
-        if entry := vehicles.get(vehicle_id):
+    for record, order in estimates:
+        if entry := vehicles.get(order.vehicle_id):
+            status = estimate_status(record)
             entry.estimates.append(CustomerEstimate(
-                id=record.id, number=record.estimate_number, status=estimate_status(record),
+                id=record.id, number=record.estimate_number, status=status,
+                can_respond=status == "sent" and order.status != "cancelled" and order.delivered_at is None,
                 total=record.total_amount, currency=record.currency, created_at=record.created_at,
             ))
     if vehicles:

@@ -258,9 +258,14 @@ function CustomerVehicleCard({ vehicle }: { vehicle: CustomerVehicle }) {
       <section aria-label={t("customer.myEstimates")}>
         <h4>{t("customer.myEstimates")}</h4>
         {vehicle.estimates.length ? <ul>{vehicle.estimates.map((offer) => <li key={offer.id}>
-          <Link to={`/estimate-approval/${offer.id}`}>
-            <span><strong>{offer.number}</strong><small>{t(`estimate.status.${offer.status}`)} · {formatCurrency(offer.total, language, offer.currency)}</small></span>
-            <ArrowUpRight size={16} aria-hidden="true" />
+          <Link to={`/estimate-approval/${offer.id}`} className="customer-estimate-link">
+            <span><strong>{offer.number}</strong>
+              <span className="customer-estimate-summary">
+                <span className={`estimate-status estimate-status-${offer.status}`}>{t(`estimate.status.${offer.status}`)}</span>
+                <small>{formatCurrency(offer.total, language, offer.currency)}</small>
+              </span>
+            </span>
+            <span className="customer-estimate-action">{t(offer.can_respond ? "customer.respondToEstimate" : "customer.openEstimate")}<ArrowUpRight size={16} aria-hidden="true" /></span>
           </Link>
         </li>)}</ul> : <p>{t("customer.noEstimates")}</p>}
       </section>

@@ -1,6 +1,6 @@
 import { ApiError, request } from "./api";
 import type { Language } from "./i18n";
-import type { InvoiceStatus } from "./types";
+import type { EstimateStatus, InvoiceStatus } from "./types";
 
 type LinkKind = "tracking" | "estimate";
 type SharedLink = { kind: LinkKind; resource_id: string; token: string };
@@ -21,7 +21,7 @@ export type CustomerVehicle = {
   description: string;
   workshop: string;
   visits: { id: string; reference: string; status: string; created_at: string }[];
-  estimates: { id: string; number: string; status: string; total: string; currency: string; created_at: string }[];
+  estimates: { id: string; number: string; status: EstimateStatus; can_respond: boolean; total: string; currency: string; created_at: string }[];
   invoices?: CustomerInvoice[];
 };
 

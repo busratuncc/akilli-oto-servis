@@ -6792,6 +6792,8 @@ def public_estimate_decision(
     )
     if estimate_record.work_order.status == "cancelled":
         raise HTTPException(status_code=409, detail="İptal edilmiş iş emrinin teklifi yanıtlanamaz")
+    if payload.token is None and estimate_record.work_order.delivered_at is not None:
+        raise HTTPException(status_code=409, detail="Teslim edilmiş iş emrinin teklifi yanıtlanamaz")
     if estimate.is_expired(estimate_record.approval_expires_at):
         if estimate_record.status == "sent":
             estimate_record.status = "expired"

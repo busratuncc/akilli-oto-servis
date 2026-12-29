@@ -1614,7 +1614,7 @@ class EstimateRead(EstimatePaymentSummary):
     notes: str | None
     valid_until: date
     approval_expires_at: datetime | None
-    responded_at: datetime | None
+    responded_at: UtcTimestamp | None
     response_note: str | None
     created_at: datetime
     updated_at: datetime
@@ -1703,7 +1703,7 @@ class EstimatePublicRead(EstimatePaymentSummary):
     notes: str | None
     valid_until: date
     approval_expires_at: datetime | None
-    responded_at: datetime | None
+    responded_at: UtcTimestamp | None
     response_note: str | None
     line_items: list[EstimateLineRead]
     service_progress: CustomerProgressRead | None

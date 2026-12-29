@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
@@ -145,6 +145,7 @@ def test_verified_customer_sees_only_assigned_visits_and_shared_estimates(client
         shared = next(row for row in rows if row["id"] == vehicle)
         assert [entry["id"] for entry in shared["visits"]] == [visit["id"]]
         assert [offer["id"] for offer in shared["estimates"]] == [sent["id"]]
+        assert shared["estimates"][0]["can_respond"]
         assert checked(other.get("/api/customer/vehicles"))[0]["visits"][0]["id"] == previous["id"]
         assert "İç teknik not" not in driver.post(f"{public_visit}/details", json={}).text
         assert other.post(f"{public_visit}/details", json={}).status_code == 404
@@ -153,6 +154,9 @@ def test_verified_customer_sees_only_assigned_visits_and_shared_estimates(client
         assert driver.post(f"/api/public/estimates/{draft['id']}/details", json={}).status_code == 404
         assert other.post(f"{public_estimate}/decision", json={"decision": "approved"}).status_code == 404
         assert checked(driver.post(f"{public_estimate}/decision", json={"decision": "approved"}))["status"] == "approved"
+        owner_estimates = checked(owner.get("/api/estimates"))
+        approved = next(item for item in owner_estimates if item["id"] == sent["id"])
+        assert approved["status"] == "approved" and approved["responded_at"]
         assert other.post(f"{public_estimate}/photos", json={}).status_code == 404
         assert driver.get(email_path).status_code == 401
 
@@ -186,6 +190,54 @@ def test_verified_customer_sees_only_assigned_visits_and_shared_estimates(client
         assert driver.post(f"{public_estimate}/details", json={}).status_code == 404
         assert checked(other.post(f"{public_estimate}/details", json={}))["status"] == "converted"
         assert checked(driver.get("/api/customer/vehicles"))[0]["visits"][0]["id"] == extra_visit["id"]
+
+
+def test_customer_can_reject_and_closed_estimates_cannot_be_answered(clients, monkeypatch):
+    owner, other_workshop = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    email = "driver@example.com"
+    vehicle = create_vehicle(owner, "PORTAL-DECISIONS")
+
+    def send_estimate():
+        order = create_order(owner, vehicle, "P0299", customer_email=email)
+        created = checked(owner.post(f"/api/work-orders/{order['id']}/estimates", json={
+            "valid_until": str(scheduling.workshop_today() + timedelta(days=5)),
+            "line_items": [{"item_type": "labor", "description": "İşçilik", "quantity": 1, "unit_price": 500}],
+        }), 201)
+        checked(owner.post(f"/api/estimates/{created['id']}/send"))
+        return order["id"], created["id"]
+
+    _, rejected_id = send_estimate()
+    _, expired_id = send_estimate()
+    cancelled_order, cancelled_id = send_estimate()
+    delivered_order, delivered_id = send_estimate()
+    checked(owner.patch(f"/api/work-orders/{cancelled_order}", json={"status": "cancelled"}))
+    with main.SessionLocal() as db:
+        now = datetime.now(timezone.utc)
+        db.get(models.Estimate, UUID(expired_id)).approval_expires_at = now - timedelta(days=1)
+        db.get(models.WorkOrder, UUID(delivered_order)).delivered_at = now
+        db.commit()
+
+    payload = {"decision": "rejected", "note": "  Daha sonra yaptıracağım.  "}
+    path = f"/api/public/estimates/{rejected_id}/decision"
+    with TestClient(main.app) as driver, TestClient(main.app) as anonymous:
+        assert anonymous.post(path, json=payload).status_code == 401
+        sign_in(driver, codes, email)
+        rejected = checked(driver.post(path, json=payload))
+        assert rejected["status"] == "rejected" and rejected["responded_at"]
+        assert rejected["response_note"] == "Daha sonra yaptıracağım."
+        assert checked(driver.post(path, json={"decision": "rejected", "note": "Yeni not"})) == rejected
+        assert driver.post(path, json={"decision": "approved"}).status_code == 409
+        for estimate_id, status_code in ((expired_id, 410), (cancelled_id, 409), (delivered_id, 409)):
+            assert driver.post(f"/api/public/estimates/{estimate_id}/decision", json=payload).status_code == status_code
+        [entry] = checked(driver.get("/api/customer/vehicles"))
+        assert not any(offer["can_respond"] for offer in entry["estimates"])
+
+    manager_view = next(item for item in checked(owner.get("/api/estimates")) if item["id"] == rejected_id)
+    for field in ("status", "responded_at", "response_note"):
+        assert manager_view[field] == rejected[field]
+    assert checked(other_workshop.get("/api/estimates")) == []
 
 
 def test_customer_invoice_status_balance_and_pdf_follow_the_intake_account(clients, monkeypatch):

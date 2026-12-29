@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Clock3,
@@ -21,6 +21,8 @@ import { useI18n } from "../i18n";
 import type { CustomerPaymentStage, PublicEstimate } from "../types";
 import { formatCurrency, formatDate, formatDateOnly } from "../utils";
 
+type EstimateDecision = "approved" | "rejected";
+
 export function EstimateApprovalPage() {
   const { language, t } = useI18n();
   const { estimateId = "" } = useParams();
@@ -32,6 +34,10 @@ export function EstimateApprovalPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [pendingDecision, setPendingDecision] = useState<EstimateDecision | null>(null);
+  const [decisionSaved, setDecisionSaved] = useState(false);
+  const decisionConfirmation = useRef<HTMLElement>(null);
+  const decisionResult = useRef<HTMLDivElement>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState("");
   const [photoVersion, setPhotoVersion] = useState(0);
@@ -55,6 +61,14 @@ export function EstimateApprovalPage() {
     return () => { active = false; };
   }, [estimateId, t, token]);
 
+  useEffect(() => {
+    if (decisionSaved) decisionResult.current?.focus();
+  }, [decisionSaved]);
+
+  useEffect(() => {
+    if (pendingDecision) decisionConfirmation.current?.focus();
+  }, [pendingDecision]);
+
   async function refresh() {
     setRefreshing(true);
     setRefreshError("");
@@ -74,16 +88,21 @@ export function EstimateApprovalPage() {
     }
   }
 
-  async function decide(decision: "approved" | "rejected") {
+  async function decide(decision: EstimateDecision) {
     setSubmitting(true);
     setError("");
     try {
       const updated = await api.publicEstimateDecision(estimateId, token, decision, note.trim() || null);
       setEstimate(updated);
-      if (testCardPaymentsEnabled && decision === "approved" && updated.deposit_state === "awaiting_payment") {
+      setPendingDecision(null);
+      if (!token) setDecisionSaved(true);
+      if (token && testCardPaymentsEnabled && decision === "approved" && updated.deposit_state === "awaiting_payment") {
         await pay("deposit");
       }
     } catch (requestError) {
+      if (!token && requestError instanceof ApiError && [401, 404, 409, 410].includes(requestError.status)) {
+        await refresh();
+      }
       setError(requestError instanceof Error ? requestError.message : t("publicEstimate.decisionError"));
     } finally {
       setSubmitting(false);
@@ -120,16 +139,17 @@ export function EstimateApprovalPage() {
 
   if (!estimate) return null;
   const decided = ["approved", "rejected", "converted"].includes(estimate.status);
-  const actionable = estimate.status === "sent" && estimate.service_progress?.status !== "cancelled";
+  const serviceStatus = estimate.service_progress?.status;
+  const actionable = estimate.status === "sent" && serviceStatus !== "cancelled" && (token !== null || serviceStatus !== "delivered");
   const paymentStage = estimate.deposit_state === "awaiting_payment" ? "deposit"
     : estimate.balance_payment_available ? "balance" : null;
 
   return <div className="public-estimate-page">
     <div className="public-estimate-shell">
-      <header className="public-estimate-header"><span className="brand-mark"><Wrench size={21} /></span><div><strong>{estimate.workshop_name}</strong><small>{t("tracking.header")}</small></div><span className="public-security"><ShieldCheck size={16} /> {t("publicEstimate.privateLink")}</span></header>
+      <header className="public-estimate-header"><span className="brand-mark"><Wrench size={21} /></span><div><strong>{estimate.workshop_name}</strong><small>{t("tracking.header")}</small></div><span className="public-security"><ShieldCheck size={16} /> {t(token ? "publicEstimate.privateLink" : "publicEstimate.customerAccount")}</span></header>
 
       <main className="public-estimate-content">
-        {decided && <div className={`decision-banner decision-${estimate.status}`}>
+        {decided && <div className={`decision-banner decision-${estimate.status}`} ref={decisionResult} tabIndex={-1} role="status">
           {estimate.status === "rejected" ? <XCircle size={24} /> : <CheckCircle2 size={24} />}
           <span><strong>{t(`publicEstimate.result.${estimate.status}`)}</strong><small>{estimate.status === "converted" ? t("publicEstimate.convertedHelp") : t("publicEstimate.decisionRecorded")}</small></span>
         </div>}
@@ -164,10 +184,24 @@ export function EstimateApprovalPage() {
         {actionable && <section className="public-decision" id="estimate-decision" tabIndex={-1}>
           <div><h3>{t("publicEstimate.decisionTitle")}</h3><p>{t("publicEstimate.decisionHelp")}</p></div>
           <label>{t("publicEstimate.optionalNote")}<textarea rows={3} maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} placeholder={t("publicEstimate.notePlaceholder")} /></label>
-          <div className="public-decision-actions">
-            <button className="reject-button" disabled={refreshing || submitting} onClick={() => void decide("rejected")}><XCircle size={18} /> {t("publicEstimate.reject")}</button>
-            <button className="approve-button" disabled={refreshing || submitting} onClick={() => void decide("approved")}><CheckCircle2 size={18} /> {submitting ? t("common.saving") : t(testCardPaymentsEnabled && Number(estimate.deposit_required) > 0 ? "estimate.approveAndContinue" : "publicEstimate.approve")}</button>
-          </div>
+          {!token && pendingDecision ? <>
+            <strong ref={decisionConfirmation} tabIndex={-1}>{t(pendingDecision === "approved" ? "publicEstimate.confirmApprove" : "publicEstimate.confirmReject")}</strong>
+            <div className="public-decision-actions">
+              <button type="button" className="ghost-button" disabled={refreshing || submitting} onClick={() => {
+                setPendingDecision(null);
+                setError("");
+                document.getElementById("estimate-decision")?.focus();
+              }}>{t("common.cancel")}</button>
+              <button type="button" className={pendingDecision === "approved" ? "approve-button" : "reject-button"} disabled={refreshing || submitting}
+                onClick={() => void decide(pendingDecision)}>{t(submitting ? "common.saving" : "publicEstimate.sendDecision")}</button>
+            </div>
+          </> : <div className="public-decision-actions">
+            <button type="button" className="reject-button" disabled={refreshing || submitting}
+              onClick={() => token ? void decide("rejected") : setPendingDecision("rejected")}><XCircle size={18} /> {t("publicEstimate.reject")}</button>
+            <button type="button" className="approve-button" disabled={refreshing || submitting}
+              onClick={() => token ? void decide("approved") : setPendingDecision("approved")}><CheckCircle2 size={18} /> {submitting ? t("common.saving") : t(token && testCardPaymentsEnabled && Number(estimate.deposit_required) > 0 ? "estimate.approveAndContinue" : "publicEstimate.approve")}</button>
+          </div>}
+          {error && <div className="card-form-error" role="alert">{error}</div>}
         </section>}
 
         {estimate.status !== "cancelled" && estimate.service_progress?.status !== "cancelled" && (Number(estimate.deposit_required) > 0 || estimate.status === "converted") && <section className="public-decision" id="estimate-payment" tabIndex={-1}>
@@ -191,7 +225,7 @@ export function EstimateApprovalPage() {
           {estimate.extras.some((item) => item.status === "pending") ? <p>{t("extra.paymentHold")}</p>
             : testCardPaymentsEnabled && estimate.status === "converted" && Number(estimate.balance_due) > 0 && !paymentStage && <p>{t("estimate.balanceAfterRepair")}</p>}
         </section>}
-        {error && <div className="card-form-error" role="alert">{error}</div>}
+        {!actionable && error && <div className="card-form-error" role="alert">{error}</div>}
         {estimate.handover && <CustomerHandover receipt={estimate.handover} resource="estimates"
           id={estimateId} token={token} />}
         <CustomerWorkOrderPhotos key={`${estimateId}:${token}:${photoVersion}`} id={estimateId} token={token} />
