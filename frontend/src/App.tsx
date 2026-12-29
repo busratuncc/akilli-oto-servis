@@ -5,7 +5,7 @@ import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-r
 import { api, ApiError } from "./api";
 import { canOpenPage } from "./access";
 import { Sidebar } from "./components/Sidebar";
-import { PartReadyNotifications } from "./components/PartReadyNotifications";
+import { WorkshopNotifications } from "./components/PartReadyNotifications";
 import { useI18n } from "./i18n";
 import { sendToMobilePanel } from "./mobilePanel";
 import { testCardPaymentsEnabled } from "./releaseConfig";
@@ -299,7 +299,7 @@ function WorkshopApp() {
             <label className="compact-select" title={t("common.language")}><Languages size={16} /><select value={language} onChange={(event) => void changeLanguage(event.target.value as "tr" | "en")}><option value="tr">TR</option><option value="en">EN</option></select></label>
             <button className="icon-button" title={theme === "dark" ? t("common.light") : t("common.dark")} onClick={toggleTheme}>{theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}</button>
             <button className="icon-button" title={t("common.refresh")} onClick={() => void refresh()} disabled={loading}><RefreshCw size={18} className={loading ? "spin" : ""} /></button>
-            {user.role !== "advisor" && <PartReadyNotifications key={`${user.id}:${user.workshop_id ?? user.id}`} onOpenOrder={refresh} />}
+            <WorkshopNotifications key={`${user.id}:${user.workshop_id ?? user.id}:${user.role}`} role={user.role} onOpenOrder={refresh} />
             <button className="user-button" title={`${user.full_name} · ${user.email}`} onClick={() => void logout()}><span>{user.full_name.split(" ")[0]}</span><LogOut size={17} /><span className="sr-only">{t("common.logout")}</span></button>
           </div>
         </header>

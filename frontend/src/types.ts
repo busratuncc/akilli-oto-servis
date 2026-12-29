@@ -1030,6 +1030,14 @@ export type InspectionReport = {
 };
 
 export type EstimateStatus = "draft" | "sent" | "approved" | "rejected" | "expired" | "converted" | "cancelled";
+
+export type EstimateDecisionNotification = {
+  id: string;
+  estimate_id: string;
+  estimate_number: string;
+  decision: "approved" | "rejected";
+  created_at: string;
+};
 export type DepositMode = "percent" | "fixed" | "full";
 export type CustomerPaymentStage = "deposit" | "balance";
 

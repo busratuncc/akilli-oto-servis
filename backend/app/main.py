@@ -6603,6 +6603,48 @@ def create_estimate(
     return estimate_read(get_estimate_or_404(estimate_record.id, request.state.owner_id, db))
 
 
+ESTIMATE_DECISION_EVENTS = {"estimate.approved": "approved", "estimate.rejected": "rejected"}
+
+
+def estimate_decision_events(owner_id: uuid.UUID):
+    event, offer = models.AuditEvent, models.Estimate
+    return (
+        select(event.id, event.event_type, event.created_at, offer.id.label("estimate_id"), offer.estimate_number)
+        .join(offer, offer.id == event.entity_id)
+        .where(event.user_id == owner_id, offer.owner_id == owner_id, event.entity_type == "estimate",
+               event.event_type.in_(ESTIMATE_DECISION_EVENTS))
+    )
+
+
+@app.get(f"{settings.api_prefix}/estimate-decision-notifications", response_model=list[schemas.EstimateDecisionNotification])
+def list_estimate_decision_notifications(request: Request, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    event, receipt = models.AuditEvent, models.EstimateDecisionReadReceipt
+    unread = estimate_decision_events(request.state.owner_id).where(~select(receipt.event_id).where(
+        receipt.event_id == event.id, receipt.user_id == request.state.user.id,
+    ).exists())
+    return [
+        schemas.EstimateDecisionNotification(
+            id=row.id, estimate_id=row.estimate_id, estimate_number=row.estimate_number,
+            decision=ESTIMATE_DECISION_EVENTS[row.event_type], created_at=row.created_at,
+        )
+        for row in db.execute(unread.order_by(event.created_at.desc(), event.id.desc()))
+    ]
+
+
+@app.patch(f"{settings.api_prefix}/estimate-decision-notifications/{{event_id}}/read", status_code=204)
+def read_estimate_decision_notification(event_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+    event, receipt = models.AuditEvent, models.EstimateDecisionReadReceipt
+    notice = db.execute(estimate_decision_events(request.state.owner_id).where(event.id == event_id)
+                        .with_for_update(of=event)).one_or_none()
+    if notice is None:
+        raise HTTPException(status_code=404, detail="Bildirim bulunamadı")
+    user_id = request.state.user.id
+    if db.get(receipt, (notice.id, user_id)) is None:
+        db.add(receipt(event_id=notice.id, user_id=user_id))
+        db.commit()
+
+
 @app.get(f"{settings.api_prefix}/estimates", response_model=list[schemas.EstimateRead])
 def list_estimates(
     request: Request,
@@ -6836,6 +6878,7 @@ def public_estimate_decision(
             entity_type="estimate",
             entity_id=estimate_record.id,
             event_data={"estimate_number": estimate_record.estimate_number},
+            created_at=estimate_record.responded_at,
         )
         db.commit()
     workshop_name = db.scalar(

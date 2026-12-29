@@ -364,6 +364,18 @@ class AuditEvent(Base):
     user: Mapped[User] = relationship(back_populates="audit_events", foreign_keys=[user_id])
 
 
+class EstimateDecisionReadReceipt(Base):
+    __tablename__ = "estimate_decision_read_receipts"
+
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("audit_events.id", ondelete="CASCADE"), primary_key=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True,
+    )
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Technician(Base):
     __tablename__ = "technicians"
     __table_args__ = (

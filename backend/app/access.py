@@ -49,6 +49,7 @@ ADVISOR = {
     "list_appointment_intake", "create_appointment_intake",
     "list_maintenance_reminders", "update_maintenance_reminder", "schedule_summary",
     "create_estimate", "list_estimates", "update_estimate", "send_estimate_for_approval",
+    "list_estimate_decision_notifications", "read_estimate_decision_notification",
     "request_estimate_extra", "withdraw_estimate_extra", "convert_estimate_to_invoice",
     "list_inventory_parts", "inventory_summary", "list_stock_movements", "list_stock_reservations",
     "list_stock_movement_page", "export_stock_movements", "download_stock_movements_pdf",

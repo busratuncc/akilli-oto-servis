@@ -58,6 +58,7 @@ import type {
   PartOrder,
   PartDeliveryImpact,
   PartReadyNotification,
+  EstimateDecisionNotification,
   PartNotificationStatus,
   WorkshopPartReminder,
   PartReminderBatch,
@@ -652,7 +653,11 @@ export const api = {
     method: "PATCH",
     body: JSON.stringify(payload),
   }),
-  listEstimates: () => request<Estimate[]>("/estimates"),
+  listEstimates: () => request<Estimate[]>("/estimates", { cache: "no-store" }),
+  estimateDecisionNotifications: (signal?: AbortSignal) =>
+    request<EstimateDecisionNotification[]>("/estimate-decision-notifications", { signal, cache: "no-store" }),
+  readEstimateDecisionNotification: (id: string) =>
+    request<void>(`/estimate-decision-notifications/${id}/read`, { method: "PATCH" }),
   createEstimate: (workOrderId: string, payload: {
     line_items: InvoiceCreatePayload["line_items"];
     discount_amount: string;

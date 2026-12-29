@@ -8,7 +8,7 @@ from app import auth, customer_portal, customer_tracking, main, models, scheduli
 from app.config import settings
 from test_financial_pdf import pdf_pages
 from test_speech_and_estimate_changes import checked, proposal
-from test_team_and_photos import sample_image
+from test_team_and_photos import create_invite, sample_image
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
 
 
@@ -238,6 +238,60 @@ def test_customer_can_reject_and_closed_estimates_cannot_be_answered(clients, mo
     for field in ("status", "responded_at", "response_note"):
         assert manager_view[field] == rejected[field]
     assert checked(other_workshop.get("/api/estimates")) == []
+
+
+def test_estimate_decisions_notify_only_the_estimate_team_and_reads_are_per_account(clients, monkeypatch):
+    owner, teammate = clients
+    notices_path = "/api/estimate-decision-notifications"
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    email = "notification-driver@example.com"
+    vehicle = create_vehicle(owner, "NOTICE-ESTIMATE")
+    _, invite = create_invite(owner, "shop2@example.com", "mechanic")
+    checked(teammate.post("/api/team/accept", json=invite))
+    [member] = checked(owner.get("/api/team/members"))
+    assert teammate.get(notices_path).status_code == 403
+
+    offers = []
+    with TestClient(main.app) as customer:
+        sign_in(customer, codes, email)
+        assert customer.get(notices_path).status_code == 401
+        for decision in ("approved", "rejected"):
+            order = create_order(owner, vehicle, "P0299", customer_email=email)
+            offer = checked(owner.post(f"/api/work-orders/{order['id']}/estimates", json={
+                "valid_until": str(scheduling.workshop_today() + timedelta(days=5)),
+                "line_items": [{"item_type": "labor", "description": "Bakım", "quantity": 1, "unit_price": 500}],
+            }), 201)
+            checked(owner.post(f"/api/estimates/{offer['id']}/send"))
+            path = f"/api/public/estimates/{offer['id']}/decision"
+            reply = checked(customer.post(path, json={"decision": decision}))
+            replay = checked(customer.post(path, json={"decision": decision}))
+            assert replay["status"] == reply["status"] == decision
+            assert replay["responded_at"] == reply["responded_at"]
+            offers.append((offer, reply))
+
+    result = owner.get(notices_path)
+    assert result.headers["cache-control"] == "private, no-store"
+    notifications = checked(result)
+    assert [notice["decision"] for notice in notifications] == ["rejected", "approved"]
+    for notice, (offer, reply) in zip(notifications, reversed(offers), strict=True):
+        assert notice["estimate_id"] == offer["id"]
+        assert notice["estimate_number"] == offer["estimate_number"]
+        assert notice["created_at"] == reply["responded_at"]
+
+    read_path = f"{notices_path}/{notifications[0]['id']}/read"
+    assert teammate.patch(read_path).status_code == 403
+    assert owner.patch(read_path).status_code == 204
+    assert owner.patch(read_path).status_code == 204
+    assert checked(owner.get(notices_path)) == notifications[1:]
+
+    assert owner.patch(f"/api/team/members/{member['id']}", json={"role": "advisor"}).status_code == 204
+    assert checked(teammate.get(notices_path)) == notifications
+    assert teammate.patch(read_path).status_code == 204
+    assert checked(teammate.get(notices_path)) == notifications[1:]
+    assert owner.delete(f"/api/team/members/{member['id']}").status_code == 204
+    assert checked(teammate.get(notices_path)) == []
+    assert teammate.patch(read_path).status_code == 404
 
 
 def test_customer_invoice_status_balance_and_pdf_follow_the_intake_account(clients, monkeypatch):

@@ -60,6 +60,11 @@ h1, h2, h3, h4, p { margin-top: 0; }
 .part-ready-menu ul { max-height: min(380px, 60vh); overflow: auto; margin: 0; padding: 0; list-style: none; }
 .part-ready-menu li { display: grid; gap: 5px; padding: 9px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .part-ready-menu li button { justify-self: start; }
+.part-ready-menu .workshop-notice-button { display: grid; gap: 5px; justify-items: start; width: 100%; padding: 7px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: inherit; text-align: start; }
+.workshop-notice-button:hover, .workshop-notice-button:focus-visible { border-color: var(--orange); }
+.workshop-notice-button:disabled { opacity: .65; }
+.workshop-notice-button .estimate-status { align-items: center; gap: 5px; white-space: normal; }
+.workshop-notice-button small { color: var(--muted); }
 .user-button { min-height: 38px; max-width: 180px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border: 1px solid var(--border); border-radius: 10px; color: #53606d; background: #fff; }
 .user-button span:first-child { overflow: hidden; max-width: 120px; text-overflow: ellipsis; white-space: nowrap; font-size: .74rem; font-weight: 750; }
 .user-button:hover { color: #b04632; border-color: #efb9ae; }
@@ -1528,6 +1533,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .estimate-status-rejected { color: #a93f35; background: #fff0ed; }
 .estimate-status-expired { color: #687381; background: #eef0f2; }
 .estimate-detail { position: sticky; top: 94px; }
+.estimate-detail:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
 .estimate-invoice-label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); font-size: .73rem; font-weight: 700; }
 .estimate-payment-summary { margin-top: 16px; border: 1px solid var(--payment-edge, var(--border)); border-radius: 14px; background: var(--surface); overflow: hidden; }
 .estimate-payment-heading { display: flex; align-items: center; gap: 11px; padding: 13px 14px; background: var(--payment-tint, var(--surface)); color: var(--payment-accent, var(--muted)); }

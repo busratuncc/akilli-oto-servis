@@ -1,4 +1,4 @@
-import { FormEvent, Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -14,7 +14,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { api } from "../api";
@@ -100,9 +100,12 @@ function DepositForm({ amount, saving, onRecord }: {
 export function EstimatesPage({ canCollect, vehicles, orders, notify, reportError }: Props) {
   const { language, t } = useI18n();
   const navigate = useNavigate();
+  const navigationKey = useLocation().key;
   const creation = useCreationPage();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const trackedOrderId = searchParams.get("workOrder");
+  const linkedEstimateId = searchParams.get("estimate");
+  const detailPanel = useRef<HTMLElement>(null);
   const [estimates, setEstimates] = useState<Estimate[]>([]);
   const [parts, setParts] = useState<InventoryPart[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -141,7 +144,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
     }
   }, [reportError, t, trackedOrderId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, linkedEstimateId, navigationKey]);
   useEffect(() => {
     const reloadOnFocus = () => { void load(); };
     window.addEventListener("focus", reloadOnFocus);
@@ -167,7 +170,14 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
   const depositEstimateId = creation.mode === "deposit" ? creation.recordId : null;
   const actionEstimateId = estimateAction ? creation.recordId : null;
   const convertingEstimateId = creation.mode === "convert" ? creation.recordId : null;
-  const selected = visibleEstimates.find((item) => item.id === (depositEstimateId ?? actionEstimateId ?? convertingEstimateId ?? selectedId)) ?? null;
+  const activeEstimateId = depositEstimateId ?? actionEstimateId ?? convertingEstimateId ?? linkedEstimateId ?? selectedId;
+  const selected = visibleEstimates.find((item) => item.id === activeEstimateId) ?? null;
+  const displayLinkedEstimate = !loading && Boolean(linkedEstimateId && selected?.id === linkedEstimateId) && !creation.mode;
+  useEffect(() => {
+    if (!displayLinkedEstimate) return;
+    detailPanel.current?.focus({ preventScroll: true });
+    detailPanel.current?.scrollIntoView({ block: "nearest" });
+  }, [displayLinkedEstimate, linkedEstimateId, navigationKey]);
   const selectedOrder = selected ? orderMap.get(selected.work_order_id) : undefined;
   const canConvert = selected?.status === "approved" && ["not_required", "paid"].includes(selected.deposit_state)
     && !selected.extras.some((item) => item.status === "pending");
@@ -197,6 +207,15 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
     rejected: visibleEstimates.filter((item) => item.status === "rejected").length,
   }), [visibleEstimates]);
   const preview = useMemo(() => invoicePreview(lines, discount), [lines, discount]);
+
+  function selectEstimate(id: string) {
+    setSelectedId(id);
+    if (linkedEstimateId) {
+      const query = new URLSearchParams(searchParams);
+      query.delete("estimate");
+      setSearchParams(query, { replace: true });
+    }
+  }
 
   function updateLine(index: number, field: keyof DraftLine, value: string | null) {
     setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, [field]: value } : line));
@@ -237,7 +256,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
       setNotes("");
       setDepositMode("percent");
       setDepositValue("20");
-      setSelectedId(created.id);
+      selectEstimate(created.id);
       notify(t("estimate.created", { number: created.estimate_number }));
       await load();
     } catch (error) {
@@ -423,7 +442,7 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
       const vehicle = order ? vehicleMap.get(order.vehicle_id) : null;
       const itemInvoice = item.invoice_summary;
       const itemPayment = itemInvoice && estimatePaymentStatus(itemInvoice);
-      return <button className={`estimate-row ${selectedId === item.id ? "selected" : ""}`} key={item.id} onClick={() => setSelectedId(item.id)}>
+      return <button className={`estimate-row ${selected?.id === item.id ? "selected" : ""}`} key={item.id} onClick={() => selectEstimate(item.id)}>
         <span className="estimate-row-icon"><FileCheck2 size={18} /></span>
         <span className="estimate-row-copy"><strong>{item.estimate_number}</strong><small>{vehicle?.anonymous_code ?? orderCode(item.work_order_id)} · {formatDateOnly(item.valid_until, language)}</small></span>
         <span className="estimate-row-total">
@@ -436,7 +455,8 @@ export function EstimatesPage({ canCollect, vehicles, orders, notify, reportErro
       </button>;
     })}{visibleEstimates.length === 0 && <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.empty")}</p><small>{t("estimate.emptyHelp")}</small></div>}</div>}</div>
 
-      <aside className="panel estimate-detail">{!selected ? <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t("estimate.select")}</p></div> : <Fragment key={selected.id}>
+      <aside className="panel estimate-detail" ref={detailPanel} tabIndex={-1} aria-label={selected?.estimate_number}>
+      {!selected ? <div className="empty-state tall-empty"><FileCheck2 size={32} /><p>{t(linkedEstimateId ? (loading ? "estimate.loading" : "estimate.notFound") : "estimate.select")}</p></div> : <Fragment key={selected.id}>
         <div className="detail-head">
           <div><span className="section-kicker">{selected.estimate_number}</span><h3>{formatCurrency(invoice?.total_amount ?? selected.revised_total, language, selected.currency)}</h3></div>
           {invoice ? <span className="estimate-invoice-label"><ReceiptText size={15} aria-hidden="true" />{t(`estimate.status.${selected.status}`)}</span>

@@ -1484,6 +1484,16 @@ ManualDepositMethod = Literal["cash", "card_pos", "bank_transfer"]
 EstimateStatus = Literal["draft", "sent", "approved", "rejected", "expired", "converted", "cancelled"]
 
 
+class EstimateDecisionNotification(BaseModel):
+    id: uuid.UUID
+    estimate_id: uuid.UUID
+    estimate_number: str
+    decision: Literal["approved", "rejected"]
+    created_at: UtcTimestamp
+
+
+
+
 class InvoiceLineCreate(BaseModel):
     item_type: InvoiceItemType
     inventory_part_id: uuid.UUID | None = None
