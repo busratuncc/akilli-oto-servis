@@ -4777,6 +4777,17 @@ def render_invoice_pdf(invoice: models.Invoice, language: schemas.Language, db: 
     return pdf_response(financial_pdf.invoice(data, workshop, vehicle, language), data.invoice_number)
 
 
+def apply_invoice_payment(invoice: models.Invoice, payment: models.Payment) -> None:
+    invoice.payments.append(payment)
+    finance.update_status(invoice)
+    if invoice.work_order.customer_email is not None:
+        payment.customer_notification = models.CustomerInvoicePaymentNotification(
+            recipient_email=invoice.work_order.customer_email,
+            balance_due=finance.balance_due(invoice),
+            recorded_at=datetime.now(timezone.utc),
+        )
+
+
 @app.post(
     f"{settings.api_prefix}/invoices/{{invoice_id}}/payments",
     response_model=schemas.InvoiceRead,
@@ -4813,9 +4824,7 @@ def record_payment(
         reference=payload.reference.strip() if payload.reference else None,
         notes=payload.notes.strip() if payload.notes else None,
     )
-    invoice.payments.append(payment)
-    finance.update_status(invoice)
-    db.add(payment)
+    apply_invoice_payment(invoice, payment)
     db.flush()
     auth.add_audit_event(
         db,
@@ -5029,11 +5038,9 @@ def verify_test_card_challenge(
         reference=f"3DS-{challenge.id.hex[:10].upper()}",
         notes="Yerel test bankası 3D Secure simülasyonu",
     )
-    invoice.payments.append(payment)
-    finance.update_status(invoice)
+    apply_invoice_payment(invoice, payment)
     challenge.status = "succeeded"
     challenge.completed_at = datetime.now(timezone.utc)
-    db.add(payment)
     db.flush()
     auth.add_audit_event(
         db,
@@ -7124,8 +7131,7 @@ def verify_customer_payment(
                         amount=amount, method="test_card", reference=reference,
                         notes="Müşteri bağlantısından yapılan test ödemesi",
                     )
-                    invoice.payments.append(payment)
-                    finance.update_status(invoice)
+                    apply_invoice_payment(invoice, payment)
                     db.flush()
                     auth.add_audit_event(
                         db, record.owner_id, "card_payment.succeeded",

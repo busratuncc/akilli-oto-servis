@@ -105,6 +105,17 @@ class CustomerInvoiceNotice(BaseModel):
     issued_at: schemas.UtcTimestamp
 
 
+class CustomerInvoicePaymentNotice(BaseModel):
+    payment_id: uuid.UUID
+    invoice_id: uuid.UUID
+    invoice_number: str
+    workshop: str
+    amount: Decimal
+    balance_due: Decimal
+    currency: str
+    recorded_at: schemas.UtcTimestamp
+
+
 class CustomerInvoiceLine(BaseModel):
     id: uuid.UUID
     description: str
@@ -313,6 +324,54 @@ def read_invoice_notification(invoice_id: uuid.UUID, account: models.CustomerAcc
         raise HTTPException(status_code=404, detail="Fatura bildirimi bulunamadı")
     if notice.read_at is None:
         notice.read_at = datetime.now(timezone.utc)
+        db.commit()
+
+
+def invoice_payment_notices_for_customer(email: str, *columns):
+    invoice, payment, notice = models.Invoice, models.Payment, models.CustomerInvoicePaymentNotification
+    return (
+        invoices_for_customer(email, *columns)
+        .join(payment, payment.invoice_id == invoice.id)
+        .join(notice, notice.payment_id == payment.id)
+        .where(notice.recipient_email == email)
+    )
+
+
+@router.get("/invoice-payment-notifications", response_model=list[CustomerInvoicePaymentNotice])
+def list_invoice_payment_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+                                       db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    invoice, payment, notice = models.Invoice, models.Payment, models.CustomerInvoicePaymentNotification
+    rows = db.execute(
+        invoice_payment_notices_for_customer(
+            account.email, notice.payment_id, invoice.id.label("invoice_id"), invoice.invoice_number,
+            models.User.workshop_name, payment.amount, notice.balance_due, invoice.currency, notice.recorded_at,
+        ).join(models.User, models.User.id == invoice.owner_id)
+        .where(notice.read_at.is_(None))
+        .order_by(notice.recorded_at.desc(), notice.payment_id)
+    )
+    return [
+        CustomerInvoicePaymentNotice(
+            payment_id=row.payment_id, invoice_id=row.invoice_id, invoice_number=row.invoice_number,
+            workshop=row.workshop_name or "Akıllı Oto Servis",
+            amount=row.amount, balance_due=row.balance_due, currency=row.currency, recorded_at=row.recorded_at,
+        )
+        for row in rows
+    ]
+
+
+@router.patch("/invoice-payment-notifications/{payment_id}/read", status_code=204)
+def read_invoice_payment_notification(payment_id: uuid.UUID, account: models.CustomerAccount = Depends(require_customer),
+                                      db: Session = Depends(get_db)):
+    order, notice = models.WorkOrder, models.CustomerInvoicePaymentNotification
+    record = db.scalar(
+        invoice_payment_notices_for_customer(account.email, notice).where(notice.payment_id == payment_id)
+        .with_for_update(of=(order, notice))
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="Ödeme bildirimi bulunamadı")
+    if record.read_at is None:
+        record.read_at = datetime.now(timezone.utc)
         db.commit()
 
 

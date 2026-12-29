@@ -5,15 +5,23 @@ import { useNavigate } from "react-router-dom";
 import { ApiError } from "../api";
 import { customerApi } from "../customerPortal";
 import { useI18n } from "../i18n";
-import { formatDate } from "../utils";
+import { formatCurrency, formatDate } from "../utils";
 
 type CustomerNotice = {
-  kind: "estimate" | "invoice";
   id: string;
   number: string;
   workshop: string;
   date: string;
-};
+} & (
+  | { kind: "estimate" | "invoice" }
+  | { kind: "payment"; invoiceId: string; amount: string; balance: string; currency: string }
+);
+
+const noticeTitle = {
+  estimate: "customer.newEstimateNotification",
+  invoice: "customer.newInvoiceNotification",
+  payment: "customer.invoicePaymentNotification",
+} as const;
 
 export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const { language, t } = useI18n();
@@ -31,11 +39,12 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     async function load() {
       if (document.hidden) return;
       const requested = ++revision.current;
-      const [estimates, invoices] = await Promise.allSettled([
+      const [estimates, invoices, payments] = await Promise.allSettled([
         customerApi.estimateNotifications(controller.signal), customerApi.invoiceNotifications(controller.signal),
+        customerApi.invoicePaymentNotifications(controller.signal),
       ]);
       if (controller.signal.aborted || requested !== revision.current) return;
-      setLoadError(estimates.status === "rejected" || invoices.status === "rejected");
+      setLoadError([estimates, invoices, payments].some((result) => result.status === "rejected"));
       setItems((current) => {
         const estimateItems: CustomerNotice[] = estimates.status === "fulfilled"
           ? estimates.value.map((item) => ({
@@ -47,7 +56,13 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
             kind: "invoice", id: item.invoice_id, number: item.invoice_number, workshop: item.workshop, date: item.issued_at,
           }))
           : current?.filter((item) => item.kind === "invoice") ?? [];
-        return [...estimateItems, ...invoiceItems].sort((first, second) => Date.parse(second.date) - Date.parse(first.date));
+        const paymentItems: CustomerNotice[] = payments.status === "fulfilled"
+          ? payments.value.map((item) => ({
+            kind: "payment", id: item.payment_id, invoiceId: item.invoice_id, number: item.invoice_number,
+            workshop: item.workshop, date: item.recorded_at, amount: item.amount, balance: item.balance_due, currency: item.currency,
+          }))
+          : current?.filter((item) => item.kind === "payment") ?? [];
+        return [...estimateItems, ...invoiceItems, ...paymentItems].sort((first, second) => Date.parse(second.date) - Date.parse(first.date));
       });
     }
     void load();
@@ -75,16 +90,18 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     setBusy(true);
     setOpenError("");
     try {
-      if (item.kind === "invoice") await customerApi.readInvoiceNotification(item.id);
+      if (item.kind === "payment") await customerApi.readInvoicePaymentNotification(item.id);
+      else if (item.kind === "invoice") await customerApi.readInvoiceNotification(item.id);
       else await customerApi.readEstimateNotification(item.id);
       remove(item);
       if (details.current) details.current.open = false;
-      navigate(item.kind === "invoice" ? `/customer/invoices/${item.id}` : `/estimate-approval/${item.id}`,
-        { state: { fromCustomerPortal: true } });
+      const path = item.kind === "estimate" ? `/estimate-approval/${item.id}`
+        : `/customer/invoices/${item.kind === "payment" ? item.invoiceId : item.id}`;
+      navigate(path, { state: { fromCustomerPortal: true } });
     } catch (problem) {
       if (problem instanceof ApiError && problem.status === 404) {
         remove(item);
-        setOpenError(item.kind === "invoice" ? "customer.invoiceUnavailable" : "customer.estimateNotificationUnavailable");
+        setOpenError(item.kind === "estimate" ? "customer.estimateNotificationUnavailable" : "customer.invoiceUnavailable");
       } else {
         setOpenError(problem instanceof ApiError && problem.status === 401 ? "customer.sessionExpired" : "common.connectionError");
       }
@@ -102,9 +119,13 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       <h3>{label}</h3>
       {items?.length ? <ul>{items.map((item) => <li key={`${item.kind}:${item.id}`}>
         <button type="button" className="workshop-notice-button customer-notice-button" disabled={busy} onClick={() => void open(item)}>
-          <span className="customer-notice-title">{t(item.kind === "invoice" ? "customer.newInvoiceNotification" : "customer.newEstimateNotification")}<ArrowUpRight size={15} aria-hidden="true" /></span>
+          <span className="customer-notice-title">{t(noticeTitle[item.kind])}<ArrowUpRight size={15} aria-hidden="true" /></span>
           <strong>{item.number}</strong>
           <span>{item.workshop}</span>
+          {item.kind === "payment" && <span className="customer-notice-payment">
+            <span>{t("customer.paymentRecordedAmount")} <strong>{formatCurrency(item.amount, language, item.currency)}</strong></span>
+            <span>{t("customer.invoiceBalance")} <strong>{formatCurrency(item.balance, language, item.currency)}</strong></span>
+          </span>}
           <small><time dateTime={item.date}>{formatDate(item.date, language, "Europe/Istanbul")}</time></small>
         </button>
       </li>)}</ul> : !loadError && <p>{t(items ? "customer.noNotifications" : "common.loading")}</p>}

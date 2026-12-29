@@ -711,6 +711,9 @@ class Payment(Base):
 
     invoice: Mapped[Invoice | None] = relationship(back_populates="payments")
     refund: Mapped["DepositRefund | None"] = relationship(lazy="selectin")
+    customer_notification: Mapped["CustomerInvoicePaymentNotification | None"] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True,
+    )
 
 
 class DepositRefund(Base):
@@ -1015,6 +1018,18 @@ class CustomerInvoiceNotification(Base):
         UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="CASCADE"), primary_key=True,
     )
     recipient_email: Mapped[str] = mapped_column(String(320), index=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CustomerInvoicePaymentNotification(Base):
+    __tablename__ = "customer_invoice_payment_notifications"
+
+    payment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("payments.id", ondelete="CASCADE"), primary_key=True,
+    )
+    recipient_email: Mapped[str] = mapped_column(String(320), index=True)
+    balance_due: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

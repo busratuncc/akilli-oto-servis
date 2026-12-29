@@ -51,6 +51,17 @@ export type CustomerInvoiceNotice = {
   issued_at: string;
 };
 
+export type CustomerInvoicePaymentNotice = {
+  payment_id: string;
+  invoice_id: string;
+  invoice_number: string;
+  workshop: string;
+  amount: string;
+  balance_due: string;
+  currency: string;
+  recorded_at: string;
+};
+
 export type CustomerInvoiceDetails = CustomerInvoice & {
   workshop: string;
   vehicle: string;
@@ -92,6 +103,10 @@ export const customerApi = {
     request<CustomerInvoiceNotice[]>("/customer/invoice-notifications", { signal, cache: "no-store" }),
   readInvoiceNotification: (id: string) =>
     request<void>(`/customer/invoice-notifications/${id}/read`, { method: "PATCH" }),
+  invoicePaymentNotifications: (signal?: AbortSignal) =>
+    request<CustomerInvoicePaymentNotice[]>("/customer/invoice-payment-notifications", { signal, cache: "no-store" }),
+  readInvoicePaymentNotification: (id: string) =>
+    request<void>(`/customer/invoice-payment-notifications/${id}/read`, { method: "PATCH" }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

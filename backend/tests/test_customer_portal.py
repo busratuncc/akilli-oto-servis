@@ -456,6 +456,53 @@ def test_customer_invoice_status_balance_and_pdf_follow_the_intake_account(clien
         assert driver.patch(read_path).status_code == 404
 
 
+def test_invoice_payment_notices_preserve_each_payment_and_verify_current_customer(clients, monkeypatch):
+    owner, _ = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    vehicle = create_vehicle(owner, "PORTAL-PAYMENT-NOTICE")
+    order = create_order(owner, vehicle, "P0299", customer_email="driver@example.com")
+    line = {"item_type": "labor", "description": "Fren kontrolü", "quantity": 1, "unit_price": 1000, "tax_rate": 20}
+    invoice = checked(owner.post(f"/api/work-orders/{order['id']}/invoice", json={"line_items": [line]}), 201)
+    no_email = create_order(owner, vehicle, "P0299")
+    unlinked = checked(owner.post(f"/api/work-orders/{no_email['id']}/invoice", json={"line_items": [line]}), 201)
+    paid_unlinked = checked(owner.post(f"/api/invoices/{unlinked['id']}/payments", json={"method": "cash", "amount": 100}), 201)
+    with main.SessionLocal() as db:
+        assert db.get(models.CustomerInvoicePaymentNotification, UUID(paid_unlinked["payments"][0]["id"])) is None
+
+    inbox = "/api/customer/invoice-payment-notifications"
+    payment_path = f"/api/invoices/{invoice['id']}/payments"
+    assert owner.get(inbox).status_code == 401
+    with TestClient(main.app) as driver, TestClient(main.app) as other:
+        sign_in(driver, codes, "driver@example.com")
+        sign_in(other, codes, "other@example.com")
+        assert checked(driver.get(inbox)) == []
+        assert owner.post(payment_path, json={"method": "cash", "amount": 1201}).status_code == 409
+        assert checked(driver.get(inbox)) == []
+        checked(owner.post(payment_path, json={"method": "bank_transfer", "amount": 300, "reference": "PRIVATE-REF"}), 201)
+        checked(owner.post(payment_path, json={"method": "cash", "amount": 900, "notes": "İç tahsilat notu"}), 201)
+        response = driver.get(inbox)
+        assert response.headers["cache-control"] == "private, no-store"
+        final, partial = checked(response)
+        assert [(item["amount"], item["balance_due"]) for item in (final, partial)] == [("900.00", "0.00"), ("300.00", "900.00")]
+        assert all(item["invoice_id"] == invoice["id"] and item["invoice_number"] == invoice["invoice_number"] for item in (final, partial))
+        assert "PRIVATE-REF" not in response.text and "İç tahsilat notu" not in response.text
+        assert checked(other.get(inbox)) == []
+        read_path = f"{inbox}/{final['payment_id']}/read"
+        assert other.patch(read_path).status_code == 404
+        assert driver.patch(read_path).status_code == 204
+        assert driver.patch(read_path).status_code == 204
+        assert checked(driver.get(inbox)) == [partial]
+        assert checked(driver.get(f"/api/customer/invoices/{invoice['id']}"))["balance_due"] == "0.00"
+
+        checked(owner.patch(f"/api/work-orders/{order['id']}/customer-email", json={
+            "previous_email": "driver@example.com", "customer_email": "other@example.com",
+        }))
+        assert checked(driver.get(inbox)) == checked(other.get(inbox)) == []
+        assert driver.patch(f"{inbox}/{partial['payment_id']}/read").status_code == 404
+        assert other.patch(f"{inbox}/{partial['payment_id']}/read").status_code == 404
+
+
 def test_cancelled_invoice_returns_zero_balance_and_a_cancelled_pdf(clients, monkeypatch):
     owner, _ = clients
     codes = {}
