@@ -792,15 +792,6 @@ def service_tracking_progress(
     order: models.WorkOrder, *, closed: bool, next_action: schemas.CustomerNextAction | None = None,
     approved_at: datetime | None = None, deposit_paid_at: datetime | None = None, refunded_at: datetime | None = None,
 ) -> schemas.CustomerProgressRead:
-    if closed:
-        phase = "cancelled"
-    elif order.delivered_at:
-        phase = "delivered"
-    elif order.status == "draft":
-        phase = "received"
-    else:
-        phase = order.status
-
     events = [
         ("opened", order.created_at),
         ("approved", approved_at),
@@ -816,7 +807,7 @@ def service_tracking_progress(
     milestones.sort(key=lambda milestone: milestone.at)
     return schemas.CustomerProgressRead(
         **customer_delivery_update(order, closed=closed).model_dump(),
-        status=phase,
+        status="cancelled" if closed else customer_portal.order_status(order),
         next_action=next_action,
         milestones=milestones,
     )
@@ -2149,6 +2140,7 @@ def change_repair_timer(
         raise HTTPException(status_code=409, detail="Onarımın mevcut durumunda bu işlem yapılamaz")
     if payload.action != "pause":
         require_repair_clearance(work_order_estimate(order.id, db))
+    previous_status = customer_portal.order_status(order)
     if payload.action == "finish":
         require_no_open_part_orders(db, order.id)
         order.status = "completed"
@@ -2158,6 +2150,7 @@ def change_repair_timer(
     elif payload.action in {"start", "resume"}:
         order.status = "repairing"
     repair_timer.move(db, order, now, payload.action, payload.reason)
+    customer_portal.notify_service_status_change(db, order, previous_status)
     db.commit()
     return repair_timer.read(order, now)
 
@@ -2245,11 +2238,13 @@ def update_part_order(
         ).exists()
     )):
         if job.status == "waiting_parts":
+            previous_status = customer_portal.order_status(job)
             record = work_order_estimate(job.id, db)
             cleared = record is None or (
                 record.status in {"approved", "converted"} and deposit_state(record) in {"not_required", "paid"}
             )
             job.status = "repairing" if cleared else "inspection"
+            customer_portal.notify_service_status_change(db, job, previous_status)
         notice = models.PartReadyNotification
         db.add(notice(work_order_id=job.id, receipt_id=order.id, created_at=order.received_at))
     auth.add_audit_event(db, owner_id, f"part_order.{payload.status}", entity_type="part_order", entity_id=order.id)
@@ -3756,6 +3751,7 @@ def update_work_order(
         )
 
     previous_status = work_order.status
+    previous_customer_status = customer_portal.order_status(work_order)
     previous_review = work_order_review.order_fields(work_order)
     for field, value in update_data.items():
         setattr(work_order, field, value)
@@ -3769,6 +3765,7 @@ def update_work_order(
         elif previous_status == "completed":
             work_order.completed_at = None
             work_order.repair_delay_reason = None
+        customer_portal.notify_service_status_change(db, work_order, previous_customer_status)
 
     if payload.dtc_codes is not None:
         work_order.dtc_codes = [
@@ -4378,9 +4375,11 @@ def deliver_work_order(
         order.handover_details = payload.model_dump(mode="json")
     delivered_at = datetime.now(timezone.utc)
     actor = request.state.user
+    previous_status = customer_portal.order_status(order)
     order.delivered_at = delivered_at
     order.delivered_by_id = actor.id
     order.delivered_by_name = actor.full_name
+    customer_portal.notify_service_status_change(db, order, previous_status)
     auth.add_audit_event(
         db, user_id, "work_order.delivered", entity_type="work_order", entity_id=order.id, created_at=delivered_at,
     )
@@ -7347,9 +7346,11 @@ def cancel_and_refund_deposit(
     stock_allocation.release(db, [record.id])
     if record.work_order.repair_timer_since:
         repair_timer.move(db, record.work_order, datetime.now(timezone.utc), "stop")
+    previous_status = customer_portal.order_status(record.work_order)
     record.work_order.status = "cancelled"
     record.work_order.completed_at = None
     record.work_order.repair_delay_reason = None
+    customer_portal.notify_service_status_change(db, record.work_order, previous_status)
     db.execute(
         update(models.Appointment)
         .where(

@@ -503,6 +503,92 @@ def test_invoice_payment_notices_preserve_each_payment_and_verify_current_custom
         assert other.patch(f"{inbox}/{partial['payment_id']}/read").status_code == 404
 
 
+def test_service_status_notices_follow_the_linked_customer_and_open_their_visit(clients, monkeypatch):
+    owner, _ = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    vehicle = create_vehicle(owner, "PORTAL-SERVICE-NOTICE")
+    order = create_order(owner, vehicle, "P0299", customer_email="driver@example.com")
+    unlinked = create_order(owner, vehicle, "P0299")
+    path = f"/api/work-orders/{order['id']}"
+    tracking = f"/api/public/service-tracking/{order['id']}/details"
+    inbox = "/api/customer/service-status-notifications"
+    assert owner.get(inbox).status_code == 401
+
+    with TestClient(main.app) as driver, TestClient(main.app) as other:
+        sign_in(driver, codes, "driver@example.com")
+        sign_in(other, codes, "other@example.com")
+        assert checked(driver.get(inbox)) == []
+        checked(owner.patch(f"/api/work-orders/{unlinked['id']}", json={"status": "inspection"}))
+        checked(owner.patch(path, json={"diagnosis": "Teknik not"}))
+        assert checked(driver.get(inbox)) == []
+        for status in ("inspection", "inspection", "repairing"):
+            checked(owner.patch(path, json={"status": status}))
+        response = driver.get(inbox)
+        assert response.headers["cache-control"] == "private, no-store"
+        repairing, inspection = checked(response)
+        assert [n["status"] for n in (repairing, inspection)] == ["repairing", "inspection"]
+        visit = checked(driver.get("/api/customer/vehicles"))[0]["visits"][0]
+        assert all(n["work_order_id"] == visit["id"] and n["reference"] == visit["reference"]
+                   for n in (repairing, inspection))
+        assert "Teknik not" not in response.text
+        assert checked(driver.post(tracking, json={}))["service_progress"]["status"] == "repairing"
+        assert other.post(tracking, json={}).status_code == 404
+        assert checked(other.get(inbox)) == []
+        read_path = f"{inbox}/{repairing['id']}/read"
+        assert other.patch(read_path).status_code == 404
+        assert driver.patch(read_path).status_code == driver.patch(read_path).status_code == 204
+        assert checked(driver.get(inbox)) == [inspection]
+
+        checked(owner.patch(f"{path}/customer-email", json={
+            "previous_email": "driver@example.com", "customer_email": "other@example.com",
+        }))
+        assert checked(driver.get(inbox)) == checked(other.get(inbox)) == []
+        assert driver.patch(f"{inbox}/{inspection['id']}/read").status_code == 404
+        assert driver.post(tracking, json={}).status_code == 404
+        checked(owner.patch(path, json={"status": "cancelled"}))
+        [cancelled] = checked(other.get(inbox))
+        assert cancelled["status"] == "cancelled"
+        assert checked(other.post(tracking, json={}))["service_progress"]["status"] == "cancelled"
+
+
+def test_automatic_service_status_changes_notify_for_parts_and_handover(clients, monkeypatch):
+    owner, _ = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    order = create_order(owner, create_vehicle(owner, "PORTAL-SERVICE-AUTO"), "P0299",
+                         customer_email="driver@example.com")
+    path = f"/api/work-orders/{order['id']}"
+    timer = f"{path}/repair-timer"
+    part = checked(owner.post("/api/inventory/parts", json={"sku": "NOTICE-PART", "name": "Filtre", "unit": "adet"}), 201)
+    purchase = checked(owner.post(f"{path}/part-orders", json={
+        "part_id": part["id"], "quantity": 1, "expected_on": str(scheduling.workshop_today()), "supplier": "Tedarikçi",
+    }), 201)
+    checked(owner.post(timer, json={"action": "start", "revision": 0}))
+    checked(owner.post(timer, json={"action": "pause", "revision": 1, "reason": "parts"}))
+    assert owner.post(timer, json={"action": "finish", "revision": 2}).status_code == 409
+    checked(owner.patch(f"{path}/part-orders/{purchase['id']}", json={"status": "received"}))
+    checked(owner.post(timer, json={"action": "resume", "revision": 2}))
+    checked(owner.post(timer, json={"action": "finish", "revision": 3}))
+    invoice = checked(owner.post(f"{path}/invoice", json={"line_items": [
+        {"item_type": "labor", "description": "İşçilik", "quantity": 1, "unit_price": 1000},
+    ]}), 201)
+    assert owner.post(f"{path}/deliver").status_code == 409
+    checked(owner.post(f"/api/invoices/{invoice['id']}/payments", json={"method": "cash", "amount": invoice["balance_due"]}), 201)
+    checked(owner.post(f"{path}/deliver"))
+    checked(owner.post(f"{path}/deliver"))
+
+    with TestClient(main.app) as driver:
+        sign_in(driver, codes, "driver@example.com")
+        notices = checked(driver.get("/api/customer/service-status-notifications"))
+        assert [notice["status"] for notice in notices] == [
+            "delivered", "completed", "repairing", "waiting_parts", "repairing",
+        ]
+        assert all(notice["work_order_id"] == order["id"] for notice in notices)
+        tracking = checked(driver.post(f"/api/public/service-tracking/{order['id']}/details", json={}))
+        assert tracking["service_progress"]["status"] == "delivered"
+
+
 def test_cancelled_invoice_returns_zero_balance_and_a_cancelled_pdf(clients, monkeypatch):
     owner, _ = clients
     codes = {}

@@ -65,8 +65,17 @@ class OpenedLink(BaseModel):
 class CustomerVisit(BaseModel):
     id: uuid.UUID
     reference: str
-    status: str
+    status: schemas.CustomerServiceStatus
     created_at: schemas.UtcTimestamp
+
+
+class CustomerServiceStatusNotice(BaseModel):
+    id: uuid.UUID
+    work_order_id: uuid.UUID
+    reference: str
+    workshop: str
+    status: schemas.CustomerServiceStatus
+    changed_at: schemas.UtcTimestamp
 
 
 class CustomerEstimate(BaseModel):
@@ -177,6 +186,57 @@ def order_status(order: models.WorkOrder) -> str:
     if order.delivered_at:
         return "delivered"
     return "received" if order.status == "draft" else order.status
+
+
+def notify_service_status_change(db: Session, order: models.WorkOrder, previous_status: str) -> None:
+    status = order_status(order)
+    if order.customer_email is None or status == previous_status:
+        return
+    db.add(models.CustomerServiceStatusNotification(
+        work_order_id=order.id, recipient_email=order.customer_email, status=status,
+        changed_at=datetime.now(timezone.utc),
+    ))
+
+
+def service_status_notices_for_customer(email: str, *columns):
+    notice, order = models.CustomerServiceStatusNotification, models.WorkOrder
+    return (
+        select(*columns).select_from(notice).join(order, order.id == notice.work_order_id)
+        .where(notice.recipient_email == email, order.customer_email == email)
+    )
+
+
+@router.get("/service-status-notifications", response_model=list[CustomerServiceStatusNotice])
+def list_service_status_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+                                      db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    notice = models.CustomerServiceStatusNotification
+    rows = db.execute(
+        service_status_notices_for_customer(
+            account.email, notice.id, notice.work_order_id, notice.status, notice.changed_at, models.User.workshop_name,
+        ).join(models.WorkOrder.vehicle).outerjoin(models.User, models.User.id == models.Vehicle.owner_id)
+        .where(notice.read_at.is_(None)).order_by(notice.changed_at.desc(), notice.id)
+    )
+    return [
+        CustomerServiceStatusNotice(
+            id=row.id, work_order_id=row.work_order_id, reference=vehicle_history_pdf.order_code(row.work_order_id),
+            workshop=row.workshop_name or "Akıllı Oto Servis", status=row.status, changed_at=row.changed_at,
+        )
+        for row in rows
+    ]
+
+
+@router.patch("/service-status-notifications/{notice_id}/read", status_code=204)
+def read_service_status_notification(notice_id: uuid.UUID, account: models.CustomerAccount = Depends(require_customer),
+                                     db: Session = Depends(get_db)):
+    notice, order = models.CustomerServiceStatusNotification, models.WorkOrder
+    record = db.scalar(service_status_notices_for_customer(account.email, notice).where(notice.id == notice_id)
+                       .with_for_update(of=(order, notice)))
+    if record is None:
+        raise HTTPException(status_code=404, detail="Servis durumu bildirimi bulunamadı")
+    if record.read_at is None:
+        record.read_at = datetime.now(timezone.utc)
+        db.commit()
 
 
 def estimate_status(record: models.Estimate) -> str:

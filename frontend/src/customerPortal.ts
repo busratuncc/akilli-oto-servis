@@ -1,6 +1,6 @@
 import { ApiError, request } from "./api";
 import type { Language } from "./i18n";
-import type { EstimateStatus, InvoiceStatus, TaxBreakdown } from "./types";
+import type { CustomerProgress, EstimateStatus, InvoiceStatus, TaxBreakdown } from "./types";
 
 type LinkKind = "tracking" | "estimate";
 type SharedLink = { kind: LinkKind; resource_id: string; token: string };
@@ -20,7 +20,7 @@ export type CustomerVehicle = {
   code: string;
   description: string;
   workshop: string;
-  visits: { id: string; reference: string; status: string; created_at: string }[];
+  visits: { id: string; reference: string; status: CustomerProgress["status"]; created_at: string }[];
   estimates: { id: string; number: string; status: EstimateStatus; can_respond: boolean; total: string; currency: string; created_at: string }[];
   invoices?: CustomerInvoice[];
 };
@@ -60,6 +60,15 @@ export type CustomerInvoicePaymentNotice = {
   balance_due: string;
   currency: string;
   recorded_at: string;
+};
+
+export type CustomerServiceStatusNotice = {
+  id: string;
+  work_order_id: string;
+  reference: string;
+  workshop: string;
+  status: CustomerProgress["status"];
+  changed_at: string;
 };
 
 export type CustomerInvoiceDetails = CustomerInvoice & {
@@ -107,6 +116,10 @@ export const customerApi = {
     request<CustomerInvoicePaymentNotice[]>("/customer/invoice-payment-notifications", { signal, cache: "no-store" }),
   readInvoicePaymentNotification: (id: string) =>
     request<void>(`/customer/invoice-payment-notifications/${id}/read`, { method: "PATCH" }),
+  serviceStatusNotifications: (signal?: AbortSignal) =>
+    request<CustomerServiceStatusNotice[]>("/customer/service-status-notifications", { signal, cache: "no-store" }),
+  readServiceStatusNotification: (id: string) =>
+    request<void>(`/customer/service-status-notifications/${id}/read`, { method: "PATCH" }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

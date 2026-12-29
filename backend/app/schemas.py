@@ -1682,8 +1682,11 @@ CustomerNextAction = Literal[
 ]
 
 
+CustomerServiceStatus = Literal["received", "inspection", "repairing", "waiting_parts", "completed", "delivered", "cancelled"]
+
+
 class CustomerProgressRead(CustomerDeliveryUpdate):
-    status: Literal["received", "inspection", "repairing", "waiting_parts", "completed", "delivered", "cancelled"]
+    status: CustomerServiceStatus
     next_action: CustomerNextAction | None
     milestones: list[CustomerProgressMilestone]
 
