@@ -82,7 +82,8 @@ WARRANTY_FILENAME_SUFFIXES: dict[schemas.WarrantyStatusFilter, str] = {
     "under_review": "garanti-inceleme-gerekiyor",
     "unrecorded": "garanti-karari-kaydedilmemis",
 }
-VEHICLE_FILENAME_FOLD = str.maketrans("İıÇçĞğÖöŞşÜü", "IiCcGgOoSsUu")
+FILENAME_FOLD = str.maketrans("İıÇçĞğÖöŞşÜü", "IiCcGgOoSsUu")
+MAX_EXPORT_FILENAME_LENGTH = 200  # The mobile report downloader accepts this length, including the extension.
 RECORDED_COLOR = colors.HexColor("#168765")
 MISSING_COLOR = colors.HexColor("#7857c5")
 WARRANTY_COLORS = {
@@ -116,6 +117,7 @@ def _date_range_suffix(dates: DateRange) -> str | None:
 def export_filename(
     dates: DateRange, recorded_dates: DateRange, reason_status: schemas.RepeatRepairReasonStatus | None,
     *, warranty_status: schemas.WarrantyStatusFilter | None, vehicle_filename_code: str | None,
+    reviewer_filename_name: str | None,
 ) -> str:
     parts = ["kalite-takibi"]
     if vehicle_filename_code is not None:
@@ -131,11 +133,15 @@ def export_filename(
         parts.append(f"kayit-{recorded_suffix}")
     if warranty_status is not None:
         parts.append(WARRANTY_FILENAME_SUFFIXES[warranty_status])
-    return "-".join(parts)
+    filename = "-".join(parts)
+    if reviewer_filename_name is not None:
+        available = MAX_EXPORT_FILENAME_LENGTH - len(filename) - len("-usta-") - len(".pdf")
+        filename += f"-usta-{reviewer_filename_name[:available].rstrip('-_')}"
+    return filename
 
 
-def vehicle_code_for_filename(code: str, vehicle_id: UUID) -> str:
-    return re.sub(r"[^A-Za-z0-9_-]+", "-", code.translate(VEHICLE_FILENAME_FOLD)).strip("-_") or vehicle_id.hex[:8]
+def filename_component(value: str, record_id: UUID) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", value.translate(FILENAME_FOLD)).strip("-_") or record_id.hex[:8]
 
 
 def _order_code(order_id: UUID) -> str:

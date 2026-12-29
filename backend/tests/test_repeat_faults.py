@@ -686,12 +686,14 @@ def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(cl
 
     csv_response = owner.get(f"{base}/export.csv", params=filters)
     assert csv_response.status_code == 200
+    filename = "kalite-takibi-arac-REVIEWER-QUALITY-donus-baslangic-2026-10-11-usta-Cagri-Usta"
+    assert csv_response.headers["content-disposition"] == f'attachment; filename="{filename}.csv"'
     exported = list(csv.reader(StringIO(csv_response.content.decode("utf-8-sig"))))
     assert exported[0][6:9] == ["Kaydeden usta", "Neden kayıt tarihi ve saati", "Tekrar nedeni"]
     assert exported[1][6:9] == ["Çağrı Usta", "2026-10-16T23:35:42+03:00", "Bobin soketi hasarlı. Pin gevşek."]
     assert any(row[:2] == ["Kaydeden usta filtresi", "Çağrı Usta"] for row in exported)
     pdf = " ".join(" ".join(pdf_pages(
-        owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi-arac-REVIEWER-QUALITY-donus-baslangic-2026-10-11",
+        owner.get(f"{base}/export.pdf", params=filters), filename,
     )).split())
     assert "Kaydeden usta filtresi · Çağrı Usta" in pdf
     assert "Kaydeden usta ve kayıt zamanı" in pdf

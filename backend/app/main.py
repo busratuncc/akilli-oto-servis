@@ -3546,12 +3546,15 @@ def export_repeat_repair_quality(
             if selected else quality_report.label("unknown_vehicle", language)
         )
         if selected is not None:
-            vehicle_filename_code = quality_report.vehicle_code_for_filename(selected.anonymous_code, vehicle_id)
+            vehicle_filename_code = quality_report.filename_component(selected.anonymous_code, vehicle_id)
     reason = reason.strip()
     selected_reviewer = None
+    reviewer_filename_name = None
     if reviewer_id is not None:
         reviewers = repeat_faults.quality_reviewers(db, owner_id, reviewer_id)
         selected_reviewer = reviewers[0].name if reviewers else quality_report.label("unknown_reviewer", language)
+        if reviewers:
+            reviewer_filename_name = quality_report.filename_component(selected_reviewer, reviewer_id)
     data = repeat_faults.quality_export(
         db, owner_id, date_range, vehicle_id, reason, reviewer_id,
         recorded_dates=recorded_dates, reason_status=reason_status, warranty_status=warranty_status,
@@ -3560,6 +3563,7 @@ def export_repeat_repair_quality(
     db.rollback()
     filename = quality_report.export_filename(
         date_range, recorded_dates, reason_status, warranty_status=warranty_status, vehicle_filename_code=vehicle_filename_code,
+        reviewer_filename_name=reviewer_filename_name,
     )
     if workshop is not None:
         return pdf_response(quality_report.render_pdf(

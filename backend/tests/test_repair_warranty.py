@@ -1,10 +1,11 @@
 import csv
 from datetime import datetime, timedelta, timezone
 from io import StringIO
+from uuid import UUID
 
 import pytest
 
-from app import scheduling
+from app import main, models, scheduling
 from test_financial_pdf import pdf_pages
 from test_repeat_faults import distribution_widths, set_times
 from test_team_and_photos import checked, create_invite
@@ -237,8 +238,13 @@ def test_quality_filenames_keep_the_full_owned_vehicle_code_and_filters(clients)
     code = 'ÇAĞRI / 01 "' + "X" * 20
     assert len(code) == 32
     vehicle_id = create_vehicle(owner, code)
+    setup_return(owner)
+    reviewer_id = checked(owner.get("/api/auth/me"))["user"]["id"]
+    reviewer_name = "Çağrı / Usta " + "Y" * 100
+    with main.SessionLocal.begin() as db:
+        db.get(models.User, UUID(reviewer_id)).full_name = reviewer_name
     params = {
-        "vehicle_id": vehicle_id, "reason_status": "recorded", "warranty_status": "under_review",
+        "vehicle_id": vehicle_id, "reviewer_id": reviewer_id, "reason_status": "recorded", "warranty_status": "under_review",
         "start_date": "2026-10-01", "end_date": "2026-10-31",
         "recorded_start_date": "2026-11-01", "recorded_end_date": "2026-11-30",
     }
@@ -248,6 +254,11 @@ def test_quality_filenames_keep_the_full_owned_vehicle_code_and_filters(clients)
         for client, vehicle_part in ((owner, f"-arac-CAGRI-01-{'X' * 20}"), (outsider, "")):
             response = client.get(path, params=params)
             assert response.status_code == 200, response.text
+            stem = f"kalite-takibi{vehicle_part}-{suffix}"
+            if client is owner:
+                reviewer_part = ("-usta-Cagri-Usta-" + "Y" * 100)[:196 - len(stem)]
+                stem += reviewer_part
+                assert len(stem) == 196
             assert response.headers["content-disposition"] == (
-                f'attachment; filename="kalite-takibi{vehicle_part}-{suffix}.{extension}"'
+                f'attachment; filename="{stem}.{extension}"'
             )
