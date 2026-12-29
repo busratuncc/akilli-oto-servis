@@ -3563,7 +3563,7 @@ def export_repeat_repair_quality(
     db.rollback()
     filename = quality_report.export_filename(
         date_range, recorded_dates, reason_status, warranty_status=warranty_status, vehicle_filename_code=vehicle_filename_code,
-        reviewer_filename_name=reviewer_filename_name,
+        reviewer_filename_name=reviewer_filename_name, reason=reason,
     )
     if workshop is not None:
         return pdf_response(quality_report.render_pdf(

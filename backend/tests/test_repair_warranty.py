@@ -159,12 +159,13 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
     assert {label: overall_summary[label] for label in labels.values()} == dict.fromkeys(labels.values(), "1")
     assert [overall_summary[f"{label} (%)"] for label in labels.values()] == ["20.0"] * len(labels)
     overall_document = owner.get(f"{path}/export.pdf", params=filters)
-    overall_text = " ".join(" ".join(pdf_pages(overall_document, "kalite-takibi-arac-WARRANTY-01-kaydedildi")).split())
+    overall_filename = "kalite-takibi-arac-WARRANTY-01-kaydedildi-arama-FILTRE-TESTI"
+    overall_text = " ".join(" ".join(pdf_pages(overall_document, overall_filename)).split())
     assert f"Garanti durumuna göre iş sayısı {' '.join(labels.values())} {' '.join(['1 · %20'] * len(labels))}" in overall_text
     assert distribution_widths(overall_document, track_y=0) == pytest.approx([1 / len(labels)] * len(labels))
     for status, label in labels.items():
         params = {**filters, "warranty_status": status}
-        filename = f"kalite-takibi-arac-WARRANTY-01-kaydedildi-{filename_suffixes[status]}"
+        filename = f"kalite-takibi-arac-WARRANTY-01-kaydedildi-{filename_suffixes[status]}-arama-FILTRE-TESTI"
         listing = checked(owner.get(path, params=params))
         assert [record["work_order_id"] for record in listing["rows"]] == [codes[status]]
         assert listing["summary"]["reason_recorded_count"] == 1
@@ -221,9 +222,8 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
                 **filters, "warranty_status": "not_covered", "language": "en", **dates,
             })
             assert report.status_code == 200
-            assert report.headers["content-disposition"] == (
-                f'attachment; filename="kalite-takibi-arac-WARRANTY-01-kaydedildi-{suffix}-garanti-disinda.{extension}"'
-            )
+            filename = f"kalite-takibi-arac-WARRANTY-01-kaydedildi-{suffix}-garanti-disinda-arama-FILTRE-TESTI"
+            assert report.headers["content-disposition"] == f'attachment; filename="{filename}.{extension}"'
 
     for endpoint in (path, f"{path}/export.csv", f"{path}/export.pdf"):
         assert owner.get(endpoint, params={"warranty_status": "invalid"}).status_code == 422
@@ -262,3 +262,10 @@ def test_quality_filenames_keep_the_full_owned_vehicle_code_and_filters(clients)
             assert response.headers["content-disposition"] == (
                 f'attachment; filename="{stem}.{extension}"'
             )
+        search = "Bağlantı / " + "Z" * 180
+        response = owner.get(path, params={**params, "reason": search})
+        assert response.status_code == 200, response.text
+        stem = f"kalite-takibi-arac-CAGRI-01-{'X' * 20}-{suffix}"
+        assert response.headers["content-disposition"] == (
+            f'attachment; filename="{stem}-usta-Cagri-Usta-YYYYYYYYYY-arama-Baglanti-ZZZZZZZZZZZ.{extension}"'
+        )

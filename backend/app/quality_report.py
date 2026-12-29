@@ -117,7 +117,7 @@ def _date_range_suffix(dates: DateRange) -> str | None:
 def export_filename(
     dates: DateRange, recorded_dates: DateRange, reason_status: schemas.RepeatRepairReasonStatus | None,
     *, warranty_status: schemas.WarrantyStatusFilter | None, vehicle_filename_code: str | None,
-    reviewer_filename_name: str | None,
+    reviewer_filename_name: str | None, reason: str,
 ) -> str:
     parts = ["kalite-takibi"]
     if vehicle_filename_code is not None:
@@ -134,14 +134,29 @@ def export_filename(
     if warranty_status is not None:
         parts.append(WARRANTY_FILENAME_SUFFIXES[warranty_status])
     filename = "-".join(parts)
+    available = MAX_EXPORT_FILENAME_LENGTH - len(filename) - len(".pdf")
+    search = ""
+    if reason:
+        search = _filename_slug(reason) or "-".join(f"u{ord(char):04x}" for char in reason if not char.isspace())
+        available -= len("-arama-")
     if reviewer_filename_name is not None:
-        available = MAX_EXPORT_FILENAME_LENGTH - len(filename) - len("-usta-") - len(".pdf")
-        filename += f"-usta-{reviewer_filename_name[:available].rstrip('-_')}"
+        available -= len("-usta-")
+        # Long names leave room for the search term when both filters are set.
+        reviewer_limit = available - min(len(search), available // 2)
+        reviewer = reviewer_filename_name[:reviewer_limit].rstrip("-_")
+        filename += f"-usta-{reviewer}"
+        available -= len(reviewer)
+    if search:
+        filename += f"-arama-{search[:available].rstrip('-_')}"
     return filename
 
 
+def _filename_slug(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", value.translate(FILENAME_FOLD)).strip("-_")
+
+
 def filename_component(value: str, record_id: UUID) -> str:
-    return re.sub(r"[^A-Za-z0-9_-]+", "-", value.translate(FILENAME_FOLD)).strip("-_") or record_id.hex[:8]
+    return _filename_slug(value) or record_id.hex[:8]
 
 
 def _order_code(order_id: UUID) -> str:

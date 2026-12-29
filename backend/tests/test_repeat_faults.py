@@ -487,19 +487,26 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
         "warranty_counts": {**NO_WARRANTY_DECISIONS, "unrecorded": 1},
     }
     reason_csv = owner.get(f"{base}/export.csv", params=reason_filters)
+    reason_filename = f"{date_filename}-arama-SOKETI-GEVSEK"
+    assert reason_csv.headers["content-disposition"] == f'attachment; filename="{reason_filename}.csv"'
     reason_rows = list(csv.reader(StringIO(reason_csv.content.decode("utf-8-sig"))))
     assert [row[2] for row in reason_rows[1:] if row and row[2]] == [first]
     assert [row[:2] for row in reason_rows if row and row[0] == "Tekrar nedeni filtresi"] == [
         ["Tekrar nedeni filtresi", "SOKETİ GEVSEK"],
     ]
     assert next(row[1] for row in reason_rows if row and row[0] == "Ortalama dönüş süresi (gün)") == "0.0"
-    reason_pdf = " ".join(" ".join(pdf_pages(owner.get(f"{base}/export.pdf", params=reason_filters), date_filename)).split())
+    reason_pdf = " ".join(" ".join(pdf_pages(owner.get(f"{base}/export.pdf", params=reason_filters), reason_filename)).split())
     assert "Tekrar nedeni filtresi · SOKETİ GEVSEK" in reason_pdf
     assert first in reason_pdf
     assert all(code not in reason_pdf for code in (second, missing, outside_date, outside_vehicle, outside_owner))
 
     for literal in ("%", "_"):
         assert checked(owner.get(base, params={**filters, "reason": literal}))["rows"] == []
+    for extension in ("pdf", "csv"):
+        for reason, suffix in (("   ", ""), ('%/"', "-arama-u0025-u002f-u0022")):
+            response = owner.get(f"{base}/export.{extension}", params={**filters, "reason": reason})
+            assert response.status_code == 200
+            assert response.headers["content-disposition"] == f'attachment; filename="{date_filename}{suffix}.{extension}"'
     assert checked(owner.get(base, params={**filters, "reason": "   "})) == listing
     for path in (base, f"{base}/export.csv", f"{base}/export.pdf"):
         assert owner.get(path, params={"reason": "x" * 201}).status_code == 422
@@ -686,7 +693,7 @@ def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(cl
 
     csv_response = owner.get(f"{base}/export.csv", params=filters)
     assert csv_response.status_code == 200
-    filename = "kalite-takibi-arac-REVIEWER-QUALITY-donus-baslangic-2026-10-11-usta-Cagri-Usta"
+    filename = "kalite-takibi-arac-REVIEWER-QUALITY-donus-baslangic-2026-10-11-usta-Cagri-Usta-arama-bobin"
     assert csv_response.headers["content-disposition"] == f'attachment; filename="{filename}.csv"'
     exported = list(csv.reader(StringIO(csv_response.content.decode("utf-8-sig"))))
     assert exported[0][6:9] == ["Kaydeden usta", "Neden kayıt tarihi ve saati", "Tekrar nedeni"]
