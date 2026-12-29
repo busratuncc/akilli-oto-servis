@@ -125,7 +125,7 @@ export async function downloadPanelReport(address: URL, session: string) {
   const header = response.headers.get("content-disposition");
   const suggested = header?.match(/filename="([^"]+)"/i)?.[1];
   const extension = mime === "application/pdf" ? "pdf" : "csv";
-  const filename = suggested && /^[\w.-]{1,120}$/.test(suggested) && suggested.endsWith(`.${extension}`)
+  const filename = suggested && /^[\w.-]{1,200}$/.test(suggested) && suggested.endsWith(`.${extension}`)
     ? suggested : `rapor.${extension}`;
   return { contents: new Uint8Array(await response.arrayBuffer()), filename, mime };
 }

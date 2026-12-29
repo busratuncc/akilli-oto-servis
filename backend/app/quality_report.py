@@ -1,4 +1,5 @@
 import csv
+import re
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO, StringIO
@@ -81,6 +82,7 @@ WARRANTY_FILENAME_SUFFIXES: dict[schemas.WarrantyStatusFilter, str] = {
     "under_review": "garanti-inceleme-gerekiyor",
     "unrecorded": "garanti-karari-kaydedilmemis",
 }
+VEHICLE_FILENAME_FOLD = str.maketrans("İıÇçĞğÖöŞşÜü", "IiCcGgOoSsUu")
 RECORDED_COLOR = colors.HexColor("#168765")
 MISSING_COLOR = colors.HexColor("#7857c5")
 WARRANTY_COLORS = {
@@ -113,9 +115,11 @@ def _date_range_suffix(dates: DateRange) -> str | None:
 
 def export_filename(
     dates: DateRange, recorded_dates: DateRange, reason_status: schemas.RepeatRepairReasonStatus | None,
-    *, warranty_status: schemas.WarrantyStatusFilter | None,
+    *, warranty_status: schemas.WarrantyStatusFilter | None, vehicle_filename_code: str | None,
 ) -> str:
     parts = ["kalite-takibi"]
+    if vehicle_filename_code is not None:
+        parts.append(f"arac-{vehicle_filename_code}")
     if reason_status is not None:
         parts.append("kaydedildi" if reason_status == "recorded" else "kaydedilmedi")
 
@@ -128,6 +132,10 @@ def export_filename(
     if warranty_status is not None:
         parts.append(WARRANTY_FILENAME_SUFFIXES[warranty_status])
     return "-".join(parts)
+
+
+def vehicle_code_for_filename(code: str, vehicle_id: UUID) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", code.translate(VEHICLE_FILENAME_FOLD)).strip("-_") or vehicle_id.hex[:8]
 
 
 def _order_code(order_id: UUID) -> str:

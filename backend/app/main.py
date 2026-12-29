@@ -3535,6 +3535,7 @@ def export_repeat_repair_quality(
 ) -> Response:
     owner_id = request.state.owner_id
     vehicle_description = None
+    vehicle_filename_code = None
     if vehicle_id is not None:
         vehicle = models.Vehicle
         selected = db.execute(select(vehicle.anonymous_code, vehicle.brand, vehicle.model).where(
@@ -3544,6 +3545,8 @@ def export_repeat_repair_quality(
             f"{selected.anonymous_code} · {selected.brand} {selected.model}"
             if selected else quality_report.label("unknown_vehicle", language)
         )
+        if selected is not None:
+            vehicle_filename_code = quality_report.vehicle_code_for_filename(selected.anonymous_code, vehicle_id)
     reason = reason.strip()
     selected_reviewer = None
     if reviewer_id is not None:
@@ -3555,7 +3558,9 @@ def export_repeat_repair_quality(
     )
     workshop = workshop_name(db, owner_id) if file_type == "pdf" else None
     db.rollback()
-    filename = quality_report.export_filename(date_range, recorded_dates, reason_status, warranty_status=warranty_status)
+    filename = quality_report.export_filename(
+        date_range, recorded_dates, reason_status, warranty_status=warranty_status, vehicle_filename_code=vehicle_filename_code,
+    )
     if workshop is not None:
         return pdf_response(quality_report.render_pdf(
             data, date_range, vehicle_description, workshop, language,

@@ -232,13 +232,13 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
 
     unfiltered_csv = owner.get(f"{endpoint}/export.csv", params={"vehicle_id": vehicle})
     assert unfiltered_csv.status_code == 200
-    assert unfiltered_csv.headers["content-disposition"] == 'attachment; filename="kalite-takibi.csv"'
+    assert unfiltered_csv.headers["content-disposition"] == 'attachment; filename="kalite-takibi-arac-RF-QUALITY.csv"'
     unfiltered_rows = list(csv.reader(StringIO(unfiltered_csv.content.decode("utf-8-sig"))))
     unfiltered_summary = {row[0]: row[1] for row in unfiltered_rows[unfiltered_rows.index([]) + 1:]}
     assert unfiltered_summary["Nedeni kaydedilen iş oranı (%)"] == "66.7"
     assert unfiltered_summary["Nedeni kaydedilmeyen iş oranı (%)"] == "33.3"
     unfiltered_pdf_response = owner.get(f"{endpoint}/export.pdf", params={"vehicle_id": vehicle})
-    unfiltered_pdf = " ".join(" ".join(pdf_pages(unfiltered_pdf_response, "kalite-takibi")).split())
+    unfiltered_pdf = " ".join(" ".join(pdf_pages(unfiltered_pdf_response, "kalite-takibi-arac-RF-QUALITY")).split())
     assert "2 · %66,7 1 · %33,3" in unfiltered_pdf
     assert distribution_widths(unfiltered_pdf_response) == pytest.approx([2 / 3, 1 / 3])
 
@@ -258,7 +258,7 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
         assert checked(outsider.get(endpoint, params=filters))["summary"] == no_returns
 
         expected_codes = [f"SE-{row['work_order_id'][:6].upper()}" for row in expected_rows]
-        filename = f"kalite-takibi-{status_label.lower()}"
+        filename = f"kalite-takibi-arac-RF-QUALITY-{status_label.lower()}"
         exported = owner.get(f"{endpoint}/export.csv", params=filters)
         assert exported.status_code == 200
         assert exported.headers["content-disposition"] == f'attachment; filename="{filename}.csv"'
@@ -391,7 +391,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     checked(owner.patch(f"/api/vehicles/{vehicle}/archive", json={"archived": True}))
     base = "/api/quality/repeat-repairs"
     filters = {"start_date": "2026-10-11", "end_date": "2026-10-11", "vehicle_id": vehicle, "limit": 1}
-    date_filename = "kalite-takibi-donus-2026-10-11_2026-10-11"
+    date_filename = "kalite-takibi-arac-QA-EXPORT-donus-2026-10-11_2026-10-11"
     listing = checked(owner.get(base, params=filters))
     assert len(listing["rows"]) == 1 and listing["has_more"]
     assert listing["summary"] == {
@@ -466,7 +466,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     assert empty_summary["Jobs without a recorded cause (%)"] == "0.0"
     assert empty_summary["Covered (%)"] == empty_summary["No decision recorded (%)"] == "0.0"
     empty_pdf_response = outsider.get(f"{base}/export.pdf", params=empty_filters)
-    empty_pdf = "\n".join(pdf_pages(empty_pdf_response, date_filename))
+    empty_pdf = "\n".join(pdf_pages(empty_pdf_response, "kalite-takibi-donus-2026-10-11_2026-10-11"))
     empty_pdf_content = " ".join(empty_pdf.split())
     assert "Total work orders" in empty_pdf_content
     assert "Jobs without a recorded cause 0 0 Unavailable 0 0 · 0% 0 · 0%" in empty_pdf_content
@@ -691,7 +691,7 @@ def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(cl
     assert exported[1][6:9] == ["Çağrı Usta", "2026-10-16T23:35:42+03:00", "Bobin soketi hasarlı. Pin gevşek."]
     assert any(row[:2] == ["Kaydeden usta filtresi", "Çağrı Usta"] for row in exported)
     pdf = " ".join(" ".join(pdf_pages(
-        owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi-donus-baslangic-2026-10-11",
+        owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi-arac-REVIEWER-QUALITY-donus-baslangic-2026-10-11",
     )).split())
     assert "Kaydeden usta filtresi · Çağrı Usta" in pdf
     assert "Kaydeden usta ve kayıt zamanı" in pdf
