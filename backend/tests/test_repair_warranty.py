@@ -208,6 +208,10 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
     recorded_suffix = f"kayit-{return_day}_{recorded_day}"
     for extension in ("pdf", "csv"):
         for dates, suffix in (
+            ({"start_date": return_day}, f"donus-baslangic-{return_day}"),
+            ({"end_date": return_day}, f"donus-bitis-{return_day}"),
+            ({"recorded_start_date": return_day}, f"kayit-baslangic-{return_day}"),
+            ({"recorded_end_date": recorded_day}, f"kayit-bitis-{recorded_day}"),
             (return_dates, return_suffix),
             (recorded_dates, recorded_suffix),
             ({**return_dates, **recorded_dates}, f"{return_suffix}-{recorded_suffix}"),
