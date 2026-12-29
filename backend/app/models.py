@@ -994,6 +994,17 @@ class CustomerSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
+class CustomerEstimateNotification(Base):
+    __tablename__ = "customer_estimate_notifications"
+
+    estimate_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("estimates.id", ondelete="CASCADE"), primary_key=True,
+    )
+    recipient_email: Mapped[str] = mapped_column(String(320), index=True)
+    shared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class CustomerSavedLink(Base):
     __tablename__ = "customer_saved_links"
     __table_args__ = (

@@ -13,7 +13,7 @@ from typing import Literal
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -77,6 +77,13 @@ class CustomerEstimate(BaseModel):
     total: Decimal
     currency: str
     created_at: schemas.UtcTimestamp
+
+
+class CustomerEstimateNotice(BaseModel):
+    estimate_id: uuid.UUID
+    estimate_number: str
+    workshop: str
+    shared_at: schemas.UtcTimestamp
 
 
 class CustomerInvoice(BaseModel):
@@ -143,6 +150,59 @@ def estimate_status(record: models.Estimate) -> str:
 
 def shared_estimate_condition():
     return and_(models.Estimate.status != "draft", models.Estimate.approval_expires_at.is_not(None))
+
+
+def notify_estimate_shared(db: Session, record: models.Estimate, *, resending: bool) -> None:
+    email = record.work_order.customer_email
+    if email is None:
+        return
+    notice = db.get(models.CustomerEstimateNotification, record.id)
+    if notice is None:
+        db.add(models.CustomerEstimateNotification(
+            estimate_id=record.id, recipient_email=email, shared_at=datetime.now(timezone.utc),
+        ))
+    elif resending or notice.recipient_email != email:
+        notice.recipient_email = email
+        notice.shared_at = datetime.now(timezone.utc)
+        notice.read_at = None
+
+
+def customer_estimate_notices(email: str):
+    notice, offer, order = models.CustomerEstimateNotification, models.Estimate, models.WorkOrder
+    return (
+        select(notice.estimate_id, offer.estimate_number, notice.shared_at, models.User.workshop_name)
+        .join(offer, offer.id == notice.estimate_id).join(offer.work_order)
+        .join(models.User, models.User.id == offer.owner_id)
+        .where(notice.recipient_email == email, order.customer_email == email, order.status != "cancelled",
+               order.delivered_at.is_(None), offer.status == "sent", offer.approval_expires_at > datetime.now(timezone.utc))
+    )
+
+
+@router.get("/estimate-notifications", response_model=list[CustomerEstimateNotice])
+def list_estimate_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+                                db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    notice = models.CustomerEstimateNotification
+    rows = db.execute(customer_estimate_notices(account.email).where(notice.read_at.is_(None))
+                      .order_by(notice.shared_at.desc(), notice.estimate_id))
+    return [
+        CustomerEstimateNotice(estimate_id=row.estimate_id, estimate_number=row.estimate_number,
+                               workshop=row.workshop_name or "Akıllı Oto Servis", shared_at=row.shared_at)
+        for row in rows
+    ]
+
+
+@router.patch("/estimate-notifications/{estimate_id}/read", status_code=204)
+def read_estimate_notification(estimate_id: uuid.UUID, account: models.CustomerAccount = Depends(require_customer),
+                               db: Session = Depends(get_db)):
+    notice = models.CustomerEstimateNotification
+    accessible = customer_estimate_notices(account.email).with_only_columns(notice.estimate_id)
+    marked = db.scalar(update(notice).where(
+        notice.estimate_id == estimate_id, notice.recipient_email == account.email, notice.estimate_id.in_(accessible),
+    ).values(read_at=func.coalesce(notice.read_at, datetime.now(timezone.utc))).returning(notice.estimate_id))
+    if marked is None:
+        raise HTTPException(status_code=404, detail="Teklif bildirimi bulunamadı")
+    db.commit()
 
 
 def portal_order(db: Session, request: Request, order_id: uuid.UUID) -> models.WorkOrder:

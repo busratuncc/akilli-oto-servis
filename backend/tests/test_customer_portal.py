@@ -294,6 +294,70 @@ def test_estimate_decisions_notify_only_the_estimate_team_and_reads_are_per_acco
     assert teammate.patch(read_path).status_code == 404
 
 
+def test_shared_estimate_notifies_only_intake_customer_and_read_survives_link_renewal(clients, monkeypatch):
+    owner, _ = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    recipient, other_email = "offer-driver@example.com", "other-driver@example.com"
+    vehicle = create_vehicle(owner, "PORTAL-OFFER-NOTICE")
+    order = create_order(owner, vehicle, "P0299", customer_email=recipient)
+    create_order(owner, vehicle, "P0300", customer_email=other_email)
+    offer = checked(owner.post(f"/api/work-orders/{order['id']}/estimates", json={
+        "valid_until": str(scheduling.workshop_today() + timedelta(days=5)),
+        "line_items": [{"item_type": "labor", "description": "Bakım", "quantity": 1, "unit_price": 500}],
+    }), 201)
+    list_path = "/api/customer/estimate-notifications"
+    read_path = f"{list_path}/{offer['id']}/read"
+    send_path = f"/api/estimates/{offer['id']}/send"
+    public = f"/api/public/estimates/{offer['id']}"
+    assert owner.get(list_path).status_code == 401
+
+    with TestClient(main.app) as recipient_client, TestClient(main.app) as other, TestClient(main.app) as fresh_session:
+        sign_in(other, codes, other_email)
+        assert checked(other.get(list_path)) == []
+        assert recipient_client.get(list_path).status_code == 401
+        assert recipient_client.patch(read_path).status_code == 401
+
+        checked(owner.post(send_path))
+        sign_in(recipient_client, codes, recipient)
+        result = recipient_client.get(list_path)
+        assert result.headers["cache-control"] == "private, no-store"
+        [notice] = checked(result)
+        assert notice["estimate_id"] == offer["id"] and notice["estimate_number"] == offer["estimate_number"]
+        assert recipient not in result.text and "token" not in result.text
+        assert checked(other.get(list_path)) == []
+        assert other.patch(read_path).status_code == 404
+        assert other.post(f"{public}/details", json={}).status_code == 404
+        assert checked(recipient_client.post(f"{public}/details", json={}))["id"] == offer["id"]
+        checked(owner.post(send_path))
+        assert checked(recipient_client.get(list_path)) == [notice]
+
+        assert recipient_client.patch(read_path).status_code == 204
+        assert recipient_client.patch(read_path).status_code == 204
+        fresh_session.cookies.set(customer_portal.COOKIE_NAME, recipient_client.cookies.get(customer_portal.COOKIE_NAME))
+        assert checked(fresh_session.get(list_path)) == []
+        checked(owner.post(send_path))
+        assert checked(fresh_session.get(list_path)) == []
+
+        assert checked(recipient_client.post(f"{public}/decision", json={"decision": "rejected"}))["status"] == "rejected"
+        checked(owner.post(send_path))
+        [resent] = checked(fresh_session.get(list_path))
+        assert resent["estimate_id"] == notice["estimate_id"]
+        assert resent["shared_at"] > notice["shared_at"]
+
+        email_path = f"/api/work-orders/{order['id']}/customer-email"
+        checked(owner.patch(email_path, json={"customer_email": other_email, "previous_email": recipient}))
+        assert checked(recipient_client.get(list_path)) == []
+        assert recipient_client.patch(read_path).status_code == 404
+        assert checked(other.get(list_path)) == []
+        checked(owner.post(send_path))
+        assert checked(other.get(list_path))[0]["estimate_id"] == offer["id"]
+        assert checked(other.post(f"{public}/decision", json={"decision": "approved"}))["status"] == "approved"
+        assert checked(other.get(list_path)) == []
+        checked(owner.post(send_path))
+        assert checked(other.get(list_path)) == []
+
+
 def test_customer_invoice_status_balance_and_pdf_follow_the_intake_account(clients, monkeypatch):
     owner, outsider = clients
     codes = {}

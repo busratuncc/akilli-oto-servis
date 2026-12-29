@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { ApiError } from "../api";
+import { CustomerEstimateNotifications } from "../components/CustomerEstimateNotifications";
 import { PdfDownloadButton } from "../components/PdfDownloadButton";
 import { customerApi, customerError, parseSharedLink, type CustomerInvoice, type CustomerSavedLink, type CustomerVehicle } from "../customerPortal";
 import { useI18n } from "../i18n";
@@ -174,10 +175,11 @@ function SavedServices({ email, onSignedOut }: { email: string; onSignedOut: () 
     }, "customer.removeFailed");
   }
 
-  return <AccessShell actions={<button className="icon-button" title={t("common.logout")} aria-label={t("common.logout")} type="button"
+  return <AccessShell actions={<><CustomerEstimateNotifications key={email} refreshKey={attempt} />
+    <button className="icon-button" title={t("common.logout")} aria-label={t("common.logout")} type="button"
     disabled={busy} onClick={() => void run(async () => { await customerApi.logout(); onSignedOut(); }, "customer.logoutFailed")}>
     <LogOut size={18} />
-  </button>}>
+  </button></>}>
     <div className="customer-dashboard">
       <div className="customer-dashboard-heading">
         <div><h1>{t("customer.dashboard")}</h1><p>{email}</p></div>

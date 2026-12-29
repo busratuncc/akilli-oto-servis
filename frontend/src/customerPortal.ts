@@ -37,6 +37,13 @@ export type CustomerInvoice = {
   due_date: string | null;
 };
 
+export type CustomerEstimateNotice = {
+  estimate_id: string;
+  estimate_number: string;
+  workshop: string;
+  shared_at: string;
+};
+
 export function parseSharedLink(value: string): SharedLink | null {
   let url: URL;
   try {
@@ -60,6 +67,10 @@ export const customerApi = {
   verify: (email: string, code: string, language: Language) => request<{ email: string }>("/customer/auth/verify", postJson({ email, code, language })),
   logout: () => request<void>("/customer/auth/logout", { method: "POST" }),
   vehicles: (signal?: AbortSignal) => request<CustomerVehicle[]>("/customer/vehicles", { signal }),
+  estimateNotifications: (signal?: AbortSignal) =>
+    request<CustomerEstimateNotice[]>("/customer/estimate-notifications", { signal, cache: "no-store" }),
+  readEstimateNotification: (id: string) =>
+    request<void>(`/customer/estimate-notifications/${id}/read`, { method: "PATCH" }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

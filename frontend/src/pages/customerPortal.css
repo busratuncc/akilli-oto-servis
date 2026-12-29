@@ -16,6 +16,10 @@
 .customer-brand, .customer-controls { display: flex; align-items: center; gap: 10px; }
 .customer-brand { font-weight: 800; letter-spacing: -.02em; }
 .customer-brand .brand-mark { flex: none; color: #fff; }
+.customer-notifications .part-ready-menu { z-index: 10; width: min(320px, calc(100vw - 82px)); }
+.customer-notice-button { overflow-wrap: anywhere; }
+.customer-notice-title { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .82rem; }
+.customer-notice-title svg { flex: none; }
 .customer-footer { margin-top: auto; padding-block: 20px; font-size: .84rem; color: var(--muted); }
 .customer-footer a:hover, .customer-back:hover { text-decoration: underline; }
 .access-choice, .customer-dashboard { width: min(100%, 980px); margin: 0 auto; padding-block: clamp(36px, 8vh, 100px) 44px; }

@@ -6751,6 +6751,7 @@ def send_estimate_for_approval(
     if estimate_record.status not in {"approved", "converted"}:
         if estimate.is_expired(expires_at):
             raise HTTPException(status_code=409, detail="Geçerlilik tarihi geçmiş teklif gönderilemez")
+        previous_status = estimate_display_status(estimate_record)
         other_active = db.scalars(
             select(models.Estimate).where(
                 models.Estimate.work_order_id == estimate_record.work_order_id,
@@ -6769,6 +6770,8 @@ def send_estimate_for_approval(
         estimate_record.responded_at = None
         estimate_record.response_note = None
         estimate_record.deposit_due_at = None
+        if estimate_record.work_order.delivered_at is None:
+            customer_portal.notify_estimate_shared(db, estimate_record, resending=previous_status in {"rejected", "expired"})
     elif estimate_record.status == "approved" and deposit_state(estimate_record) == "expired":
         if estimate.is_expired(expires_at):
             raise HTTPException(status_code=409, detail="Teklifin geçerlilik tarihi geçti. Yeni teklif oluşturun")
