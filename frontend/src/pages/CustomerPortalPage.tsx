@@ -3,9 +3,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { ApiError } from "../api";
-import { customerApi, customerError, parseSharedLink, type CustomerSavedLink, type CustomerVehicle } from "../customerPortal";
+import { PdfDownloadButton } from "../components/PdfDownloadButton";
+import { customerApi, customerError, parseSharedLink, type CustomerInvoice, type CustomerSavedLink, type CustomerVehicle } from "../customerPortal";
 import { useI18n } from "../i18n";
-import { formatCurrency, formatDate } from "../utils";
+import { formatCurrency, formatDate, formatDateOnly } from "../utils";
 import { AccessShell } from "./AccessChoicePage";
 
 export default function CustomerPortalPage() {
@@ -264,5 +265,28 @@ function CustomerVehicleCard({ vehicle }: { vehicle: CustomerVehicle }) {
         </li>)}</ul> : <p>{t("customer.noEstimates")}</p>}
       </section>
     </div>
+    <CustomerInvoices invoices={vehicle.invoices ?? []} />
   </article>;
+}
+
+function CustomerInvoices({ invoices }: { invoices: CustomerInvoice[] }) {
+  const { language, t } = useI18n();
+  return <section className="customer-invoices" aria-label={t("customer.myInvoices")}>
+    <h4>{t("customer.myInvoices")}</h4>
+    {invoices.length ? <ul className="customer-invoice-list">{invoices.map((invoice) => <li key={invoice.id} className="customer-invoice">
+      <div className="customer-invoice-reference">
+        <strong>{invoice.number}</strong>
+        <small>{formatDate(invoice.issued_at, language, "Europe/Istanbul")}</small>
+        {invoice.due_date && <small>{t("customer.invoiceDue", { date: formatDateOnly(invoice.due_date, language) })}</small>}
+        <span className={`invoice-status status-${invoice.status}`}>{t(`finance.status.${invoice.status}`)}</span>
+      </div>
+      <dl className="customer-invoice-amounts">
+        <div><dt>{t("finance.total")}</dt><dd>{formatCurrency(invoice.total, language, invoice.currency)}</dd></div>
+        <div><dt>{t("finance.paid")}</dt><dd>{formatCurrency(invoice.paid, language, invoice.currency)}</dd></div>
+        <div><dt>{t("customer.invoiceBalance")}</dt><dd>{formatCurrency(invoice.balance_due, language, invoice.currency)}</dd></div>
+      </dl>
+      <div className="customer-invoice-download"><PdfDownloadButton label={t("customer.invoicePdf")}
+        pdfPath={(locale) => `/customer/invoices/${invoice.id}/pdf?language=${locale}`} /></div>
+    </li>)}</ul> : <p>{t("customer.noInvoices")}</p>}
+  </section>;
 }

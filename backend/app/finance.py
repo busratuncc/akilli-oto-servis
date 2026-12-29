@@ -86,7 +86,17 @@ def paid_amount(invoice: models.Invoice) -> Decimal:
 
 
 def balance_due(invoice: models.Invoice) -> Decimal:
-    return max(money(invoice.total_amount - paid_amount(invoice)), Decimal("0.00"))
+    return outstanding(invoice.total_amount, paid_amount(invoice))
+
+
+def outstanding(total: Decimal, paid: Decimal) -> Decimal:
+    return max(money(total - paid), Decimal("0.00"))
+
+
+def payment_totals(invoice: models.Invoice) -> tuple[Decimal, Decimal]:
+    paid = paid_amount(invoice)
+    balance = Decimal("0.00") if invoice.status == "cancelled" else outstanding(invoice.total_amount, paid)
+    return paid, balance
 
 
 def update_status(invoice: models.Invoice) -> None:
@@ -100,7 +110,7 @@ def update_status(invoice: models.Invoice) -> None:
 
 
 def to_read(invoice: models.Invoice) -> schemas.InvoiceRead:
-    paid = paid_amount(invoice)
+    paid, balance = payment_totals(invoice)
     groups = tax_breakdown(
         ((item.line_total, item.tax_rate) for item in invoice.line_items if item.discount_eligible),
         invoice.discount_amount,
@@ -120,7 +130,7 @@ def to_read(invoice: models.Invoice) -> schemas.InvoiceRead:
         tax_breakdown=groups,
         total_amount=invoice.total_amount,
         paid_amount=paid,
-        balance_due=Decimal("0.00") if invoice.status == "cancelled" else balance_due(invoice),
+        balance_due=balance,
         notes=invoice.notes,
         issued_at=invoice.issued_at,
         due_date=invoice.due_date,

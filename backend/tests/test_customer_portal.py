@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app import auth, customer_portal, customer_tracking, main, models, scheduling
 from app.config import settings
+from test_financial_pdf import pdf_pages
 from test_speech_and_estimate_changes import checked, proposal
 from test_team_and_photos import sample_image
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
@@ -185,3 +186,79 @@ def test_verified_customer_sees_only_assigned_visits_and_shared_estimates(client
         assert driver.post(f"{public_estimate}/details", json={}).status_code == 404
         assert checked(other.post(f"{public_estimate}/details", json={}))["status"] == "converted"
         assert checked(driver.get("/api/customer/vehicles"))[0]["visits"][0]["id"] == extra_visit["id"]
+
+
+def test_customer_invoice_status_balance_and_pdf_follow_the_intake_account(clients, monkeypatch):
+    owner, outsider = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    vehicle = create_vehicle(owner, "PORTAL-INVOICES")
+    order, previous, unlinked = [create_order(owner, vehicle, "P0299", customer_email=email)
+                                 for email in ("driver@example.com", "previous@example.com", None)]
+    due = str(scheduling.workshop_today() + timedelta(days=5))
+    line = {"item_type": "labor", "description": "Fren sistemi kontrolü", "quantity": 1, "unit_price": 1000, "tax_rate": 20}
+    for visit in (previous, unlinked):
+        checked(owner.post(f"/api/work-orders/{visit['id']}/invoice", json={"line_items": [line]}), 201)
+    quote = checked(owner.post(f"/api/work-orders/{order['id']}/estimates", json={
+        "valid_until": due, "deposit_mode": "fixed", "deposit_value": 300, "line_items": [line],
+    }), 201)
+    estimate_path = f"/api/estimates/{quote['id']}"
+    checked(owner.post(f"{estimate_path}/send"))
+
+    with TestClient(main.app) as driver, TestClient(main.app) as previous_driver, TestClient(main.app) as anonymous:
+        sign_in(driver, codes, "driver@example.com")
+        sign_in(previous_driver, codes, "previous@example.com")
+        assert checked(driver.get("/api/customer/vehicles"))[0]["invoices"] == []
+        checked(driver.post(f"/api/public/estimates/{quote['id']}/decision", json={"decision": "approved"}))
+        checked(owner.post(f"{estimate_path}/deposit", json={
+            "method": "bank_transfer", "amount": 300, "reference": "PRIVATE-FAST-REF", "note": "İşletme içi tahsilat notu",
+        }))
+        invoice = checked(owner.post(f"{estimate_path}/invoice", json={"due_date": due}), 201)
+        path = f"/api/customer/invoices/{invoice['id']}/pdf"
+        payment = f"/api/invoices/{invoice['id']}/payments"
+        [row] = checked(driver.get("/api/customer/vehicles"))[0]["invoices"]
+        assert set(row) == {"id", "number", "status", "total", "paid", "balance_due", "currency", "issued_at", "due_date"}
+        assert (row["id"], row["status"], row["total"], row["paid"], row["balance_due"], row["due_date"]) == (
+            invoice["id"], "partially_paid", "1200.00", "300.00", "900.00", due,
+        )
+        [other] = checked(previous_driver.get("/api/customer/vehicles"))[0]["invoices"]
+        assert other["id"] != row["id"] and other["status"] == "issued"
+        assert anonymous.get(path).status_code == 401
+        assert outsider.get(path).status_code == 401
+        assert previous_driver.get(path).status_code == 404
+        assert driver.get(f"/api/customer/invoices/{other['id']}/pdf").status_code == 404
+        assert driver.get(f"/api/invoices/{invoice['id']}/pdf").status_code == 401
+
+        document = " ".join(" ".join(pdf_pages(driver.get(path), invoice["invoice_number"])).split())
+        assert all(value in document for value in ("Fren sistemi kontrolü", "KDV dökümü", "1.200,00", "Tahsil edilen 300,00", "Kalan bakiye 900,00"))
+        assert "PRIVATE-FAST-REF" not in document and "İşletme içi tahsilat notu" not in document
+        checked(owner.post(payment, json={"method": "cash", "amount": 900}), 201)
+        [paid] = checked(driver.get("/api/customer/vehicles"))[0]["invoices"]
+        assert (paid["status"], paid["paid"], paid["balance_due"]) == ("paid", "1200.00", "0.00")
+        latest = " ".join(" ".join(pdf_pages(driver.get(path + "?language=en"), invoice["invoice_number"])).split())
+        assert "Amount paid 1,200.00" in latest and "Balance due 0.00" in latest
+
+        checked(owner.patch(f"/api/work-orders/{order['id']}/customer-email", json={
+            "previous_email": "driver@example.com", "customer_email": None,
+        }))
+        assert checked(driver.get("/api/customer/vehicles")) == []
+        assert driver.get(path).status_code == 404
+
+
+def test_cancelled_invoice_returns_zero_balance_and_a_cancelled_pdf(clients, monkeypatch):
+    owner, _ = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    order, quote, _, _, _ = proposal(owner)
+    checked(owner.patch(f"/api/work-orders/{order['id']}/customer-email", json={
+        "previous_email": None, "customer_email": "driver@example.com",
+    }))
+    checked(owner.post(f"{quote}/deposit", json={"method": "cash", "amount": 1000, "note": "Nakit kapora"}))
+    invoice = checked(owner.post(f"{quote}/invoice", json={}), 201)
+    checked(owner.post(f"{quote}/cancel-and-refund", json={"reason": "Servis iptal edildi", "manual_refund_confirmed": True}))
+    with TestClient(main.app) as driver:
+        sign_in(driver, codes, "driver@example.com")
+        [row] = checked(driver.get("/api/customer/vehicles"))[0]["invoices"]
+        assert (row["status"], row["paid"], row["balance_due"]) == ("cancelled", "0.00", "0.00")
+        document = " ".join(" ".join(pdf_pages(driver.get(f"/api/customer/invoices/{invoice['id']}/pdf"), invoice["invoice_number"])).split())
+        assert "İptal edildi" in document and "Kalan bakiye 0,00" in document

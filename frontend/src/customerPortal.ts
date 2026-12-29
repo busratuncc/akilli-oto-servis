@@ -1,5 +1,6 @@
 import { ApiError, request } from "./api";
 import type { Language } from "./i18n";
+import type { InvoiceStatus } from "./types";
 
 type LinkKind = "tracking" | "estimate";
 type SharedLink = { kind: LinkKind; resource_id: string; token: string };
@@ -21,6 +22,19 @@ export type CustomerVehicle = {
   workshop: string;
   visits: { id: string; reference: string; status: string; created_at: string }[];
   estimates: { id: string; number: string; status: string; total: string; currency: string; created_at: string }[];
+  invoices?: CustomerInvoice[];
+};
+
+export type CustomerInvoice = {
+  id: string;
+  number: string;
+  status: InvoiceStatus;
+  total: string;
+  paid: string;
+  balance_due: string;
+  currency: string;
+  issued_at: string;
+  due_date: string | null;
 };
 
 export function parseSharedLink(value: string): SharedLink | null {

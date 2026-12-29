@@ -4754,8 +4754,23 @@ def download_invoice_pdf(
 ) -> Response:
     owner_id = request.state.owner_id
     invoice = get_invoice_or_404(invoice_id, owner_id, db, lock_for_update=True)
+    return render_invoice_pdf(invoice, language, db)
+
+
+@app.get(f"{customer_portal.router.prefix}/invoices/{{invoice_id}}/pdf")
+def download_customer_invoice_pdf(
+    invoice_id: uuid.UUID,
+    language: schemas.Language = "tr",
+    account: models.CustomerAccount = Depends(customer_portal.require_customer),
+    db: Session = Depends(get_db),
+) -> Response:
+    invoice = customer_portal.customer_invoice_or_404(db, account, invoice_id)
+    return render_invoice_pdf(invoice, language, db)
+
+
+def render_invoice_pdf(invoice: models.Invoice, language: schemas.Language, db: Session) -> Response:
     data = finance.to_read(invoice)
-    workshop, vehicle = document_context(db, owner_id, invoice.work_order.vehicle)
+    workshop, vehicle = document_context(db, invoice.owner_id, invoice.work_order.vehicle)
     db.rollback()
     return pdf_response(financial_pdf.invoice(data, workshop, vehicle, language), data.invoice_number)
 

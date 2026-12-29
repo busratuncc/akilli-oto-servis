@@ -5,7 +5,7 @@ import secrets
 import smtplib
 import uuid
 from base64 import urlsafe_b64encode
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 from typing import Literal
@@ -15,9 +15,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import and_, delete, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app import auth, customer_tracking, estimate, models, schemas, vehicle_history_pdf
+from app import auth, customer_tracking, estimate, finance, models, schemas, vehicle_history_pdf
 from app.config import settings
 from app.database import get_db
 
@@ -78,6 +78,18 @@ class CustomerEstimate(BaseModel):
     created_at: schemas.UtcTimestamp
 
 
+class CustomerInvoice(BaseModel):
+    id: uuid.UUID
+    number: str
+    status: schemas.InvoiceStatus
+    total: Decimal
+    paid: Decimal
+    balance_due: Decimal
+    currency: str
+    issued_at: schemas.UtcTimestamp
+    due_date: date | None
+
+
 class CustomerVehicle(BaseModel):
     id: uuid.UUID
     code: str
@@ -85,6 +97,7 @@ class CustomerVehicle(BaseModel):
     workshop: str
     visits: list[CustomerVisit] = Field(default_factory=list)
     estimates: list[CustomerEstimate] = Field(default_factory=list)
+    invoices: list[CustomerInvoice] = Field(default_factory=list)
 
 
 def session_digest(token: str) -> str:
@@ -141,6 +154,22 @@ def portal_order(db: Session, request: Request, order_id: uuid.UUID) -> models.W
     return order
 
 
+def customer_invoices(email: str):
+    return (select(models.Invoice, models.WorkOrder.vehicle_id)
+        .join(models.Invoice.work_order).join(models.WorkOrder.vehicle)
+        .where(models.WorkOrder.customer_email == email, models.Invoice.owner_id == models.Vehicle.owner_id)
+        .options(selectinload(models.Invoice.payments)))
+
+
+def customer_invoice_or_404(db: Session, account: models.CustomerAccount, invoice_id: uuid.UUID) -> models.Invoice:
+    invoice = db.scalar(customer_invoices(account.email).where(models.Invoice.id == invoice_id)
+        .options(selectinload(models.Invoice.line_items))
+        .with_for_update(of=(models.WorkOrder, models.Invoice)))
+    if invoice is None:
+        raise HTTPException(status_code=404, detail="Fatura bulunamadı")
+    return invoice
+
+
 @router.get("/vehicles", response_model=list[CustomerVehicle])
 def list_customer_vehicles(account: models.CustomerAccount = Depends(require_customer), db: Session = Depends(get_db)):
     orders = db.execute(select(models.WorkOrder, models.Vehicle, models.User.workshop_name)
@@ -168,6 +197,15 @@ def list_customer_vehicles(account: models.CustomerAccount = Depends(require_cus
                 id=record.id, number=record.estimate_number, status=estimate_status(record),
                 total=record.total_amount, currency=record.currency, created_at=record.created_at,
             ))
+    if vehicles:
+        invoices = db.execute(customer_invoices(account.email).order_by(models.Invoice.issued_at.desc(), models.Invoice.id)).all()
+        for invoice, vehicle_id in invoices:
+            if entry := vehicles.get(vehicle_id):
+                paid, balance = finance.payment_totals(invoice)
+                entry.invoices.append(CustomerInvoice(
+                    id=invoice.id, number=invoice.invoice_number, status=invoice.status, total=invoice.total_amount,
+                    paid=paid, balance_due=balance, currency=invoice.currency, issued_at=invoice.issued_at, due_date=invoice.due_date,
+                ))
     return list(vehicles.values())
 
 
