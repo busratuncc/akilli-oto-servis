@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -20,6 +20,7 @@ from app.database import SessionLocal
 logger = logging.getLogger(__name__)
 LOGIN_CODE = "login"
 PASSWORD_RESET_CODE = "password_reset"
+CUSTOMER_LOGIN_CODE = "customer_login"
 
 
 class OTPError(RuntimeError):
@@ -193,9 +194,13 @@ def _send_otp_email(email: str, code: str, language: str, *, purpose: str = LOGI
     message["From"] = settings.mail_from
     message["To"] = email
     is_reset = purpose == PASSWORD_RESET_CODE
+    is_customer = purpose == CUSTOMER_LOGIN_CODE
     if language == "en":
         heading = "Your password reset code" if is_reset else "Your login code"
-        message["Subject"] = "Smart Auto Service password reset code" if is_reset else "Your Smart Auto Service login code"
+        subject = "Smart Auto Service password reset code" if is_reset else "Your Smart Auto Service login code"
+        if is_customer:
+            heading = "Your customer portal code"
+            subject = "Smart Auto Service customer portal code"
         plain = (
             f"{heading}: {code}\n\n"
             f"This code expires in {settings.otp_expiry_minutes} minutes. "
@@ -204,7 +209,10 @@ def _send_otp_email(email: str, code: str, language: str, *, purpose: str = LOGI
         expiry = f"Valid for {settings.otp_expiry_minutes} minutes"
     else:
         heading = "Parola sıfırlama kodunuz" if is_reset else "Giriş kodunuz"
-        message["Subject"] = "Akıllı Oto Servis parola sıfırlama kodunuz" if is_reset else "Akıllı Oto Servis giriş kodunuz"
+        subject = "Akıllı Oto Servis parola sıfırlama kodunuz" if is_reset else "Akıllı Oto Servis giriş kodunuz"
+        if is_customer:
+            heading = "Müşteri paneli giriş kodunuz"
+            subject = "Akıllı Oto Servis müşteri paneli giriş kodunuz"
         plain = (
             f"{heading}: {code}\n\n"
             f"Bu kod {settings.otp_expiry_minutes} dakika geçerlidir. "
@@ -212,6 +220,7 @@ def _send_otp_email(email: str, code: str, language: str, *, purpose: str = LOGI
         )
         expiry = f"{settings.otp_expiry_minutes} dakika geçerlidir"
 
+    message["Subject"] = subject
     message.set_content(plain)
     message.add_alternative(
         f"""
@@ -279,11 +288,17 @@ def request_otp(db: Session, email: str, password: str, language: str) -> bool:
     return needs_password_setup
 
 
-def _latest_challenge(db: Session, email: str, purpose: str) -> models.OTPChallenge | None:
-    return db.scalar(select(models.OTPChallenge).where(
+def _latest_challenge(db: Session, email: str, purpose: str, *, lock: bool = False) -> models.OTPChallenge | None:
+    query = select(models.OTPChallenge).where(
         models.OTPChallenge.email == email,
         models.OTPChallenge.purpose == purpose,
-    ).order_by(models.OTPChallenge.created_at.desc()).limit(1))
+    ).order_by(models.OTPChallenge.created_at.desc(), models.OTPChallenge.id.desc()).limit(1)
+    return db.scalar(query.with_for_update() if lock else query)
+
+
+def lock_challenge_subject(db: Session, email: str, purpose: str) -> None:
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"{purpose}:{email}", 0))))
 
 
 def _issue_challenge(
@@ -314,8 +329,8 @@ def _issue_challenge(
     return challenge, code
 
 
-def _consume_challenge(db: Session, email: str, code: str, now: datetime, purpose: str) -> None:
-    challenge = _latest_challenge(db, email, purpose)
+def _consume_challenge(db: Session, email: str, code: str, now: datetime, purpose: str, *, lock: bool = False) -> None:
+    challenge = _latest_challenge(db, email, purpose, lock=lock)
     if (
         challenge is None or challenge.consumed_at is not None
         or schemas.to_utc(challenge.expires_at) <= now

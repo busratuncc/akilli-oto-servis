@@ -134,7 +134,7 @@ async function apiResponse(path: string, init?: RequestInit): Promise<Response> 
   return response;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await apiResponse(path, init);
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;

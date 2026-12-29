@@ -962,3 +962,38 @@ class AuthSession(Base):
 
     user: Mapped[User] = relationship(back_populates="sessions")
 
+
+class CustomerAccount(Base):
+    __tablename__ = "customer_accounts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CustomerSession(Base):
+    __tablename__ = "customer_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("customer_accounts.id", ondelete="CASCADE"), index=True,
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class CustomerSavedLink(Base):
+    __tablename__ = "customer_saved_links"
+    __table_args__ = (
+        UniqueConstraint("account_id", "kind", "resource_id", name="uq_customer_saved_resource"),
+        CheckConstraint("kind in ('tracking', 'estimate')", name="ck_customer_saved_link_kind"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("customer_accounts.id", ondelete="CASCADE"),
+    )
+    kind: Mapped[str] = mapped_column(String(12))
+    resource_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    encrypted_token: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+

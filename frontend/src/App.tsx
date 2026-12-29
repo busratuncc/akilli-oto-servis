@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { CheckCircle2, Info, Languages, LogOut, Moon, RefreshCw, Server, Sun, X } from "lucide-react";
-import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { api, ApiError } from "./api";
 import { canOpenPage } from "./access";
@@ -13,6 +13,7 @@ import { AccountInformationPage } from "./pages/AccountInformationPage";
 import { AssistantPage } from "./pages/AssistantPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
+import { AccessChoicePage } from "./pages/AccessChoicePage";
 import { FinancePage } from "./pages/FinancePage";
 import { CardPaymentPage } from "./pages/CardPaymentPage";
 import { InventoryPage } from "./pages/InventoryPage";
@@ -38,6 +39,7 @@ const EstimatesPage = lazy(() => import("./pages/EstimatesPage").then((module) =
 const EstimateApprovalPage = lazy(() => import("./pages/EstimateApprovalPage").then((module) => ({ default: module.EstimateApprovalPage })));
 const ServiceTrackingPage = lazy(() => import("./pages/ServiceTrackingPage"));
 const DailyCollectionsPage = lazy(() => import("./pages/DailyCollectionsPage"));
+const CustomerPortalPage = lazy(() => import("./pages/CustomerPortalPage"));
 
 type NoticeDetailView = number | "all";
 
@@ -74,7 +76,7 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
   "/team/join": "team.join",
 };
 
-function App() {
+function WorkshopApp() {
   const location = useLocation();
   const navigate = useNavigate();
   const { language, setLanguage, t } = useI18n();
@@ -271,8 +273,14 @@ function App() {
   }
 
   if (!user) {
-    return <LoginPage onAuthenticated={(authenticatedUser) => { setUser(authenticatedUser); setLanguage(authenticatedUser.preferred_language); }} />;
+    if (location.pathname === "/") return <AccessChoicePage />;
+    return <LoginPage showAccessChoice={location.pathname === "/workshop-login"} onAuthenticated={(authenticatedUser) => {
+      setUser(authenticatedUser);
+      setLanguage(authenticatedUser.preferred_language);
+      if (location.pathname === "/workshop-login") navigate("/", { replace: true });
+    }} />;
   }
+  if (location.pathname === "/workshop-login") return <Navigate to="/" replace />;
 
   return (
     <div className="app-shell">
@@ -386,4 +394,17 @@ function App() {
   );
 }
 
-export default App;
+export default function App() {
+  const location = useLocation();
+  const { t } = useI18n();
+  if (location.pathname === "/customer") {
+    return <Suspense fallback={<div className="auth-splash" role="status">{t("common.loading")}</div>}><CustomerPortalPage /></Suspense>;
+  }
+  const fromCustomer = location.state?.fromCustomerPortal && (
+    location.pathname.startsWith("/service-tracking/") || location.pathname.startsWith("/estimate-approval/")
+  );
+  return <>
+    {fromCustomer && <div className="customer-detail-nav"><Link className="ghost-button" to="/customer">{t("customer.backToPortal")}</Link></div>}
+    <WorkshopApp />
+  </>;
+}

@@ -1,0 +1,52 @@
+import { ApiError, request } from "./api";
+import type { Language } from "./i18n";
+
+type LinkKind = "tracking" | "estimate";
+type SharedLink = { kind: LinkKind; resource_id: string; token: string };
+export type CustomerSavedLink = {
+  id: string;
+  kind: LinkKind;
+  available: boolean;
+  vehicle: string | null;
+  vehicle_code: string | null;
+  workshop: string | null;
+  reference: string | null;
+  status: string | null;
+};
+
+export function parseSharedLink(value: string): SharedLink | null {
+  let url: URL;
+  try {
+    url = new URL(value.trim(), window.location.origin);
+  } catch {
+    return null;
+  }
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password) return null;
+  const match = /^\/(service-tracking|estimate-approval)\/([\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12})\/?$/.exec(url.pathname);
+  const token = new URLSearchParams(url.hash.slice(1)).get("token")
+    ?? (match?.[1] === "estimate-approval" ? url.searchParams.get("token") : null);
+  if (!match || !token || !/^[A-Za-z0-9_.-]{32,200}$/.test(token)) return null;
+  return { kind: match[1] === "service-tracking" ? "tracking" : "estimate", resource_id: match[2], token };
+}
+
+const postJson = (body: object): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
+
+export const customerApi = {
+  profile: (signal?: AbortSignal) => request<{ email: string }>("/customer/auth/me", { signal }),
+  requestCode: (email: string, language: Language) => request<void>("/customer/auth/request-code", postJson({ email, language })),
+  verify: (email: string, code: string, language: Language) => request<{ email: string }>("/customer/auth/verify", postJson({ email, code, language })),
+  logout: () => request<void>("/customer/auth/logout", { method: "POST" }),
+  links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
+  save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
+  open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),
+  remove: (id: string) => request<void>(`/customer/links/${id}`, { method: "DELETE" }),
+};
+
+export function customerError(error: unknown, fallback: string) {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return "customer.sessionExpired";
+    if (error.status === 429) return "customer.waitToResend";
+    if (error.status === 404) return "customer.linkUnavailable";
+  }
+  return fallback;
+}

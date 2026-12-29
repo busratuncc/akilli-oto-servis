@@ -26,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
 from app import access, customer_tracking, financial_pdf, handover_pdf, obd, photo_processing, repeat_faults, speech_evaluation, stock_allocation, stock_history, stock_history_pdf, vehicle_history, vehicle_history_pdf, work_order_review
-from app import delivery_suggestions, part_reminder_report, quality_report, repair_timer, work_order_profit
+from app import customer_portal, delivery_suggestions, part_reminder_report, quality_report, repair_timer, work_order_profit
 from app.config import settings
 from app.csv_export import csv_cell
 from app.database import SessionLocal, get_db
@@ -34,6 +34,7 @@ from app.date_range import DateRange, read_date_range
 
 app = FastAPI(title=settings.app_name, version="0.1.0")
 app.router.route_class = access.WorkshopRoute
+app.include_router(customer_portal.router)
 logger = logging.getLogger(__name__)
 PUBLIC_API_PATHS = {
     f"{settings.api_prefix}/health",
@@ -43,7 +44,10 @@ PUBLIC_API_PATHS = {
     f"{settings.api_prefix}/auth/password-reset/request",
     f"{settings.api_prefix}/auth/password-reset/confirm",
 }
-PUBLIC_API_PREFIXES = (f"{settings.api_prefix}/public/estimates/", f"{settings.api_prefix}/public/service-tracking/")
+PUBLIC_API_PREFIXES = (
+    f"{settings.api_prefix}/public/estimates/", f"{settings.api_prefix}/public/service-tracking/",
+    f"{customer_portal.router.prefix}/",
+)
 MOBILE_WEB_SESSION_PATH = f"{settings.api_prefix}/auth/mobile-web"
 CUSTOMER_NOTIFICATION_EVENT = "work_order.customer_notified_whatsapp"
 PART_NOTIFICATION_REMINDER_EVENT = "work_order.part_notification_reminded"
@@ -58,7 +62,9 @@ MOBILE_WEB_PAGES = frozenset({
 
 @app.exception_handler(RequestValidationError)
 async def handle_auth_validation(request: Request, exc: RequestValidationError):
-    if request.url.path in PUBLIC_API_PATHS and request.method == "POST":
+    if request.method == "POST" and (
+        request.url.path in PUBLIC_API_PATHS or request.url.path.startswith(f"{customer_portal.router.prefix}/")
+    ):
         return JSONResponse(status_code=422, content={"detail": [
             {"type": error["type"], "loc": error["loc"], "msg": error["msg"]}
             for error in exc.errors()

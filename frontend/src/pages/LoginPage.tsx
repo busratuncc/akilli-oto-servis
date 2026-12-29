@@ -27,6 +27,7 @@ import type { AuthMessage, AuthUser, RegistrationPayload } from "../types";
 
 type Props = {
   onAuthenticated: (user: AuthUser) => void;
+  showAccessChoice?: boolean;
 };
 
 type Step = "register" | "login" | "code" | "reset" | "reset-code";
@@ -64,7 +65,7 @@ const emptyRegistration = {
   marketing_consent: false,
 };
 
-export function LoginPage({ onAuthenticated }: Props) {
+export function LoginPage({ onAuthenticated, showAccessChoice = false }: Props) {
   const { language, setLanguage, t } = useI18n();
   const { theme, toggleTheme } = useTheme();
   const [step, setStep] = useState<Step>("register");
@@ -221,6 +222,7 @@ export function LoginPage({ onAuthenticated }: Props) {
   return (
     <main className="login-page registration-page">
       <div className="login-toolbar">
+        {showAccessChoice && <Link className="ghost-button" to="/"><ArrowLeft size={16} />{t("customer.backToChoice")}</Link>}
         <label className="compact-select" title={t("common.language")}>
           <Languages size={16} />
           <select value={language} onChange={(event) => setLanguage(event.target.value as "tr" | "en")}>
