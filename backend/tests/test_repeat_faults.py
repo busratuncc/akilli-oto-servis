@@ -391,7 +391,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
     checked(owner.patch(f"/api/vehicles/{vehicle}/archive", json={"archived": True}))
     base = "/api/quality/repeat-repairs"
     filters = {"start_date": "2026-10-11", "end_date": "2026-10-11", "vehicle_id": vehicle, "limit": 1}
-    date_filename = "kalite-takibi-2026-10-11_2026-10-11"
+    date_filename = "kalite-takibi-donus-2026-10-11_2026-10-11"
     listing = checked(owner.get(base, params=filters))
     assert len(listing["rows"]) == 1 and listing["has_more"]
     assert listing["summary"] == {
@@ -454,7 +454,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
                 exported = owner.get(path, params={**dates, "reason_status": status})
                 assert exported.status_code == 200
                 assert exported.headers["content-disposition"] == (
-                    f'attachment; filename="kalite-takibi-{label}-{suffix}.{format}"'
+                    f'attachment; filename="kalite-takibi-{label}-donus-{suffix}.{format}"'
                 )
     empty_filters = {**filters, "language": "en"}
     empty_csv = outsider.get(f"{base}/export.csv", params=empty_filters)
@@ -691,7 +691,7 @@ def test_quality_reviewer_filters_list_summary_and_downloads_by_reason_author(cl
     assert exported[1][6:9] == ["Çağrı Usta", "2026-10-16T23:35:42+03:00", "Bobin soketi hasarlı. Pin gevşek."]
     assert any(row[:2] == ["Kaydeden usta filtresi", "Çağrı Usta"] for row in exported)
     pdf = " ".join(" ".join(pdf_pages(
-        owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi-baslangic-2026-10-11",
+        owner.get(f"{base}/export.pdf", params=filters), "kalite-takibi-donus-baslangic-2026-10-11",
     )).split())
     assert "Kaydeden usta filtresi · Çağrı Usta" in pdf
     assert "Kaydeden usta ve kayıt zamanı" in pdf

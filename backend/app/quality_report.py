@@ -122,7 +122,7 @@ def export_filename(
     return_suffix = _date_range_suffix(dates)
     recorded_suffix = _date_range_suffix(recorded_dates)
     if return_suffix:
-        parts.append(f"donus-{return_suffix}" if recorded_suffix else return_suffix)
+        parts.append(f"donus-{return_suffix}")
     if recorded_suffix:
         parts.append(f"kayit-{recorded_suffix}")
     if warranty_status is not None:

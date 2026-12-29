@@ -202,16 +202,23 @@ def test_warranty_filter_matches_quality_summary_and_both_export_formats(clients
 
     return_day = now.astimezone(scheduling.WORKSHOP_TIMEZONE).date().isoformat()
     recorded_day = datetime.now(scheduling.WORKSHOP_TIMEZONE).date().isoformat()
+    return_dates = {"start_date": return_day, "end_date": return_day}
+    recorded_dates = {"recorded_start_date": return_day, "recorded_end_date": recorded_day}
+    return_suffix = f"donus-{return_day}_{return_day}"
+    recorded_suffix = f"kayit-{return_day}_{recorded_day}"
     for extension in ("pdf", "csv"):
-        combined_report = owner.get(f"{path}/export.{extension}", params={
-            **filters, "warranty_status": "not_covered", "language": "en", "start_date": return_day,
-            "end_date": return_day, "recorded_start_date": return_day, "recorded_end_date": recorded_day,
-        })
-        assert combined_report.status_code == 200
-        assert combined_report.headers["content-disposition"] == (
-            f'attachment; filename="kalite-takibi-kaydedildi-donus-{return_day}_{return_day}'
-            f'-kayit-{return_day}_{recorded_day}-garanti-disinda.{extension}"'
-        )
+        for dates, suffix in (
+            (return_dates, return_suffix),
+            (recorded_dates, recorded_suffix),
+            ({**return_dates, **recorded_dates}, f"{return_suffix}-{recorded_suffix}"),
+        ):
+            report = owner.get(f"{path}/export.{extension}", params={
+                **filters, "warranty_status": "not_covered", "language": "en", **dates,
+            })
+            assert report.status_code == 200
+            assert report.headers["content-disposition"] == (
+                f'attachment; filename="kalite-takibi-kaydedildi-{suffix}-garanti-disinda.{extension}"'
+            )
 
     for endpoint in (path, f"{path}/export.csv", f"{path}/export.pdf"):
         assert owner.get(endpoint, params={"warranty_status": "invalid"}).status_code == 422
