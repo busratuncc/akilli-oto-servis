@@ -258,7 +258,7 @@ def test_quality_lists_confirmed_returns_with_a_delivery_or_completion_clock(cli
         assert checked(outsider.get(endpoint, params=filters))["summary"] == no_returns
 
         expected_codes = [f"SE-{row['work_order_id'][:6].upper()}" for row in expected_rows]
-        filename = f"kalite-takibi-arac-RF-QUALITY-{status_label.lower()}"
+        filename = f"kalite-takibi-arac-RF-QUALITY-neden-{status_label.lower()}"
         exported = owner.get(f"{endpoint}/export.csv", params=filters)
         assert exported.status_code == 200
         assert exported.headers["content-disposition"] == f'attachment; filename="{filename}.csv"'
@@ -454,7 +454,7 @@ def test_quality_exports_all_filtered_rows_and_the_same_summary(clients):
                 exported = owner.get(path, params={**dates, "reason_status": status})
                 assert exported.status_code == 200
                 assert exported.headers["content-disposition"] == (
-                    f'attachment; filename="kalite-takibi-{label}-donus-{suffix}.{format}"'
+                    f'attachment; filename="kalite-takibi-neden-{label}-donus-{suffix}.{format}"'
                 )
     empty_filters = {**filters, "language": "en"}
     empty_csv = outsider.get(f"{base}/export.csv", params=empty_filters)
@@ -608,7 +608,7 @@ def test_quality_filters_by_istanbul_reason_recording_date_in_list_and_downloads
             ({"recorded_start_date": "2026-10-14"}, "kayit-baslangic-2026-10-14"),
             ({"recorded_end_date": "2026-10-14"}, "kayit-bitis-2026-10-14"),
             ({**filters, "reason_status": "recorded"},
-             "kaydedildi-donus-2026-10-11_2026-10-11-kayit-2026-10-14_2026-10-14"),
+             "neden-kaydedildi-donus-2026-10-11_2026-10-11-kayit-2026-10-14_2026-10-14"),
         ):
             report = owner.get(f"{path}/export.{extension}", params=params)
             assert report.status_code == 200

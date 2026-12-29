@@ -123,7 +123,7 @@ def export_filename(
     if vehicle_filename_code is not None:
         parts.append(f"arac-{vehicle_filename_code}")
     if reason_status is not None:
-        parts.append("kaydedildi" if reason_status == "recorded" else "kaydedilmedi")
+        parts.append("neden-kaydedildi" if reason_status == "recorded" else "neden-kaydedilmedi")
 
     return_suffix = _date_range_suffix(dates)
     recorded_suffix = _date_range_suffix(recorded_dates)
