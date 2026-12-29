@@ -589,6 +589,80 @@ def test_automatic_service_status_changes_notify_for_parts_and_handover(clients,
         assert tracking["service_progress"]["status"] == "delivered"
 
 
+def test_delivery_plan_notice_tracks_the_latest_shared_date_and_time(clients, monkeypatch):
+    owner, _ = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    order = create_order(owner, create_vehicle(owner, "PORTAL-DELIVERY-NOTICE"), "P0299", customer_email="driver@example.com")
+    path = f"/api/work-orders/{order['id']}"
+    tracking = f"/api/public/service-tracking/{order['id']}/details"
+    inbox = "/api/customer/delivery-plan-notifications"
+    today = scheduling.workshop_today()
+    first_date = str(today + timedelta(days=1))
+    new_date = str(today + timedelta(days=2))
+    plan = {
+        "expected_delivery_on": first_date, "expected_delivery_time": "14:30",
+        "customer_show_delivery_date": True, "customer_show_delivery_time": False,
+        "customer_update_note": "İç kullanım için not", "customer_show_note": False, "version": None,
+    }
+
+    def change(**fields):
+        plan.update(fields)
+        saved = checked(owner.put(f"{path}/customer-progress", json=plan))
+        plan["version"] = saved["customer_updated_at"]
+
+    assert owner.get(inbox).status_code == 401
+    with TestClient(main.app) as driver, TestClient(main.app) as other:
+        sign_in(driver, codes, "driver@example.com")
+        sign_in(other, codes, "other@example.com")
+        assert checked(driver.get(inbox)) == []
+        change()
+        response = driver.get(inbox)
+        assert response.headers["cache-control"] == "private, no-store"
+        [date_only] = checked(response)
+        assert (date_only["expected_delivery_on"], date_only["expected_delivery_time"]) == (first_date, None)
+        assert "İç kullanım" not in response.text
+        assert checked(other.get(inbox)) == []
+
+        change(expected_delivery_time="15:45", customer_update_note="Yeni iç not")
+        change()
+        assert checked(driver.get(inbox)) == [date_only]
+        assert owner.put(f"{path}/customer-progress", json={**plan, "expected_delivery_on": new_date, "version": None}).status_code == 409
+        assert checked(driver.get(inbox)) == [date_only]
+        change(expected_delivery_on=new_date, customer_show_delivery_time=True)
+        [shared] = checked(driver.get(inbox))
+        assert shared["id"] != date_only["id"]
+        assert shared["work_order_id"] == order["id"]
+        assert (shared["expected_delivery_on"], shared["expected_delivery_time"]) == (new_date, "15:45:00")
+        assert driver.patch(f"{inbox}/{date_only['id']}/read").status_code == 404
+        assert other.patch(f"{inbox}/{shared['id']}/read").status_code == 404
+        assert driver.patch(f"{inbox}/{shared['id']}/read").status_code == 204
+        assert driver.patch(f"{inbox}/{shared['id']}/read").status_code == 204
+        assert checked(driver.get(inbox)) == []
+        progress = checked(driver.post(tracking, json={}))["service_progress"]
+        assert (progress["expected_delivery_on"], progress["expected_delivery_time"]) == (new_date, "15:45:00")
+
+        change(expected_delivery_time="16:20")
+        [rescheduled] = checked(driver.get(inbox))
+        assert rescheduled["id"] != shared["id"] and rescheduled["expected_delivery_time"] == "16:20:00"
+        change(customer_show_delivery_date=False)
+        assert checked(driver.get(inbox)) == []
+        assert driver.patch(f"{inbox}/{rescheduled['id']}/read").status_code == 404
+        change(customer_show_delivery_date=True, customer_show_delivery_time=True)
+        [visible_again] = checked(driver.get(inbox))
+        checked(owner.patch(f"{path}/customer-email", json={
+            "previous_email": "driver@example.com", "customer_email": "other@example.com",
+        }))
+        assert checked(driver.get(inbox)) == checked(other.get(inbox)) == []
+        assert driver.patch(f"{inbox}/{visible_again['id']}/read").status_code == 404
+        change(expected_delivery_time="17:00")
+        [new_customer] = checked(other.get(inbox))
+        assert new_customer["expected_delivery_time"] == "17:00:00"
+        checked(owner.patch(path, json={"status": "cancelled"}))
+        assert checked(other.get(inbox)) == []
+        assert other.patch(f"{inbox}/{new_customer['id']}/read").status_code == 404
+
+
 def test_cancelled_invoice_returns_zero_balance_and_a_cancelled_pdf(clients, monkeypatch):
     owner, _ = clients
     codes = {}

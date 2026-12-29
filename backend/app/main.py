@@ -3860,8 +3860,13 @@ def update_customer_progress(
             order.initial_delivery_time = order.expected_delivery_time
             order.has_had_delivery_plan = True
     order.customer_updated_at = datetime.now(timezone.utc)
-    if visible_customer_update(order) != previous_update:
+    current_update = visible_customer_update(order)
+    if current_update != previous_update:
         order.customer_visible_updated_at = order.customer_updated_at
+    if current_update[:2] != previous_update[:2]:
+        customer_portal.notify_delivery_plan_change(
+            db, order, shared=current_update[0] is not None, changed_at=order.customer_updated_at,
+        )
     auth.add_audit_event(
         db, owner_id, "work_order.customer_progress_updated",
         entity_type="work_order", entity_id=order.id, event_data={"fields": sorted(changes)},

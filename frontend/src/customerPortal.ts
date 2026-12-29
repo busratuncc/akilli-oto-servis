@@ -71,6 +71,16 @@ export type CustomerServiceStatusNotice = {
   changed_at: string;
 };
 
+export type CustomerDeliveryPlanNotice = {
+  id: string;
+  work_order_id: string;
+  reference: string;
+  workshop: string;
+  expected_delivery_on: string;
+  expected_delivery_time: string | null;
+  changed_at: string;
+};
+
 export type CustomerInvoiceDetails = CustomerInvoice & {
   workshop: string;
   vehicle: string;
@@ -120,6 +130,10 @@ export const customerApi = {
     request<CustomerServiceStatusNotice[]>("/customer/service-status-notifications", { signal, cache: "no-store" }),
   readServiceStatusNotification: (id: string) =>
     request<void>(`/customer/service-status-notifications/${id}/read`, { method: "PATCH" }),
+  deliveryPlanNotifications: (signal?: AbortSignal) =>
+    request<CustomerDeliveryPlanNotice[]>("/customer/delivery-plan-notifications", { signal, cache: "no-store" }),
+  readDeliveryPlanNotification: (id: string) =>
+    request<void>(`/customer/delivery-plan-notifications/${id}/read`, { method: "PATCH" }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

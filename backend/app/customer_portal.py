@@ -5,7 +5,7 @@ import secrets
 import smtplib
 import uuid
 from base64 import urlsafe_b64encode
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 from typing import Literal
@@ -13,7 +13,7 @@ from typing import Literal
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import and_, delete, func, select, update
+from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
@@ -75,6 +75,16 @@ class CustomerServiceStatusNotice(BaseModel):
     reference: str
     workshop: str
     status: schemas.CustomerServiceStatus
+    changed_at: schemas.UtcTimestamp
+
+
+class CustomerDeliveryPlanNotice(BaseModel):
+    id: uuid.UUID
+    work_order_id: uuid.UUID
+    reference: str
+    workshop: str
+    expected_delivery_on: date
+    expected_delivery_time: time | None
     changed_at: schemas.UtcTimestamp
 
 
@@ -237,6 +247,61 @@ def read_service_status_notification(notice_id: uuid.UUID, account: models.Custo
     if record.read_at is None:
         record.read_at = datetime.now(timezone.utc)
         db.commit()
+
+
+def notify_delivery_plan_change(db: Session, order: models.WorkOrder, *, shared: bool, changed_at: datetime) -> None:
+    notice = models.CustomerDeliveryPlanNotification
+    db.execute(delete(notice).where(notice.work_order_id == order.id))
+    if shared and order.customer_email is not None:
+        db.add(notice(work_order_id=order.id, recipient_email=order.customer_email, changed_at=changed_at))
+
+
+def delivery_plan_notices_for_customer(email: str, *columns):
+    notice, order = models.CustomerDeliveryPlanNotification, models.WorkOrder
+    return (
+        select(*columns).select_from(notice).join(order, order.id == notice.work_order_id)
+        .where(
+            notice.recipient_email == email, order.customer_email == email,
+            order.delivered_at.is_(None), order.status != "cancelled",
+            order.customer_show_delivery_date.is_(True), order.expected_delivery_on.is_not(None),
+        )
+    )
+
+
+@router.get("/delivery-plan-notifications", response_model=list[CustomerDeliveryPlanNotice])
+def list_delivery_plan_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+                                     db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    notice, order = models.CustomerDeliveryPlanNotification, models.WorkOrder
+    rows = db.execute(
+        delivery_plan_notices_for_customer(
+            account.email, notice.id, notice.work_order_id, notice.changed_at, models.User.workshop_name,
+            order.expected_delivery_on,
+            case((order.customer_show_delivery_time.is_(True), order.expected_delivery_time)).label("expected_delivery_time"),
+        ).join(order.vehicle).outerjoin(models.User, models.User.id == models.Vehicle.owner_id)
+        .where(notice.read_at.is_(None)).order_by(notice.changed_at.desc(), notice.id)
+    )
+    return [
+        CustomerDeliveryPlanNotice(
+            id=row.id, work_order_id=row.work_order_id, reference=vehicle_history_pdf.order_code(row.work_order_id),
+            workshop=row.workshop_name or "Akıllı Oto Servis", expected_delivery_on=row.expected_delivery_on,
+            expected_delivery_time=row.expected_delivery_time, changed_at=row.changed_at,
+        )
+        for row in rows
+    ]
+
+
+@router.patch("/delivery-plan-notifications/{notice_id}/read", status_code=204)
+def read_delivery_plan_notification(notice_id: uuid.UUID, account: models.CustomerAccount = Depends(require_customer),
+                                    db: Session = Depends(get_db)):
+    notice = models.CustomerDeliveryPlanNotification
+    accessible = delivery_plan_notices_for_customer(account.email, notice.id)
+    marked = db.scalar(update(notice).where(
+        notice.id == notice_id, notice.id.in_(accessible),
+    ).values(read_at=func.coalesce(notice.read_at, datetime.now(timezone.utc))).returning(notice.id))
+    if marked is None:
+        raise HTTPException(status_code=404, detail="Teslim planı bildirimi bulunamadı")
+    db.commit()
 
 
 def estimate_status(record: models.Estimate) -> str:

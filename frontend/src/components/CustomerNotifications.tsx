@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { ApiError } from "../api";
 import { customerApi, type CustomerServiceStatusNotice } from "../customerPortal";
 import { useI18n } from "../i18n";
-import { formatCurrency, formatDate } from "../utils";
+import { formatCurrency, formatDate, formatDateOnly } from "../utils";
 
 type CustomerNotice = {
   id: string;
@@ -16,6 +16,7 @@ type CustomerNotice = {
   | { kind: "estimate" | "invoice" }
   | { kind: "payment"; invoiceId: string; amount: string; balance: string; currency: string }
   | { kind: "service"; workOrderId: string; status: CustomerServiceStatusNotice["status"] }
+  | { kind: "delivery"; workOrderId: string; deliveryDate: string; deliveryTime: string | null }
 );
 
 const noticeTitle = {
@@ -23,6 +24,7 @@ const noticeTitle = {
   invoice: "customer.newInvoiceNotification",
   payment: "customer.invoicePaymentNotification",
   service: "customer.serviceStatusNotification",
+  delivery: "customer.deliveryPlanNotification",
 } as const;
 
 const noticeActions = {
@@ -30,10 +32,11 @@ const noticeActions = {
   invoice: { read: customerApi.readInvoiceNotification, unavailable: "customer.invoiceUnavailable" },
   payment: { read: customerApi.readInvoicePaymentNotification, unavailable: "customer.invoiceUnavailable" },
   service: { read: customerApi.readServiceStatusNotification, unavailable: "customer.serviceUnavailable" },
+  delivery: { read: customerApi.readDeliveryPlanNotification, unavailable: "customer.deliveryPlanUnavailable" },
 } as const;
 
 function noticePath(item: CustomerNotice) {
-  if (item.kind === "service") return `/service-tracking/${item.workOrderId}`;
+  if (item.kind === "service" || item.kind === "delivery") return `/service-tracking/${item.workOrderId}`;
   if (item.kind === "estimate") return `/estimate-approval/${item.id}`;
   return `/customer/invoices/${item.kind === "payment" ? item.invoiceId : item.id}`;
 }
@@ -54,13 +57,14 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     async function load() {
       if (document.hidden) return;
       const requested = ++revision.current;
-      const [estimates, invoices, payments, services] = await Promise.allSettled([
+      const [estimates, invoices, payments, services, deliveries] = await Promise.allSettled([
         customerApi.estimateNotifications(controller.signal), customerApi.invoiceNotifications(controller.signal),
         customerApi.invoicePaymentNotifications(controller.signal),
         customerApi.serviceStatusNotifications(controller.signal),
+        customerApi.deliveryPlanNotifications(controller.signal),
       ]);
       if (controller.signal.aborted || requested !== revision.current) return;
-      setLoadError([estimates, invoices, payments, services].some((result) => result.status === "rejected"));
+      setLoadError([estimates, invoices, payments, services, deliveries].some((result) => result.status === "rejected"));
       setItems((current) => {
         const estimateItems: CustomerNotice[] = estimates.status === "fulfilled"
           ? estimates.value.map((item) => ({
@@ -84,7 +88,13 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
             workshop: item.workshop, date: item.changed_at, status: item.status,
           }))
           : current?.filter((item) => item.kind === "service") ?? [];
-        return [...estimateItems, ...invoiceItems, ...paymentItems, ...serviceItems]
+        const deliveryItems: CustomerNotice[] = deliveries.status === "fulfilled"
+          ? deliveries.value.map((item) => ({
+            kind: "delivery", id: item.id, workOrderId: item.work_order_id, number: item.reference, workshop: item.workshop,
+            date: item.changed_at, deliveryDate: item.expected_delivery_on, deliveryTime: item.expected_delivery_time,
+          }))
+          : current?.filter((item) => item.kind === "delivery") ?? [];
+        return [...estimateItems, ...invoiceItems, ...paymentItems, ...serviceItems, ...deliveryItems]
           .sort((first, second) => Date.parse(second.date) - Date.parse(first.date));
       });
     }
@@ -143,6 +153,11 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
           <strong>{item.number}</strong>
           <span>{item.workshop}</span>
           {item.kind === "service" && <strong>{t(`tracking.status.${item.status}`)}</strong>}
+          {item.kind === "delivery" && <strong>
+            <time dateTime={item.deliveryTime ? `${item.deliveryDate}T${item.deliveryTime}` : item.deliveryDate}>
+              {formatDateOnly(item.deliveryDate, language)}{item.deliveryTime && ` · ${item.deliveryTime.slice(0, 5)}`}
+            </time>
+          </strong>}
           {item.kind === "payment" && <span className="customer-notice-payment">
             <span>{t("customer.paymentRecordedAmount")} <strong>{formatCurrency(item.amount, language, item.currency)}</strong></span>
             <span>{t("customer.invoiceBalance")} <strong>{formatCurrency(item.balance, language, item.currency)}</strong></span>
