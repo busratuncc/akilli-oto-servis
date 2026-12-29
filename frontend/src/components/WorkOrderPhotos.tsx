@@ -119,7 +119,7 @@ export function WorkOrderPhotos({ orderId, role }: { orderId: string; role: Work
 export function CustomerWorkOrderPhotos({ resource = "estimates", id, token, photos }: {
   resource?: "estimates" | "service-tracking";
   id: string;
-  token: string;
+  token: string | null;
   photos?: WorkOrderPhoto[];
 }) {
   const { t } = useI18n();

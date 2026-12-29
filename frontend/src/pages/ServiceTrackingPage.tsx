@@ -12,21 +12,21 @@ import type { PublicWorkOrderTracking } from "../types";
 export default function ServiceTrackingPage() {
   const { orderId = "" } = useParams();
   const { hash } = useLocation();
-  const token = new URLSearchParams(hash.slice(1)).get("token") ?? "";
+  const token = new URLSearchParams(hash.slice(1)).get("token");
   const { t } = useI18n();
   const [data, setData] = useState<PublicWorkOrderTracking>();
   const [error, setError] = useState<"invalid" | "request">();
-  const [busy, setBusy] = useState(Boolean(token));
+  const [busy, setBusy] = useState(Boolean(orderId));
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!token || !orderId) return;
+    if (!orderId) return;
     const controller = new AbortController();
     void api.publicWorkOrderTracking(orderId, token, controller.signal)
       .then(result => { if (!controller.signal.aborted) setData(result); })
       .catch((problem: unknown) => {
         if (controller.signal.aborted) return;
-        if (problem instanceof ApiError && [404, 422].includes(problem.status)) {
+        if (problem instanceof ApiError && [401, 404, 422].includes(problem.status)) {
           setData(undefined);
           setError("invalid");
         } else setError("request");

@@ -14,6 +14,15 @@ export type CustomerSavedLink = {
   status: string | null;
 };
 
+export type CustomerVehicle = {
+  id: string;
+  code: string;
+  description: string;
+  workshop: string;
+  visits: { id: string; reference: string; status: string; created_at: string }[];
+  estimates: { id: string; number: string; status: string; total: string; currency: string; created_at: string }[];
+};
+
 export function parseSharedLink(value: string): SharedLink | null {
   let url: URL;
   try {
@@ -36,6 +45,7 @@ export const customerApi = {
   requestCode: (email: string, language: Language) => request<void>("/customer/auth/request-code", postJson({ email, language })),
   verify: (email: string, code: string, language: Language) => request<{ email: string }>("/customer/auth/verify", postJson({ email, code, language })),
   logout: () => request<void>("/customer/auth/logout", { method: "POST" }),
+  vehicles: (signal?: AbortSignal) => request<CustomerVehicle[]>("/customer/vehicles", { signal }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

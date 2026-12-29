@@ -10,6 +10,7 @@ export type WorkOrderDraft = {
   client_request_id: string;
   customer_complaint: string;
   customer_phone?: string;
+  customer_email?: string;
   planned_delivery_minutes?: number;
   mileage: number | null;
   symptoms: string | null;

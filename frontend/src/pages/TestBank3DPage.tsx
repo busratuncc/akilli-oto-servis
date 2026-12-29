@@ -18,10 +18,10 @@ export function TestBank3DPage() {
   const fragment = new URLSearchParams(window.location.hash.slice(1));
   const challengeId = params.get("challenge_id") ?? "";
   const estimateId = params.get("estimate_id") ?? "";
-  const estimateToken = fragment.get("estimate_token") ?? "";
+  const estimateToken = fragment.get("estimate_token") || null;
   const token = fragment.get("token") ?? "";
-  const returnUrl = estimateId && estimateToken
-    ? `/estimate-approval/${encodeURIComponent(estimateId)}#token=${encodeURIComponent(estimateToken)}`
+  const returnUrl = estimateId
+    ? `/estimate-approval/${encodeURIComponent(estimateId)}${estimateToken ? `#token=${encodeURIComponent(estimateToken)}` : ""}`
     : "/finance";
   const [challenge, setChallenge] = useState<CardChallenge | null>(null);
   const [code, setCode] = useState("");

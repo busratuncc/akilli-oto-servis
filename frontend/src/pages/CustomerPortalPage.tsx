@@ -3,8 +3,9 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { ApiError } from "../api";
-import { customerApi, customerError, parseSharedLink, type CustomerSavedLink } from "../customerPortal";
+import { customerApi, customerError, parseSharedLink, type CustomerSavedLink, type CustomerVehicle } from "../customerPortal";
 import { useI18n } from "../i18n";
+import { formatCurrency, formatDate } from "../utils";
 import { AccessShell } from "./AccessChoicePage";
 
 export default function CustomerPortalPage() {
@@ -104,6 +105,7 @@ function SavedServices({ email, onSignedOut }: { email: string; onSignedOut: () 
   const { t } = useI18n();
   const navigate = useNavigate();
   const [links, setLinks] = useState<CustomerSavedLink[]>([]);
+  const [vehicles, setVehicles] = useState<CustomerVehicle[]>();
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -112,7 +114,11 @@ function SavedServices({ email, onSignedOut }: { email: string; onSignedOut: () 
 
   useEffect(() => {
     const controller = new AbortController();
-    void customerApi.links(controller.signal).then(setLinks).catch((problem: unknown) => {
+    void Promise.all([customerApi.vehicles(controller.signal), customerApi.links(controller.signal)]).then(([ownVehicles, savedLinks]) => {
+      if (controller.signal.aborted) return;
+      setVehicles(ownVehicles);
+      setLinks(savedLinks);
+    }).catch((problem: unknown) => {
       if (!controller.signal.aborted) setError(customerError(problem, "customer.loadFailed"));
     }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
@@ -178,7 +184,21 @@ function SavedServices({ email, onSignedOut }: { email: string; onSignedOut: () 
           <RefreshCw size={16} />{t("common.refresh")}
         </button>
       </div>
-      <section className="customer-add" aria-labelledby="customer-add-title">
+      <div className="customer-messages">
+        {error && <p className="card-form-error" role="alert">{t(error)}</p>}
+        {notice && <p role="status">{t(notice)}</p>}
+      </div>
+      <section className="customer-vehicles" aria-labelledby="customer-vehicles-title" aria-busy={busy}>
+        <h2 id="customer-vehicles-title">{t("customer.myVehicles")}</h2>
+        {vehicles?.length ? <div className="customer-vehicle-list">{vehicles.map((vehicle) =>
+          <CustomerVehicleCard key={vehicle.id} vehicle={vehicle} />)}</div>
+          : <div className="customer-empty"><CarFront size={25} />
+            <p>{t(vehicles === undefined ? (error ? "customer.loadFailed" : "common.loading") : "customer.noAssignedVehicles")}</p>
+          </div>}
+      </section>
+      <details className="customer-legacy">
+        <summary>{t("customer.savedTitle")}</summary>
+        <section className="customer-add" aria-labelledby="customer-add-title">
         <span className="access-icon"><Link2 size={22} /></span>
         <div>
           <h2 id="customer-add-title">{t("customer.addTitle")}</h2>
@@ -190,13 +210,8 @@ function SavedServices({ email, onSignedOut }: { email: string; onSignedOut: () 
             <button className="primary-button" type="submit" disabled={busy}><Plus size={17} />{t("customer.saveLink")}</button>
           </form>
         </div>
-      </section>
-      <div className="customer-messages">
-        {error && <p className="card-form-error" role="alert">{t(error)}</p>}
-        {notice && <p role="status">{t(notice)}</p>}
-      </div>
-      <section aria-labelledby="customer-items-title" aria-busy={busy}>
-        <h2 id="customer-items-title">{t("customer.savedTitle")}</h2>
+        </section>
+      <section aria-label={t("customer.savedTitle")} aria-busy={busy}>
         {links.length ? <ul className="customer-items">{links.map((link) => <li key={link.id} className="customer-item">
           <span className="access-icon">{link.kind === "tracking" ? <CarFront size={23} /> : <ClipboardList size={23} />}</span>
           <div className="customer-item-text">
@@ -218,6 +233,36 @@ function SavedServices({ email, onSignedOut }: { email: string; onSignedOut: () 
           <p>{t(busy ? "common.loading" : "customer.empty")}</p>
         </div>}
       </section>
+      </details>
     </div>
   </AccessShell>;
+}
+
+function CustomerVehicleCard({ vehicle }: { vehicle: CustomerVehicle }) {
+  const { t, language } = useI18n();
+  return <article className="customer-vehicle-card">
+    <header><span className="access-icon"><CarFront size={23} /></span><div>
+      <h3>{vehicle.description}</h3><p>{vehicle.code} · {vehicle.workshop}</p>
+    </div></header>
+    <div className="customer-vehicle-sections">
+      <section aria-label={t("customer.serviceHistory")}>
+        <h4>{t("customer.serviceHistory")}</h4>
+        <ul>{vehicle.visits.map((visit) => <li key={visit.id}>
+          <Link to={`/service-tracking/${visit.id}`}>
+            <span><strong>{visit.reference}</strong><small>{formatDate(visit.created_at, language)} · {t(`tracking.status.${visit.status}`)}</small></span>
+            <ArrowUpRight size={16} aria-hidden="true" />
+          </Link>
+        </li>)}</ul>
+      </section>
+      <section aria-label={t("customer.myEstimates")}>
+        <h4>{t("customer.myEstimates")}</h4>
+        {vehicle.estimates.length ? <ul>{vehicle.estimates.map((offer) => <li key={offer.id}>
+          <Link to={`/estimate-approval/${offer.id}`}>
+            <span><strong>{offer.number}</strong><small>{t(`estimate.status.${offer.status}`)} · {formatCurrency(offer.total, language, offer.currency)}</small></span>
+            <ArrowUpRight size={16} aria-hidden="true" />
+          </Link>
+        </li>)}</ul> : <p>{t("customer.noEstimates")}</p>}
+      </section>
+    </div>
+  </article>;
 }

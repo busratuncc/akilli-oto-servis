@@ -33,6 +33,7 @@ def test_appointment_intake_reuses_link_and_serves_owned_vehicle_history(clients
         "vehicle_id": vehicle, "customer_complaint": "Yağ değişimi ve fren kontrolü",
         "client_request_id": str(uuid4()), "status": "inspection", "mileage": 76_300, "planned_delivery_minutes": 90,
         "customer_phone": "0555 010 20 30",
+        "customer_email": "Musteri@Example.com",
     }
     context = checked(owner.get("/api/appointments/intake"))
     assert [item["id"] for item in context["appointments"]] == [appointment["id"]]
@@ -50,6 +51,8 @@ def test_appointment_intake_reuses_link_and_serves_owned_vehicle_history(clients
     assert result["order"]["initial_delivery_time"] == result["order"]["expected_delivery_time"] is not None
     assert checked(owner.post(endpoint, json=payload)) == result
     assert checked(owner.post(endpoint, json={**payload, "customer_phone": "+90 555 010 20 30"})) == result
+    assert checked(owner.post(endpoint, json={**payload, "customer_email": "musteri@example.com"})) == result
+    assert owner.post(endpoint, json={**payload, "customer_email": "other@example.com"}).status_code == 409
     assert owner.post(endpoint, json={**payload, "mileage": 76_400}).status_code == 409
     second_device = checked(owner.post(endpoint, json={
         **payload, "client_request_id": str(uuid4()), "customer_complaint": "İkinci cihaz",
@@ -73,6 +76,7 @@ def test_appointment_intake_reuses_link_and_serves_owned_vehicle_history(clients
         **payload, "client_request_id": str(uuid4()),
     })) == second_device
     order_path = f"/api/work-orders/{result['order']['id']}"
+    assert checked(owner.get(f"{order_path}/customer-email")) == {"customer_email": "musteri@example.com"}
     checked(owner.put(f"{order_path}/customer-progress", json={
         "expected_delivery_on": str(scheduling.workshop_today() + timedelta(days=2)), "expected_delivery_time": "16:00",
         "delivery_delay_reason": "Parça bekleniyor", "customer_update_note": None,

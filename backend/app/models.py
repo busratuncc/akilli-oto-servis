@@ -54,6 +54,7 @@ class WorkOrder(Base):
     )
     customer_complaint: Mapped[str] = mapped_column(Text)
     customer_phone: Mapped[str | None] = mapped_column(String(16))
+    customer_email: Mapped[str | None] = mapped_column(String(320), index=True)
     mileage: Mapped[int | None] = mapped_column(Integer, nullable=True)
     symptoms: Mapped[str | None] = mapped_column(Text, nullable=True)
     diagnosis: Mapped[str | None] = mapped_column(Text, nullable=True)

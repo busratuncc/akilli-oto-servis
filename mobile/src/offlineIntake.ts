@@ -6,7 +6,7 @@ import type { AuthUser, IntakeAppointment, IntakeHistory, IntakeSchedule, Intake
 export type { IntakeVehicle };
 export type IntakePhoto = { id: string; uploaded?: true };
 export const emptyIntakeFields = {
-  complaint: "", customerPhone: "", mileage: "", symptoms: "", obd: "", diagnosis: "", actions: "", result: "",
+  complaint: "", customerPhone: "", customerEmail: "", mileage: "", symptoms: "", obd: "", diagnosis: "", actions: "", result: "",
   plannedDeliveryMinutes: "",
 };
 

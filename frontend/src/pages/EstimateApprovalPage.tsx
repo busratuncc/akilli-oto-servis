@@ -26,7 +26,7 @@ export function EstimateApprovalPage() {
   const { estimateId = "" } = useParams();
   const [searchParams] = useSearchParams();
   const token = new URLSearchParams(window.location.hash.slice(1)).get("token")
-    ?? searchParams.get("token") ?? "";
+    ?? searchParams.get("token");
   const [estimate, setEstimate] = useState<PublicEstimate | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
@@ -38,7 +38,7 @@ export function EstimateApprovalPage() {
 
   useEffect(() => {
     let active = true;
-    if (!estimateId || !token) {
+    if (!estimateId) {
       setError(t("publicEstimate.invalid"));
       setEstimate(null);
       setLoading(false);
@@ -80,7 +80,7 @@ export function EstimateApprovalPage() {
     try {
       const updated = await api.publicEstimateDecision(estimateId, token, decision, note.trim() || null);
       setEstimate(updated);
-      if (decision === "approved" && updated.deposit_state === "awaiting_payment") {
+      if (testCardPaymentsEnabled && decision === "approved" && updated.deposit_state === "awaiting_payment") {
         await pay("deposit");
       }
     } catch (requestError) {

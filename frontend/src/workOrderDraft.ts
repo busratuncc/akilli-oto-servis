@@ -4,6 +4,7 @@ export const emptyWorkOrderForm = {
   vehicle_id: "",
   customer_complaint: "",
   customer_phone: "",
+  customer_email: "",
   symptoms: "",
   diagnosis: "",
   actions: "",
@@ -47,6 +48,7 @@ export function readWorkOrderDraft(key: string): LocalWorkOrderDraft | null {
   const form = {
     ...draft.form,
     customer_phone: draft.form.customer_phone ?? "",
+    customer_email: draft.form.customer_email ?? "",
     planned_delivery_minutes: draft.form.planned_delivery_minutes ?? "",
   };
   if (Object.entries(emptyWorkOrderForm).some(([field, value]) =>

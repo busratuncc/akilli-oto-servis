@@ -7,7 +7,7 @@ export function CustomerHandover({ receipt, resource, id, token }: {
   receipt: CustomerHandoverData;
   resource: "estimates" | "service-tracking";
   id: string;
-  token: string;
+  token: string | null;
 }) {
   const { language, t } = useI18n();
   const { maintenance, delivered_at } = receipt;

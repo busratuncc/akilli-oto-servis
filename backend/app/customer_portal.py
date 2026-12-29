@@ -6,13 +6,14 @@ import smtplib
 import uuid
 from base64 import urlsafe_b64encode
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from hashlib import sha256
 from typing import Literal
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import delete, select
+from sqlalchemy import and_, delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -22,7 +23,8 @@ from app.database import get_db
 
 router = APIRouter(prefix=f"{settings.api_prefix}/customer")
 logger = logging.getLogger(__name__)
-COOKIE_NAME = "autoservis_customer_session"
+COOKIE_NAME = "autoservis_customer_portal_session"
+LEGACY_COOKIE_NAME = "autoservis_customer_session"
 LinkKind = Literal["tracking", "estimate"]
 
 
@@ -40,6 +42,7 @@ class CustomerProfile(BaseModel):
 
 
 class SaveLink(schemas.EstimatePublicAccess):
+    token: str = Field(min_length=32, max_length=200)
     kind: LinkKind
     resource_id: uuid.UUID
 
@@ -59,21 +62,113 @@ class OpenedLink(BaseModel):
     path: str
 
 
+class CustomerVisit(BaseModel):
+    id: uuid.UUID
+    reference: str
+    status: str
+    created_at: schemas.UtcTimestamp
+
+
+class CustomerEstimate(BaseModel):
+    id: uuid.UUID
+    number: str
+    status: str
+    total: Decimal
+    currency: str
+    created_at: schemas.UtcTimestamp
+
+
+class CustomerVehicle(BaseModel):
+    id: uuid.UUID
+    code: str
+    description: str
+    workshop: str
+    visits: list[CustomerVisit] = Field(default_factory=list)
+    estimates: list[CustomerEstimate] = Field(default_factory=list)
+
+
 def session_digest(token: str) -> str:
     return sha256(token.encode()).hexdigest()
 
 
-def require_customer(request: Request, db: Session = Depends(get_db)) -> models.CustomerAccount:
-    token = request.cookies.get(COOKIE_NAME, "")
-    account = db.scalar(
+def customer_for_token(db: Session, token: str | None) -> models.CustomerAccount | None:
+    return db.scalar(
         select(models.CustomerAccount).join(models.CustomerSession).where(
             models.CustomerSession.token_hash == session_digest(token),
             models.CustomerSession.expires_at > datetime.now(timezone.utc),
         )
     ) if token else None
+
+
+def require_customer(request: Request, db: Session = Depends(get_db)) -> models.CustomerAccount:
+    account = customer_for_token(db, request.cookies.get(COOKIE_NAME) or request.cookies.get(LEGACY_COOKIE_NAME))
     if account is None:
         raise HTTPException(status_code=401, detail="Müşteri oturumu açmanız gerekiyor")
     return account
+
+
+def set_customer_cookie(response: Response, token: str, max_age: int) -> None:
+    response.delete_cookie(LEGACY_COOKIE_NAME, path=router.prefix, secure=settings.auth_cookie_secure, httponly=True)
+    response.set_cookie(
+        COOKIE_NAME, token, max_age=max_age,
+        httponly=True, secure=settings.auth_cookie_secure, samesite="lax", path=settings.api_prefix,
+    )
+
+
+def order_status(order: models.WorkOrder) -> str:
+    if order.status == "cancelled":
+        return "cancelled"
+    if order.delivered_at:
+        return "delivered"
+    return "received" if order.status == "draft" else order.status
+
+
+def estimate_status(record: models.Estimate) -> str:
+    return "expired" if record.status == "sent" and estimate.is_expired(record.approval_expires_at) else record.status
+
+
+def shared_estimate_condition():
+    return and_(models.Estimate.status != "draft", models.Estimate.approval_expires_at.is_not(None))
+
+
+def portal_order(db: Session, request: Request, order_id: uuid.UUID) -> models.WorkOrder:
+    account = require_customer(request, db)
+    order = db.scalar(select(models.WorkOrder).where(
+        models.WorkOrder.id == order_id, models.WorkOrder.customer_email == account.email,
+    ))
+    if order is None:
+        raise HTTPException(status_code=404, detail="Servis kaydı bulunamadı")
+    return order
+
+
+@router.get("/vehicles", response_model=list[CustomerVehicle])
+def list_customer_vehicles(account: models.CustomerAccount = Depends(require_customer), db: Session = Depends(get_db)):
+    orders = db.execute(select(models.WorkOrder, models.Vehicle, models.User.workshop_name)
+        .join(models.WorkOrder.vehicle).outerjoin(models.User, models.User.id == models.Vehicle.owner_id)
+        .where(models.WorkOrder.customer_email == account.email)
+        .order_by(models.WorkOrder.created_at.desc(), models.WorkOrder.id)).all()
+    vehicles: dict[uuid.UUID, CustomerVehicle] = {}
+    for order, vehicle, workshop in orders:
+        if vehicle.id not in vehicles:
+            description = f"{vehicle.brand} {vehicle.model}"
+            if vehicle.model_year:
+                description += f" · {vehicle.model_year}"
+            vehicles[vehicle.id] = CustomerVehicle(
+                id=vehicle.id, code=vehicle.anonymous_code, description=description, workshop=workshop or "Akıllı Oto Servis",
+            )
+        vehicles[vehicle.id].visits.append(CustomerVisit(
+            id=order.id, reference=vehicle_history_pdf.order_code(order.id), status=order_status(order), created_at=order.created_at,
+        ))
+    estimates = db.execute(select(models.Estimate, models.WorkOrder.vehicle_id).join(models.Estimate.work_order)
+        .where(models.WorkOrder.customer_email == account.email, shared_estimate_condition())
+        .order_by(models.Estimate.created_at.desc(), models.Estimate.id)).all()
+    for record, vehicle_id in estimates:
+        if entry := vehicles.get(vehicle_id):
+            entry.estimates.append(CustomerEstimate(
+                id=record.id, number=record.estimate_number, status=estimate_status(record),
+                total=record.total_amount, currency=record.currency, created_at=record.created_at,
+            ))
+    return list(vehicles.values())
 
 
 @router.post("/auth/request-code", status_code=204)
@@ -109,7 +204,7 @@ def verify_code(payload: CustomerCodeVerification, request: Request, response: R
         account = models.CustomerAccount(email=email)
         db.add(account)
         db.flush()
-    old_token = request.cookies.get(COOKIE_NAME, "")
+    old_token = request.cookies.get(COOKIE_NAME) or request.cookies.get(LEGACY_COOKIE_NAME)
     if old_token:
         db.execute(delete(models.CustomerSession).where(models.CustomerSession.token_hash == session_digest(old_token)))
     db.execute(delete(models.CustomerSession).where(
@@ -120,25 +215,28 @@ def verify_code(payload: CustomerCodeVerification, request: Request, response: R
         account_id=account.id, token_hash=session_digest(token), expires_at=now + timedelta(days=settings.session_expiry_days),
     ))
     db.commit()
-    response.set_cookie(
-        COOKIE_NAME, token, max_age=settings.session_expiry_days * 86400,
-        httponly=True, secure=settings.auth_cookie_secure, samesite="lax", path=router.prefix,
-    )
+    set_customer_cookie(response, token, settings.session_expiry_days * 86400)
     return CustomerProfile(email=email)
 
 
 @router.get("/auth/me", response_model=CustomerProfile)
-def profile(account: models.CustomerAccount = Depends(require_customer)):
+def profile(request: Request, response: Response, account: models.CustomerAccount = Depends(require_customer), db: Session = Depends(get_db)):
+    if not request.cookies.get(COOKIE_NAME) and (legacy_token := request.cookies.get(LEGACY_COOKIE_NAME)):
+        session = db.get(models.CustomerSession, session_digest(legacy_token))
+        if session is not None:
+            remaining = schemas.to_utc(session.expires_at) - datetime.now(timezone.utc)
+            set_customer_cookie(response, legacy_token, max(0, int(remaining.total_seconds())))
     return CustomerProfile(email=account.email)
 
 
 @router.post("/auth/logout", status_code=204)
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
-    token = request.cookies.get(COOKIE_NAME)
-    if token:
-        db.execute(delete(models.CustomerSession).where(models.CustomerSession.token_hash == session_digest(token)))
+    digests = [session_digest(token) for name in (COOKIE_NAME, LEGACY_COOKIE_NAME) if (token := request.cookies.get(name))]
+    if digests:
+        db.execute(delete(models.CustomerSession).where(models.CustomerSession.token_hash.in_(digests)))
         db.commit()
-    response.delete_cookie(COOKIE_NAME, path=router.prefix, secure=settings.auth_cookie_secure, httponly=True)
+    response.delete_cookie(LEGACY_COOKIE_NAME, path=router.prefix, secure=settings.auth_cookie_secure, httponly=True)
+    response.delete_cookie(COOKIE_NAME, path=settings.api_prefix, secure=settings.auth_cookie_secure, httponly=True)
 
 
 def token_cipher() -> Fernet:
@@ -150,8 +248,7 @@ def resolve_link(db: Session, kind: str, resource_id: uuid.UUID, token: str):
     if kind == "tracking" and customer_tracking.accepts_token(resource_id, token):
         order = db.scalar(select(models.WorkOrder).options(joinedload(models.WorkOrder.vehicle)).where(models.WorkOrder.id == resource_id))
         if order is not None:
-            status = "cancelled" if order.status == "cancelled" else "delivered" if order.delivered_at else order.status
-            return order, vehicle_history_pdf.order_code(order.id), "received" if status == "draft" else status
+            return order, vehicle_history_pdf.order_code(order.id), order_status(order)
     if kind == "estimate":
         record = db.scalar(select(models.Estimate).options(
             joinedload(models.Estimate.work_order).joinedload(models.WorkOrder.vehicle),
@@ -159,8 +256,7 @@ def resolve_link(db: Session, kind: str, resource_id: uuid.UUID, token: str):
             models.Estimate.id == resource_id, models.Estimate.approval_token_hash == estimate.token_hash(token),
         ))
         if record is not None:
-            status = "expired" if record.status == "sent" and estimate.is_expired(record.approval_expires_at) else record.status
-            return record.work_order, record.estimate_number, status
+            return record.work_order, record.estimate_number, estimate_status(record)
     return None
 
 

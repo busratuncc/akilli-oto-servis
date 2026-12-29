@@ -333,6 +333,7 @@ def normalize_customer_phone(value: str | None) -> str | None:
 
 
 CustomerPhone = Annotated[str | None, Field(max_length=40), AfterValidator(normalize_customer_phone)]
+CustomerEmail = Annotated[EmailStr, AfterValidator(str.casefold)]
 
 
 class WorkOrderCustomerPhone(BaseModel):
@@ -345,6 +346,16 @@ class WorkOrderCustomerPhoneUpdate(WorkOrderCustomerPhone):
     previous_phone: CustomerPhone
 
 
+class WorkOrderCustomerEmail(BaseModel):
+    customer_email: CustomerEmail | None
+
+
+class WorkOrderCustomerEmailUpdate(WorkOrderCustomerEmail):
+    model_config = ConfigDict(extra="forbid")
+
+    previous_email: CustomerEmail | None
+
+
 class WorkOrderCreate(BaseModel):
     vehicle_id: uuid.UUID
     client_request_id: uuid.UUID | None = None
@@ -354,6 +365,7 @@ class WorkOrderCreate(BaseModel):
     actual_labor_hours: Decimal | None = Field(default=None, ge=0, le=10_000, decimal_places=2)
     customer_complaint: str = Field(min_length=3)
     customer_phone: CustomerPhone = None
+    customer_email: CustomerEmail | None = None
     mileage: int | None = Field(default=None, ge=0, le=5_000_000)
     symptoms: str | None = None
     diagnosis: str | None = None
@@ -1616,7 +1628,7 @@ class EstimateSendResponse(BaseModel):
 
 
 class EstimatePublicAccess(BaseModel):
-    token: str = Field(min_length=32, max_length=200)
+    token: str | None = Field(default=None, min_length=32, max_length=200)
 
 
 class EstimatePublicDecision(EstimatePublicAccess):

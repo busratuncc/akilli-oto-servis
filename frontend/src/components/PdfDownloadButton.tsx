@@ -7,7 +7,7 @@ import { sendToMobilePanel } from "../mobilePanel";
 
 export function PdfDownloadButton({ pdfPath, token, label, fullWidth = false, disabled = false }: {
   pdfPath: (language: "tr" | "en") => string;
-  token?: string;
+  token?: string | null;
   label?: string;
   fullWidth?: boolean;
   disabled?: boolean;
@@ -18,11 +18,11 @@ export function PdfDownloadButton({ pdfPath, token, label, fullWidth = false, di
 
   async function download() {
     const path = pdfPath(language);
-    if (!token && sendToMobilePanel({ kind: "download", url: `/api${path}` })) return;
+    if (token === undefined && sendToMobilePanel({ kind: "download", url: `/api${path}` })) return;
     setDownloading(true);
     setFailed(false);
     try {
-      const { blob, filename } = await requestPdf(path, token ? { method: "POST", body: JSON.stringify({ token }) } : undefined);
+      const { blob, filename } = await requestPdf(path, token === undefined ? undefined : { method: "POST", body: JSON.stringify({ token }) });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;

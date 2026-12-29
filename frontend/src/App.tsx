@@ -400,9 +400,8 @@ export default function App() {
   if (location.pathname === "/customer") {
     return <Suspense fallback={<div className="auth-splash" role="status">{t("common.loading")}</div>}><CustomerPortalPage /></Suspense>;
   }
-  const fromCustomer = location.state?.fromCustomerPortal && (
-    location.pathname.startsWith("/service-tracking/") || location.pathname.startsWith("/estimate-approval/")
-  );
+  const customerDetail = location.pathname.startsWith("/service-tracking/") || location.pathname.startsWith("/estimate-approval/");
+  const fromCustomer = customerDetail && (location.state?.fromCustomerPortal || (!location.hash && !location.search));
   return <>
     {fromCustomer && <div className="customer-detail-nav"><Link className="ghost-button" to="/customer">{t("customer.backToPortal")}</Link></div>}
     <WorkshopApp />

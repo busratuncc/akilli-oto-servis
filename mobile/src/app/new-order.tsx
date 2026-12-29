@@ -163,6 +163,8 @@ export default function NewOrder() {
   const canRecordCustomerPhone = account?.user.role !== "mechanic";
   const customerPhone = canRecordCustomerPhone ? normalizeCustomerPhone(values.customerPhone) : null;
   const invalidCustomerPhone = canRecordCustomerPhone && Boolean(values.customerPhone.trim()) && customerPhone === null;
+  const customerEmail = canRecordCustomerPhone ? values.customerEmail.trim() : "";
+  const invalidCustomerEmail = Boolean(customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail));
   const plannedMinutes = canPlanDelivery ? parseDeliveryMinutes(values.plannedDeliveryMinutes) : null;
   const invalidPlannedMinutes = canPlanDelivery && Boolean(values.plannedDeliveryMinutes) && plannedMinutes === null;
   const attached = photos.filter(Boolean).length;
@@ -241,7 +243,7 @@ export default function NewOrder() {
 
   async function send() {
     if (!vehicle || existingOrderId || running.current) return;
-    if (!pending && (invalidCustomerPhone || invalidPlannedMinutes)) return;
+    if (!pending && (invalidCustomerPhone || invalidCustomerEmail || invalidPlannedMinutes)) return;
     const complaint = values.complaint.trim();
     const mileage = values.mileage ? Number(values.mileage) : null;
     const codes = [...new Set(values.obd.toUpperCase().split(/[\s,;]+/).filter(Boolean))];
@@ -276,6 +278,7 @@ export default function NewOrder() {
         const payload = {
           client_request_id: randomUUID(), vehicle_id: vehicle.id, customer_complaint: complaint, mileage,
           ...(customerPhone && { customer_phone: customerPhone }),
+          ...(customerEmail && { customer_email: customerEmail }),
           ...(plannedMinutes !== null && { planned_delivery_minutes: plannedMinutes }),
           symptoms: values.symptoms.trim() || null, status, dtc_codes: codes.map((code) => ({ code })),
           ...(!advisor && {
@@ -367,6 +370,7 @@ export default function NewOrder() {
           change({ ...draft, vehicle: selected, values: {
             ...values, mileage: selected?.mileage?.toString() ?? "",
             customerPhone: vehicle && vehicle.id !== selected?.id ? "" : values.customerPhone,
+            customerEmail: vehicle && vehicle.id !== selected?.id ? "" : values.customerEmail,
           } });
         }} />
       <ChoiceField label={t("orders.initialStatus")} value={status} disabled={locked}
@@ -379,6 +383,9 @@ export default function NewOrder() {
         <Field label={t("orders.customerPhoneOptional")} value={values.customerPhone} maxLength={40} keyboardType="phone-pad"
           placeholder="+90 5XX XXX XX XX" onChangeText={(value) => edit("customerPhone", value)} editable={!locked} />
         {invalidCustomerPhone ? <Notice message={t("orders.customerPhoneInvalid")} /> : <Copy small>{t("orders.customerPhoneHelp")}</Copy>}
+        <Field label={t("orders.customerEmailOptional")} value={values.customerEmail} maxLength={254} keyboardType="email-address"
+          autoCapitalize="none" autoCorrect={false} autoComplete="off" onChangeText={(value) => edit("customerEmail", value)} editable={!locked} />
+        {invalidCustomerEmail ? <Notice message={t("orders.customerEmailInvalid")} /> : <Copy small>{t("orders.customerEmailHelp")}</Copy>}
       </View>}
       <Field label={t("orders.complaint")} placeholder={t("orders.complaintPlaceholder")} value={values.complaint}
         onChangeText={(value) => edit("complaint", value)} multiline editable={!locked} />
@@ -426,7 +433,7 @@ export default function NewOrder() {
         </View>)}
       </>}
       {!existingOrderId && <Button label={pending ? copy.retry : copy.send} busy={busy}
-        disabled={!vehicle || values.complaint.trim().length < 3 || (!pending && (invalidCustomerPhone || invalidPlannedMinutes))}
+        disabled={!vehicle || values.complaint.trim().length < 3 || (!pending && (invalidCustomerPhone || invalidCustomerEmail || invalidPlannedMinutes))}
         onPress={() => void send()} />}
       <Notice message={error} />
     </Card>

@@ -30,6 +30,7 @@ import { CreationPage, useCreationPage } from "../components/CreationPage";
 import { WorkOrderPartOrders } from "../components/WorkOrderPartOrders";
 import { WorkOrderPartNotificationHistory } from "../components/WorkOrderPartNotificationHistory";
 import { WorkOrderCustomerPhoneEditor } from "../components/WorkOrderCustomerPhoneEditor";
+import { WorkOrderCustomerEmailEditor } from "../components/WorkOrderCustomerEmailEditor";
 import { WorkOrderCustomerNotifications } from "../components/WorkOrderCustomerNotifications";
 import { normalizeCustomerPhone } from "../customerPhone";
 import { parseDeliveryMinutes } from "../deliverySuggestion";
@@ -270,6 +271,7 @@ export function WorkOrdersPage({
         vehicle_id: form.vehicle_id,
         customer_complaint: form.customer_complaint,
         ...(customerPhone && { customer_phone: customerPhone }),
+        ...(intake && form.customer_email.trim() && { customer_email: form.customer_email.trim() }),
         mileage: form.mileage === "" ? null : Number(form.mileage),
         symptoms: form.symptoms || null,
         ...(technical && { diagnosis: form.diagnosis || null, actions: form.actions || null,
@@ -335,7 +337,11 @@ export function WorkOrdersPage({
             <div className="inline-warning">{t("orders.needVehicle")}</div>
           ) : (
             <form className="form-grid order-form" onSubmit={submit}>
-              <label>{t("orders.vehicle")}<select aria-label={t("orders.vehicle")} required value={activeVehicles.some((vehicle) => vehicle.id === form.vehicle_id) ? form.vehicle_id : ""} onChange={(event) => setForm({ ...form, vehicle_id: event.target.value, customer_phone: form.vehicle_id && form.vehicle_id !== event.target.value ? "" : form.customer_phone })}><option value="">{t("orders.selectVehicle")}</option>{activeVehicles.map((vehicle) => <option value={vehicle.id} key={vehicle.id}>{vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}</option>)}</select></label>
+              <label>{t("orders.vehicle")}<select aria-label={t("orders.vehicle")} required value={activeVehicles.some((vehicle) => vehicle.id === form.vehicle_id) ? form.vehicle_id : ""} onChange={(event) => {
+                const vehicleId = event.target.value;
+                const changed = Boolean(form.vehicle_id && form.vehicle_id !== vehicleId);
+                setForm({ ...form, vehicle_id: vehicleId, customer_phone: changed ? "" : form.customer_phone, customer_email: changed ? "" : form.customer_email });
+              }}><option value="">{t("orders.selectVehicle")}</option>{activeVehicles.map((vehicle) => <option value={vehicle.id} key={vehicle.id}>{vehicle.anonymous_code} · {vehicle.brand} {vehicle.model}</option>)}</select></label>
               <label>{t("orders.initialStatus")}<select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as WorkOrderStatus })}>{permittedStatuses.filter((status) => status !== "cancelled").map((status) => <option value={status} key={status}>{t(`status.${status}`)}</option>)}</select></label>
               {intake && <label>{t("orders.technician")}<select value={form.technician_id} onChange={(event) => setForm({ ...form, technician_id: event.target.value })}><option value="">{t("orders.noTechnician")}</option>{technicians.filter((item) => item.active).map((item) => <option value={item.id} key={item.id}>{item.full_name}{item.specialty ? ` · ${item.specialty}` : ""}</option>)}</select></label>}
               <label>{t("orders.estimatedHours")}<input type="number" min="0" max="10000" step="0.25" value={form.estimated_labor_hours} onChange={(event) => setForm({ ...form, estimated_labor_hours: event.target.value })} placeholder="2.5" /></label>
@@ -346,6 +352,11 @@ export function WorkOrdersPage({
                 <small className={invalidCustomerPhone ? "field-error" : "field-help"}>
                   {t(invalidCustomerPhone ? "orders.customerPhoneInvalid" : "orders.customerPhoneHelp")}
                 </small>
+              </label>}
+              {intake && <label>{t("orders.customerEmailOptional")}
+                <input type="email" aria-label={t("orders.customerEmailOptional")} autoComplete="off" maxLength={254} value={form.customer_email}
+                  onChange={(event) => setForm({ ...form, customer_email: event.target.value })} />
+                <small className="field-help">{t("orders.customerEmailHelp")}</small>
               </label>}
               <label className="span-2">{t("orders.complaint")}<textarea required minLength={3} rows={3} value={form.customer_complaint} onChange={(event) => setForm({ ...form, customer_complaint: event.target.value })} placeholder={t("orders.complaintPlaceholder")} /></label>
               <label>{t("orders.symptoms")}<textarea rows={3} value={form.symptoms} onChange={(event) => setForm({ ...form, symptoms: event.target.value })} placeholder={t("orders.symptomsPlaceholder")} /></label>
@@ -415,6 +426,7 @@ export function WorkOrdersPage({
                 <div className="detail-meta"><span><CalendarDays size={15} /> {formatDate(selectedOrder.created_at, language)}</span><span><ShieldCheck size={15} /> {selectedOrder.approved_by_mechanic ? t("orders.mechanicApproved") : t("orders.awaitingApproval")}</span></div>
                 <div className="detail-block"><span>{t("orders.complaint")}</span><p>{selectedOrder.customer_complaint}</p></div>
                 {intake && <WorkOrderCustomerPhoneEditor key={selectedOrder.id} orderId={selectedOrder.id} />}
+                {intake && <WorkOrderCustomerEmailEditor key={`customer-email:${selectedOrder.id}`} orderId={selectedOrder.id} />}
                 {intake && selectedOrder.delivery_delay_reason && <WorkOrderCustomerNotifications
                   key={`notifications:${selectedOrder.id}:${selectedOrder.delivery_plan_revision}`}
                   orderId={selectedOrder.id} planRevision={selectedOrder.delivery_plan_revision} />}

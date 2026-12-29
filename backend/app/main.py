@@ -701,8 +701,9 @@ def estimate_read(estimate_record: models.Estimate) -> schemas.EstimateRead:
 
 def public_estimate_or_404(
     estimate_id: uuid.UUID,
-    token: str,
+    token: str | None,
     db: Session,
+    request: Request,
     *,
     lock_for_update: bool = False,
 ) -> models.Estimate:
@@ -714,6 +715,20 @@ def public_estimate_or_404(
         )
         .where(models.Estimate.id == estimate_id)
     )
+    if token is None:
+        account = customer_portal.require_customer(request, db)
+        scope = and_(customer_portal.shared_estimate_condition(), models.WorkOrder.customer_email == account.email)
+        if lock_for_update:
+            # The contact editor takes this same lock before changing who can access the visit.
+            work_order_id = db.scalar(select(models.WorkOrder.id).join(models.Estimate, models.Estimate.work_order_id == models.WorkOrder.id)
+                .where(models.Estimate.id == estimate_id, scope).with_for_update(of=models.WorkOrder))
+            if work_order_id is None:
+                raise HTTPException(status_code=404, detail="Teklif bulunamadı")
+            query = query.with_for_update(of=models.Estimate)
+        record = db.scalar(query.join(models.Estimate.work_order).where(scope))
+        if record is None:
+            raise HTTPException(status_code=404, detail="Teklif bulunamadı")
+        return record
     if lock_for_update:
         owner_and_order = db.execute(
             select(models.Estimate.owner_id, models.Estimate.work_order_id).where(
@@ -1612,6 +1627,8 @@ def work_order_request_hash(payload: schemas.WorkOrderCreate, appointment_id: uu
     if payload.customer_phone is None:
         # Keep hashes from before the optional phone field compatible with pending requests.
         content.pop("customer_phone")
+    if payload.customer_email is None:
+        content.pop("customer_email")
     if payload.planned_delivery_minutes is None:
         content.pop("planned_delivery_minutes")
     if appointment_id is not None:
@@ -1641,6 +1658,7 @@ def create_work_order(
     db: Session = Depends(get_db),
 ) -> models.WorkOrder:
     owner_id = request.state.owner_id
+    enforce_work_order_role(request, payload)
     payload_hash = work_order_request_hash(payload) if payload.client_request_id else ""
     if payload.client_request_id:
         if existing := replay_work_order_creation(db, owner_id, payload.client_request_id, payload_hash):
@@ -1654,7 +1672,6 @@ def save_work_order(
 ) -> models.WorkOrder:
     owner_id = request.state.owner_id
     request_id = payload.client_request_id
-    enforce_work_order_role(request, payload)
     ensure_owned_vehicle(payload.vehicle_id, owner_id, db, require_active=True)
     if payload.technician_id is not None:
         get_technician_or_404(
@@ -3893,6 +3910,30 @@ def get_work_order_customer_phone(work_order_id: uuid.UUID, request: Request, re
     return schemas.WorkOrderCustomerPhone(customer_phone=order.customer_phone)
 
 
+@app.get(f"{settings.api_prefix}/work-orders/{{work_order_id}}/customer-email", response_model=schemas.WorkOrderCustomerEmail)
+def get_work_order_customer_email(work_order_id: uuid.UUID, request: Request, response: Response, db: Session = Depends(get_db)):
+    order = get_work_order_or_404(work_order_id, request.state.owner_id, db)
+    response.headers["Cache-Control"] = "private, no-store"
+    return schemas.WorkOrderCustomerEmail(customer_email=order.customer_email)
+
+
+@app.patch(f"{settings.api_prefix}/work-orders/{{work_order_id}}/customer-email", response_model=schemas.WorkOrderCustomerEmail)
+def update_work_order_customer_email(
+    work_order_id: uuid.UUID, payload: schemas.WorkOrderCustomerEmailUpdate, request: Request, response: Response,
+    db: Session = Depends(get_db),
+):
+    owner_id = request.state.owner_id
+    order = get_work_order_or_404(work_order_id, owner_id, db, lock_for_update=True)
+    if payload.customer_email != order.customer_email:
+        if payload.previous_email != order.customer_email:
+            raise HTTPException(status_code=409, detail="Müşteri e-postası değişti. Güncel kaydı yeniden yükleyin")
+        order.customer_email = payload.customer_email
+        auth.add_audit_event(db, owner_id, "work_order.customer_email_updated", entity_type="work_order", entity_id=order.id)
+        db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
+    return schemas.WorkOrderCustomerEmail(customer_email=order.customer_email)
+
+
 @app.patch(
     f"{settings.api_prefix}/work-orders/{{work_order_id}}/customer-phone", response_model=schemas.WorkOrderCustomerPhone,
 )
@@ -3992,7 +4033,9 @@ def record_work_order_customer_notification(
     return customer_notification_read(db.scalars(events.where(request_match)).one())
 
 
-def tracking_order_or_404(work_order_id: uuid.UUID, token: str, db: Session) -> models.WorkOrder:
+def tracking_order_or_404(work_order_id: uuid.UUID, token: str | None, db: Session, request: Request) -> models.WorkOrder:
+    if token is None:
+        return customer_portal.portal_order(db, request, work_order_id)
     if not customer_tracking.accepts_token(work_order_id, token):
         raise HTTPException(status_code=404, detail="Takip bağlantısı geçersiz veya süresi dolmuş")
     order = db.get(models.WorkOrder, work_order_id)
@@ -4002,8 +4045,8 @@ def tracking_order_or_404(work_order_id: uuid.UUID, token: str, db: Session) -> 
 
 
 @app.post(f"{settings.api_prefix}/public/service-tracking/{{work_order_id}}/details", response_model=schemas.PublicWorkOrderTracking)
-def public_work_order_tracking(work_order_id: uuid.UUID, payload: schemas.EstimatePublicAccess, db: Session = Depends(get_db)):
-    order = tracking_order_or_404(work_order_id, payload.token, db)
+def public_work_order_tracking(work_order_id: uuid.UUID, payload: schemas.EstimatePublicAccess, request: Request, db: Session = Depends(get_db)):
+    order = tracking_order_or_404(work_order_id, payload.token, db, request)
     delivered = customer_handover(order)
     workshop_name = db.scalar(
         select(models.User.workshop_name).join(models.Vehicle, models.Vehicle.owner_id == models.User.id)
@@ -4021,6 +4064,8 @@ def enforce_work_order_role(request: Request, payload: schemas.WorkOrderCreate |
         return
     fields = payload.model_fields_set
     if role == "mechanic":
+        if isinstance(payload, schemas.WorkOrderCreate) and payload.customer_email is not None:
+            raise HTTPException(status_code=403, detail="Müşteri e-postası için danışman veya işletme sahibi gerekir")
         if isinstance(payload, schemas.WorkOrderCreate) and payload.customer_phone is not None:
             raise HTTPException(status_code=403, detail="Müşteri telefonu için danışman veya işletme sahibi gerekir")
         if isinstance(payload, schemas.WorkOrderCreate) and payload.planned_delivery_minutes is not None:
@@ -4177,8 +4222,8 @@ def delete_work_order_photo(work_order_id: uuid.UUID, photo_id: uuid.UUID, reque
     f"{settings.api_prefix}/public/estimates/{{estimate_id}}/photos",
     response_model=list[schemas.WorkOrderPhotoRead],
 )
-def list_public_work_order_photos(estimate_id: uuid.UUID, payload: schemas.EstimatePublicAccess, db: Session = Depends(get_db)):
-    record = public_estimate_or_404(estimate_id, payload.token, db)
+def list_public_work_order_photos(estimate_id: uuid.UUID, payload: schemas.EstimatePublicAccess, request: Request, db: Session = Depends(get_db)):
+    record = public_estimate_or_404(estimate_id, payload.token, db, request)
     if estimate_display_status(record) not in {"sent", "approved", "converted"}:
         return []
     return photo_list(db, record.work_order_id, shared_only=True)
@@ -4186,9 +4231,9 @@ def list_public_work_order_photos(estimate_id: uuid.UUID, payload: schemas.Estim
 
 @app.post(f"{settings.api_prefix}/public/estimates/{{estimate_id}}/photos/{{photo_id}}")
 def get_public_work_order_photo(
-    estimate_id: uuid.UUID, photo_id: uuid.UUID, payload: schemas.EstimatePublicAccess, db: Session = Depends(get_db),
+    estimate_id: uuid.UUID, photo_id: uuid.UUID, payload: schemas.EstimatePublicAccess, request: Request, db: Session = Depends(get_db),
 ):
-    record = public_estimate_or_404(estimate_id, payload.token, db)
+    record = public_estimate_or_404(estimate_id, payload.token, db, request)
     if estimate_display_status(record) not in {"sent", "approved", "converted"}:
         raise HTTPException(status_code=404, detail="Fotoğraf bulunamadı")
     return image_response(find_photo(db, record.work_order_id, photo_id, shared_only=True))
@@ -4196,9 +4241,9 @@ def get_public_work_order_photo(
 
 @app.post(f"{settings.api_prefix}/public/service-tracking/{{work_order_id}}/photos/{{photo_id}}")
 def get_tracking_photo(
-    work_order_id: uuid.UUID, photo_id: uuid.UUID, payload: schemas.EstimatePublicAccess, db: Session = Depends(get_db),
+    work_order_id: uuid.UUID, photo_id: uuid.UUID, payload: schemas.EstimatePublicAccess, request: Request, db: Session = Depends(get_db),
 ):
-    order = tracking_order_or_404(work_order_id, payload.token, db)
+    order = tracking_order_or_404(work_order_id, payload.token, db, request)
     if not customer_handover(order):
         raise HTTPException(status_code=404, detail="Fotoğraf bulunamadı")
     return image_response(find_photo(db, order.id, photo_id, shared_only=True))
@@ -4233,19 +4278,19 @@ def download_handover_receipt(
 
 @app.post(f"{settings.api_prefix}/public/service-tracking/{{work_order_id}}/handover/pdf")
 def download_tracking_receipt(
-    work_order_id: uuid.UUID, payload: schemas.EstimatePublicAccess, language: schemas.Language = "tr",
+    work_order_id: uuid.UUID, payload: schemas.EstimatePublicAccess, request: Request, language: schemas.Language = "tr",
     db: Session = Depends(get_db),
 ) -> Response:
-    order = tracking_order_or_404(work_order_id, payload.token, db)
+    order = tracking_order_or_404(work_order_id, payload.token, db, request)
     return handover_receipt(order, db, language)
 
 
 @app.post(f"{settings.api_prefix}/public/estimates/{{estimate_id}}/handover/pdf")
 def download_estimate_handover_receipt(
-    estimate_id: uuid.UUID, payload: schemas.EstimatePublicAccess, language: schemas.Language = "tr",
+    estimate_id: uuid.UUID, payload: schemas.EstimatePublicAccess, request: Request, language: schemas.Language = "tr",
     db: Session = Depends(get_db),
 ) -> Response:
-    record = public_estimate_or_404(estimate_id, payload.token, db)
+    record = public_estimate_or_404(estimate_id, payload.token, db, request)
     if estimate_display_status(record) != "converted":
         raise HTTPException(status_code=404, detail="Teslim fişi bulunamadı")
     return handover_receipt(record.work_order, db, language)
@@ -5924,6 +5969,7 @@ def create_appointment_intake(
     appointment_id: uuid.UUID, payload: schemas.WorkOrderCreate, request: Request, db: Session = Depends(get_db),
 ):
     owner_id = request.state.owner_id
+    enforce_work_order_role(request, payload)
     if payload.client_request_id is None:
         raise HTTPException(status_code=422, detail="Araç kabulü için gönderim kimliği gerekir")
     if payload.technician_id is not None:
@@ -6706,9 +6752,10 @@ def send_estimate_for_approval(
 def public_estimate_details(
     estimate_id: uuid.UUID,
     payload: schemas.EstimatePublicAccess,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.EstimatePublicRead:
-    estimate_record = public_estimate_or_404(estimate_id, payload.token, db)
+    estimate_record = public_estimate_or_404(estimate_id, payload.token, db, request)
     workshop_name = db.scalar(
         select(models.User.workshop_name).where(models.User.id == estimate_record.owner_id)
     ) or "Akıllı Oto Servis"
@@ -6722,10 +6769,11 @@ def public_estimate_details(
 def public_estimate_decision(
     estimate_id: uuid.UUID,
     payload: schemas.EstimatePublicDecision,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.EstimatePublicRead:
     estimate_record = public_estimate_or_404(
-        estimate_id, payload.token, db, lock_for_update=True
+        estimate_id, payload.token, db, request, lock_for_update=True
     )
     if estimate_record.work_order.status == "cancelled":
         raise HTTPException(status_code=409, detail="İptal edilmiş iş emrinin teklifi yanıtlanamaz")
@@ -6887,9 +6935,10 @@ def customer_payment_target(
 def start_customer_payment(
     estimate_id: uuid.UUID,
     payload: schemas.CustomerPaymentStart,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.CardPaymentStartResponse:
-    record = public_estimate_or_404(estimate_id, payload.token, db, lock_for_update=True)
+    record = public_estimate_or_404(estimate_id, payload.token, db, request, lock_for_update=True)
     invoice, amount, deadline = customer_payment_target(record, payload.stage, db)
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.test_3d_expiry_minutes)
     if deadline is not None:
@@ -6917,7 +6966,7 @@ def start_customer_payment(
         expires_at=challenge.expires_at,
         redirect_url=(
             f"/test-bank/3d?challenge_id={challenge.id}&estimate_id={record.id}"
-            f"#token={raw_token}&estimate_token={payload.token}"
+            f"#token={raw_token}&estimate_token={payload.token or ''}"
         ),
     )
 
@@ -6927,8 +6976,9 @@ def get_customer_challenge(
     challenge_id: uuid.UUID,
     payload: schemas.CustomerChallengeAccess,
     db: Session,
+    request: Request,
 ) -> tuple[models.Estimate, models.CardPaymentChallenge]:
-    record = public_estimate_or_404(estimate_id, payload.token, db, lock_for_update=True)
+    record = public_estimate_or_404(estimate_id, payload.token, db, request, lock_for_update=True)
     challenge = db.scalar(
         select(models.CardPaymentChallenge)
         .where(
@@ -6953,9 +7003,10 @@ def customer_challenge_details(
     estimate_id: uuid.UUID,
     challenge_id: uuid.UUID,
     payload: schemas.CustomerChallengeAccess,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.CardChallengeRead:
-    record, challenge = get_customer_challenge(estimate_id, challenge_id, payload, db)
+    record, challenge = get_customer_challenge(estimate_id, challenge_id, payload, db, request)
     response = schemas.CardChallengeRead(
         challenge_id=challenge.id,
         invoice_id=challenge.invoice_id,
@@ -6980,9 +7031,10 @@ def verify_customer_payment(
     estimate_id: uuid.UUID,
     challenge_id: uuid.UUID,
     payload: schemas.CustomerChallengeVerify,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.CardChallengeVerifyResponse:
-    record, challenge = get_customer_challenge(estimate_id, challenge_id, payload, db)
+    record, challenge = get_customer_challenge(estimate_id, challenge_id, payload, db, request)
     message = "3D Secure işlemi artık tamamlanamaz"
     if challenge.status == "pending" and payload.code != settings.test_3d_secure_code:
         challenge.attempts += 1
@@ -7025,7 +7077,7 @@ def verify_customer_payment(
         status=challenge.status,
         message="Test ödemesi tamamlandı" if succeeded else message,
         attempts_remaining=max(settings.test_3d_max_attempts - challenge.attempts, 0),
-        redirect_url=f"/estimate-approval/{record.id}#token={payload.token}" if succeeded else None,
+        redirect_url=(f"/estimate-approval/{record.id}" + (f"#token={payload.token}" if payload.token else "")) if succeeded else None,
     )
     db.commit()
     return response
@@ -7117,9 +7169,9 @@ def withdraw_estimate_extra(
 )
 def decide_estimate_extra(
     estimate_id: uuid.UUID, extra_id: uuid.UUID, payload: schemas.EstimatePublicDecision,
-    db: Session = Depends(get_db),
+    request: Request, db: Session = Depends(get_db),
 ):
-    record = public_estimate_or_404(estimate_id, payload.token, db, lock_for_update=True)
+    record = public_estimate_or_404(estimate_id, payload.token, db, request, lock_for_update=True)
     extra = find_extra(record, extra_id)
     if extra.status != payload.decision:
         if (

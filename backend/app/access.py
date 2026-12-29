@@ -31,6 +31,7 @@ ADVISOR = {
     "save_repair_warranty", "save_return_warranty",
     "create_vehicle", "update_vehicle", "set_vehicle_archived", "deliver_work_order", "update_customer_progress", "get_delivery_delay_share", "technician_summary",
     "get_work_order_customer_phone", "update_work_order_customer_phone",
+    "get_work_order_customer_email", "update_work_order_customer_email",
     "update_repair_delay",
     "suggest_delivery_duration",
     "list_work_order_customer_notifications", "record_work_order_customer_notification",

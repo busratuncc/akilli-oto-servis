@@ -303,10 +303,10 @@ export const api = {
     }),
   deleteWorkOrderPhoto: (id: string, photoId: string) =>
     request<void>(`/work-orders/${id}/photos/${photoId}`, { method: "DELETE" }),
-  publicWorkOrderPhotos: (id: string, token: string, signal?: AbortSignal) => request<WorkOrderPhoto[]>(`/public/estimates/${id}/photos`, {
+  publicWorkOrderPhotos: (id: string, token: string | null, signal?: AbortSignal) => request<WorkOrderPhoto[]>(`/public/estimates/${id}/photos`, {
     method: "POST", body: JSON.stringify({ token }), signal,
   }),
-  publicWorkOrderPhoto: async (resource: "estimates" | "service-tracking", id: string, photoId: string, token: string, signal?: AbortSignal) =>
+  publicWorkOrderPhoto: async (resource: "estimates" | "service-tracking", id: string, photoId: string, token: string | null, signal?: AbortSignal) =>
     (await apiResponse(`/public/${resource}/${id}/photos/${photoId}`, {
       method: "POST", body: JSON.stringify({ token }), signal,
     })).blob(),
@@ -373,6 +373,12 @@ export const api = {
     request<WorkOrderCustomerPhone>(`/work-orders/${id}/customer-phone`, { cache: "no-store" }),
   updateWorkOrderCustomerPhone: (id: string, payload: WorkOrderCustomerPhoneUpdate) =>
     request<WorkOrderCustomerPhone>(`/work-orders/${id}/customer-phone`, { method: "PATCH", body: JSON.stringify(payload) }),
+  workOrderCustomerEmail: (id: string) =>
+    request<{ customer_email: string | null }>(`/work-orders/${id}/customer-email`, { cache: "no-store" }),
+  updateWorkOrderCustomerEmail: (id: string, email: string | null, previous: string | null) =>
+    request<{ customer_email: string | null }>(`/work-orders/${id}/customer-email`, {
+      method: "PATCH", body: JSON.stringify({ customer_email: email, previous_email: previous }),
+    }),
   workOrderCustomerNotifications: (id: string) =>
     request<CustomerNotification[]>(`/work-orders/${id}/customer-notifications`, { cache: "no-store" }),
   recordWorkOrderCustomerNotification: (id: string, requestId: string, planRevision?: number) =>
@@ -669,7 +675,7 @@ export const api = {
     request<Estimate>(`/estimates/${id}/cancel-and-refund`, {
       method: "POST", body: JSON.stringify({ reason, return_unused_parts: returnUnusedParts, manual_refund_confirmed: manualRefundConfirmed }),
     }),
-  decideEstimateExtra: (id: string, extraId: string, token: string, decision: "approved" | "rejected") =>
+  decideEstimateExtra: (id: string, extraId: string, token: string | null, decision: "approved" | "rejected") =>
     request<PublicEstimate>(`/public/estimates/${id}/extras/${extraId}/decision`, {
       method: "POST", body: JSON.stringify({ token, decision }),
     }),
@@ -683,33 +689,33 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  startCustomerPayment: (id: string, token: string, stage: CustomerPaymentStage) =>
+  startCustomerPayment: (id: string, token: string | null, stage: CustomerPaymentStage) =>
     request<CardPaymentStartResult>(`/public/estimates/${id}/payment/start`, {
       method: "POST",
       body: JSON.stringify({ token, stage }),
     }),
-  customerChallengeDetails: (id: string, challengeId: string, token: string, challengeToken: string) =>
+  customerChallengeDetails: (id: string, challengeId: string, token: string | null, challengeToken: string) =>
     request<CardChallenge>(`/public/estimates/${id}/payment/${challengeId}/details`, {
       method: "POST",
       body: JSON.stringify({ token, challenge_token: challengeToken }),
     }),
-  verifyCustomerPayment: (id: string, challengeId: string, token: string, challengeToken: string, code: string) =>
+  verifyCustomerPayment: (id: string, challengeId: string, token: string | null, challengeToken: string, code: string) =>
     request<CardChallengeVerifyResult>(`/public/estimates/${id}/payment/${challengeId}/verify`, {
       method: "POST",
       body: JSON.stringify({ token, challenge_token: challengeToken, code }),
     }),
-  publicEstimateDetails: (id: string, token: string) =>
+  publicEstimateDetails: (id: string, token: string | null) =>
     request<PublicEstimate>(`/public/estimates/${id}/details`, {
       method: "POST",
       body: JSON.stringify({ token }),
     }),
-  publicWorkOrderTracking: (id: string, token: string, signal?: AbortSignal) =>
+  publicWorkOrderTracking: (id: string, token: string | null, signal?: AbortSignal) =>
     request<PublicWorkOrderTracking>(`/public/service-tracking/${id}/details`, {
       method: "POST", body: JSON.stringify({ token }), signal,
     }),
   publicEstimateDecision: (
     id: string,
-    token: string,
+    token: string | null,
     decision: "approved" | "rejected",
     note: string | null,
   ) => request<PublicEstimate>(`/public/estimates/${id}/decision`, {
