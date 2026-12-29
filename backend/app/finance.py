@@ -109,14 +109,17 @@ def update_status(invoice: models.Invoice) -> None:
         invoice.status = "partially_paid"
 
 
-def to_read(invoice: models.Invoice) -> schemas.InvoiceRead:
-    paid, balance = payment_totals(invoice)
-    groups = tax_breakdown(
+def invoice_tax_breakdown(invoice: models.Invoice) -> list[schemas.TaxBreakdown]:
+    return tax_breakdown(
         ((item.line_total, item.tax_rate) for item in invoice.line_items if item.discount_eligible),
         invoice.discount_amount,
         invoice.tax_rate,
         extras=((item.line_total, item.tax_rate) for item in invoice.line_items if not item.discount_eligible),
     )
+
+
+def to_read(invoice: models.Invoice) -> schemas.InvoiceRead:
+    paid, balance = payment_totals(invoice)
     return schemas.InvoiceRead(
         id=invoice.id,
         work_order_id=invoice.work_order_id,
@@ -127,7 +130,7 @@ def to_read(invoice: models.Invoice) -> schemas.InvoiceRead:
         discount_amount=invoice.discount_amount,
         tax_rate=invoice.tax_rate,
         tax_amount=invoice.tax_amount,
-        tax_breakdown=groups,
+        tax_breakdown=invoice_tax_breakdown(invoice),
         total_amount=invoice.total_amount,
         paid_amount=paid,
         balance_due=balance,

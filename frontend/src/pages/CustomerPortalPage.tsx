@@ -1,11 +1,11 @@
 import { ArrowLeft, ArrowUpRight, CarFront, ClipboardList, Link2, LogOut, Mail, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 
 import { ApiError } from "../api";
-import { CustomerEstimateNotifications } from "../components/CustomerEstimateNotifications";
+import { CustomerNotifications } from "../components/CustomerNotifications";
 import { PdfDownloadButton } from "../components/PdfDownloadButton";
-import { customerApi, customerError, parseSharedLink, type CustomerInvoice, type CustomerSavedLink, type CustomerVehicle } from "../customerPortal";
+import { customerApi, customerError, parseSharedLink, type CustomerInvoice, type CustomerInvoiceDetails, type CustomerSavedLink, type CustomerVehicle } from "../customerPortal";
 import { useI18n } from "../i18n";
 import { formatCurrency, formatDate, formatDateOnly } from "../utils";
 import { AccessShell } from "./AccessChoicePage";
@@ -26,7 +26,10 @@ export default function CustomerPortalPage() {
     return () => controller.abort();
   }, [attempt]);
 
-  if (profile) return <SavedServices email={profile.email} onSignedOut={() => { setLoggedOut(true); setProfile(null); }} />;
+  if (profile) return <Routes>
+    <Route path="/customer" element={<SavedServices email={profile.email} onSignedOut={() => { setLoggedOut(true); setProfile(null); }} />} />
+    <Route path="/customer/invoices/:invoiceId" element={<CustomerInvoicePage />} />
+  </Routes>;
   return <AccessShell>
     <section className="customer-auth-card" aria-labelledby="customer-sign-in-title">
       <Link className="customer-back" to="/"><ArrowLeft size={16} />{t("customer.backToChoice")}</Link>
@@ -175,7 +178,7 @@ function SavedServices({ email, onSignedOut }: { email: string; onSignedOut: () 
     }, "customer.removeFailed");
   }
 
-  return <AccessShell actions={<><CustomerEstimateNotifications key={email} refreshKey={attempt} />
+  return <AccessShell actions={<><CustomerNotifications key={email} refreshKey={attempt} />
     <button className="icon-button" title={t("common.logout")} aria-label={t("common.logout")} type="button"
     disabled={busy} onClick={() => void run(async () => { await customerApi.logout(); onSignedOut(); }, "customer.logoutFailed")}>
     <LogOut size={18} />
@@ -282,18 +285,86 @@ function CustomerInvoices({ invoices }: { invoices: CustomerInvoice[] }) {
     <h4>{t("customer.myInvoices")}</h4>
     {invoices.length ? <ul className="customer-invoice-list">{invoices.map((invoice) => <li key={invoice.id} className="customer-invoice">
       <div className="customer-invoice-reference">
-        <strong>{invoice.number}</strong>
+        <Link to={`/customer/invoices/${invoice.id}`}><strong>{invoice.number}</strong><ArrowUpRight size={14} aria-hidden="true" /></Link>
         <small>{formatDate(invoice.issued_at, language, "Europe/Istanbul")}</small>
         {invoice.due_date && <small>{t("customer.invoiceDue", { date: formatDateOnly(invoice.due_date, language) })}</small>}
         <span className={`invoice-status status-${invoice.status}`}>{t(`finance.status.${invoice.status}`)}</span>
       </div>
-      <dl className="customer-invoice-amounts">
-        <div><dt>{t("finance.total")}</dt><dd>{formatCurrency(invoice.total, language, invoice.currency)}</dd></div>
-        <div><dt>{t("finance.paid")}</dt><dd>{formatCurrency(invoice.paid, language, invoice.currency)}</dd></div>
-        <div><dt>{t("customer.invoiceBalance")}</dt><dd>{formatCurrency(invoice.balance_due, language, invoice.currency)}</dd></div>
-      </dl>
+      <CustomerInvoiceAmounts invoice={invoice} />
       <div className="customer-invoice-download"><PdfDownloadButton label={t("customer.invoicePdf")}
         pdfPath={(locale) => `/customer/invoices/${invoice.id}/pdf?language=${locale}`} /></div>
     </li>)}</ul> : <p>{t("customer.noInvoices")}</p>}
   </section>;
+}
+
+function CustomerInvoiceAmounts({ invoice }: { invoice: CustomerInvoice }) {
+  const { language, t } = useI18n();
+  return <dl className="customer-invoice-amounts">
+    <div><dt>{t("finance.total")}</dt><dd>{formatCurrency(invoice.total, language, invoice.currency)}</dd></div>
+    <div><dt>{t("finance.paid")}</dt><dd>{formatCurrency(invoice.paid, language, invoice.currency)}</dd></div>
+    <div><dt>{t("customer.invoiceBalance")}</dt><dd>{formatCurrency(invoice.balance_due, language, invoice.currency)}</dd></div>
+  </dl>;
+}
+
+function CustomerInvoicePage() {
+  const { invoiceId = "" } = useParams();
+  const { language, t } = useI18n();
+  const [result, setResult] = useState<{ id: string; invoice?: CustomerInvoiceDetails; error?: string }>();
+  const [attempt, setAttempt] = useState(0);
+  const current = result?.id === invoiceId ? result : undefined;
+  const invoice = current?.invoice;
+  useEffect(() => {
+    const controller = new AbortController();
+    void customerApi.invoice(invoiceId, controller.signal).then((record) => {
+      if (!controller.signal.aborted) setResult({ id: invoiceId, invoice: record });
+    }).catch((problem: unknown) => {
+      if (controller.signal.aborted) return;
+      const error = problem instanceof ApiError && [404, 422].includes(problem.status)
+        ? "customer.invoiceUnavailable" : customerError(problem, "customer.loadFailed");
+      setResult({ id: invoiceId, error });
+    });
+    return () => controller.abort();
+  }, [attempt, invoiceId]);
+
+  return <AccessShell>
+    <div className="customer-dashboard customer-invoice-page">
+      <Link className="customer-back" to="/customer"><ArrowLeft size={16} />{t("customer.backToPortal")}</Link>
+      {invoice ? <>
+        <div className="customer-dashboard-heading">
+          <div><h1>{t("finance.invoiceDetails")}</h1><p>{invoice.workshop} · {invoice.vehicle} · {invoice.vehicle_code}</p></div>
+          <PdfDownloadButton label={t("customer.invoicePdf")} pdfPath={(locale) => `/customer/invoices/${invoice.id}/pdf?language=${locale}`} />
+        </div>
+        <section className="customer-vehicle-card" aria-label={invoice.number}>
+          <div className="customer-invoice-reference">
+            <strong>{invoice.number}</strong>
+            <time dateTime={invoice.issued_at}>{formatDate(invoice.issued_at, language, "Europe/Istanbul")}</time>
+            {invoice.due_date && <small>{t("customer.invoiceDue", { date: formatDateOnly(invoice.due_date, language) })}</small>}
+            <span className={`invoice-status status-${invoice.status}`}>{t(`finance.status.${invoice.status}`)}</span>
+          </div>
+          <CustomerInvoiceAmounts invoice={invoice} />
+          <ul className="customer-invoice-lines" aria-label={t("customer.invoiceItems")}>
+            {invoice.line_items.map((line) => <li key={line.id}>
+              <div>
+                <strong>{line.description}</strong>
+                <small>{line.quantity} × {formatCurrency(line.unit_price, language, invoice.currency)} · {t("finance.vatAtRate", { rate: Number(line.tax_rate) })}</small>
+              </div>
+              <strong>{formatCurrency(line.line_total, language, invoice.currency)}</strong>
+            </li>)}
+          </ul>
+          <dl className="customer-invoice-amounts">
+            {invoice.tax_breakdown.map((group) => <div key={group.tax_rate}>
+              <dt>{t("finance.vatAtRate", { rate: Number(group.tax_rate) })}</dt>
+              <dd>{formatCurrency(group.tax_amount, language, invoice.currency)}</dd>
+            </div>)}
+          </dl>
+        </section>
+      </> : current?.error ? <>
+        <p className="card-form-error" role="alert">{t(current.error)}</p>
+        {current.error === "customer.loadFailed" && <button type="button" className="ghost-button" onClick={() => {
+          setResult(undefined);
+          setAttempt((value) => value + 1);
+        }}>{t("common.refresh")}</button>}
+      </> : <p role="status">{t("common.loading")}</p>}
+    </div>
+  </AccessShell>;
 }

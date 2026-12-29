@@ -660,6 +660,9 @@ class Invoice(Base):
     card_challenges: Mapped[list["CardPaymentChallenge"]] = relationship(
         back_populates="invoice", cascade="all, delete-orphan"
     )
+    customer_notification: Mapped["CustomerInvoiceNotification | None"] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True,
+    )
 
 
 class InvoiceLineItem(Base):
@@ -1002,6 +1005,16 @@ class CustomerEstimateNotification(Base):
     )
     recipient_email: Mapped[str] = mapped_column(String(320), index=True)
     shared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CustomerInvoiceNotification(Base):
+    __tablename__ = "customer_invoice_notifications"
+
+    invoice_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="CASCADE"), primary_key=True,
+    )
+    recipient_email: Mapped[str] = mapped_column(String(320), index=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

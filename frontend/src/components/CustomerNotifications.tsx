@@ -3,16 +3,24 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ApiError } from "../api";
-import { customerApi, type CustomerEstimateNotice } from "../customerPortal";
+import { customerApi } from "../customerPortal";
 import { useI18n } from "../i18n";
 import { formatDate } from "../utils";
 
-export function CustomerEstimateNotifications({ refreshKey }: { refreshKey: number }) {
+type CustomerNotice = {
+  kind: "estimate" | "invoice";
+  id: string;
+  number: string;
+  workshop: string;
+  date: string;
+};
+
+export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const { language, t } = useI18n();
   const navigate = useNavigate();
   const details = useRef<HTMLDetailsElement>(null);
   const revision = useRef(0);
-  const [items, setItems] = useState<CustomerEstimateNotice[]>();
+  const [items, setItems] = useState<CustomerNotice[]>();
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [openError, setOpenError] = useState("");
@@ -23,14 +31,24 @@ export function CustomerEstimateNotifications({ refreshKey }: { refreshKey: numb
     async function load() {
       if (document.hidden) return;
       const requested = ++revision.current;
-      try {
-        const notices = await customerApi.estimateNotifications(controller.signal);
-        if (controller.signal.aborted || requested !== revision.current) return;
-        setItems(notices);
-        setLoadError(false);
-      } catch {
-        if (!controller.signal.aborted && requested === revision.current) setLoadError(true);
-      }
+      const [estimates, invoices] = await Promise.allSettled([
+        customerApi.estimateNotifications(controller.signal), customerApi.invoiceNotifications(controller.signal),
+      ]);
+      if (controller.signal.aborted || requested !== revision.current) return;
+      setLoadError(estimates.status === "rejected" || invoices.status === "rejected");
+      setItems((current) => {
+        const estimateItems: CustomerNotice[] = estimates.status === "fulfilled"
+          ? estimates.value.map((item) => ({
+            kind: "estimate", id: item.estimate_id, number: item.estimate_number, workshop: item.workshop, date: item.shared_at,
+          }))
+          : current?.filter((item) => item.kind === "estimate") ?? [];
+        const invoiceItems: CustomerNotice[] = invoices.status === "fulfilled"
+          ? invoices.value.map((item) => ({
+            kind: "invoice", id: item.invoice_id, number: item.invoice_number, workshop: item.workshop, date: item.issued_at,
+          }))
+          : current?.filter((item) => item.kind === "invoice") ?? [];
+        return [...estimateItems, ...invoiceItems].sort((first, second) => Date.parse(second.date) - Date.parse(first.date));
+      });
     }
     void load();
     const interval = window.setInterval(load, 30_000);
@@ -48,23 +66,25 @@ export function CustomerEstimateNotifications({ refreshKey }: { refreshKey: numb
     };
   }, [refreshKey]);
 
-  function remove(estimateId: string) {
+  function remove(notice: CustomerNotice) {
     revision.current += 1;
-    setItems((current) => current?.filter((item) => item.estimate_id !== estimateId));
+    setItems((current) => current?.filter((item) => item.kind !== notice.kind || item.id !== notice.id));
   }
 
-  async function open(item: CustomerEstimateNotice) {
+  async function open(item: CustomerNotice) {
     setBusy(true);
     setOpenError("");
     try {
-      await customerApi.readEstimateNotification(item.estimate_id);
-      remove(item.estimate_id);
+      if (item.kind === "invoice") await customerApi.readInvoiceNotification(item.id);
+      else await customerApi.readEstimateNotification(item.id);
+      remove(item);
       if (details.current) details.current.open = false;
-      navigate(`/estimate-approval/${item.estimate_id}`, { state: { fromCustomerPortal: true } });
+      navigate(item.kind === "invoice" ? `/customer/invoices/${item.id}` : `/estimate-approval/${item.id}`,
+        { state: { fromCustomerPortal: true } });
     } catch (problem) {
       if (problem instanceof ApiError && problem.status === 404) {
-        remove(item.estimate_id);
-        setOpenError("customer.estimateNotificationUnavailable");
+        remove(item);
+        setOpenError(item.kind === "invoice" ? "customer.invoiceUnavailable" : "customer.estimateNotificationUnavailable");
       } else {
         setOpenError(problem instanceof ApiError && problem.status === 401 ? "customer.sessionExpired" : "common.connectionError");
       }
@@ -80,12 +100,12 @@ export function CustomerEstimateNotifications({ refreshKey }: { refreshKey: numb
     </summary>
     <section className="panel part-ready-menu" aria-label={label}>
       <h3>{label}</h3>
-      {items?.length ? <ul>{items.map((item) => <li key={item.estimate_id}>
+      {items?.length ? <ul>{items.map((item) => <li key={`${item.kind}:${item.id}`}>
         <button type="button" className="workshop-notice-button customer-notice-button" disabled={busy} onClick={() => void open(item)}>
-          <span className="customer-notice-title">{t("customer.newEstimateNotification")}<ArrowUpRight size={15} aria-hidden="true" /></span>
-          <strong>{item.estimate_number}</strong>
+          <span className="customer-notice-title">{t(item.kind === "invoice" ? "customer.newInvoiceNotification" : "customer.newEstimateNotification")}<ArrowUpRight size={15} aria-hidden="true" /></span>
+          <strong>{item.number}</strong>
           <span>{item.workshop}</span>
-          <small><time dateTime={item.shared_at}>{formatDate(item.shared_at, language, "Europe/Istanbul")}</time></small>
+          <small><time dateTime={item.date}>{formatDate(item.date, language, "Europe/Istanbul")}</time></small>
         </button>
       </li>)}</ul> : !loadError && <p>{t(items ? "customer.noNotifications" : "common.loading")}</p>}
       {loadError && <p className="inline-warning" role="alert">{t("common.connectionError")}</p>}

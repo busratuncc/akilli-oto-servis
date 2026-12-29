@@ -397,7 +397,7 @@ function WorkshopApp() {
 export default function App() {
   const location = useLocation();
   const { t } = useI18n();
-  if (location.pathname === "/customer") {
+  if (location.pathname === "/customer" || /^\/customer\/invoices\/[^/]+\/?$/.test(location.pathname)) {
     return <Suspense fallback={<div className="auth-splash" role="status">{t("common.loading")}</div>}><CustomerPortalPage /></Suspense>;
   }
   const customerDetail = location.pathname.startsWith("/service-tracking/") || location.pathname.startsWith("/estimate-approval/");

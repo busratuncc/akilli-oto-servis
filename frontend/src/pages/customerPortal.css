@@ -102,12 +102,19 @@
 .customer-invoice-list { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
 .customer-invoice { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) auto; gap: 14px; align-items: center; border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
 .customer-invoice-reference { display: grid; gap: 4px; justify-items: start; overflow-wrap: anywhere; }
+.customer-invoice-reference a { display: inline-flex; align-items: center; gap: 6px; }
+.customer-invoice-reference a:hover { color: var(--orange); }
 .customer-invoice-reference small, .customer-invoice-amounts dt { color: var(--muted); font-size: .78rem; }
 .customer-invoice-amounts { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0; }
 .customer-invoice-amounts div { min-width: 0; }
 .customer-invoice-amounts dd { margin: 3px 0 0; font-size: .9rem; font-weight: 650; overflow-wrap: anywhere; }
 .customer-invoice-amounts div:last-child dd { font-weight: 800; }
 .customer-invoice-download { display: grid; gap: 5px; }
+.customer-invoice-page .customer-invoice-amounts { margin-top: 16px; }
+.customer-invoice-lines { display: grid; gap: 10px; padding: 0; margin: 20px 0 0; list-style: none; }
+.customer-invoice-lines li { display: flex; align-items: start; justify-content: space-between; gap: 12px; padding: 12px 0; border-block: 1px solid var(--border); overflow-wrap: anywhere; }
+.customer-invoice-lines small { display: block; margin-top: 4px; color: var(--muted); }
+.customer-invoice-lines li > strong { flex: none; }
 .customer-legacy > summary { cursor: pointer; width: fit-content; margin-bottom: 12px; font-weight: 700; }
 .customer-legacy .customer-add { margin-bottom: 12px; }
 @media (max-width: 600px) {

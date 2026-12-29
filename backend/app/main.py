@@ -967,6 +967,8 @@ def build_invoice_record(
         ],
     )
     db.add(invoice)
+    if work_order.customer_email is not None:
+        invoice.customer_notification = models.CustomerInvoiceNotification(recipient_email=work_order.customer_email)
     return invoice, apply_invoice_stock(db, invoice, invoice.line_items, estimate_id=estimate_id)
 
 

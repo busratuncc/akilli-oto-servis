@@ -360,6 +360,9 @@ def test_shared_estimate_notifies_only_intake_customer_and_read_survives_link_re
 
 def test_customer_invoice_status_balance_and_pdf_follow_the_intake_account(clients, monkeypatch):
     owner, outsider = clients
+    with main.SessionLocal() as db:
+        connection = db.connection()
+        connection.exec_driver_sql("PRAGMA foreign_keys=ON")
     codes = {}
     monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
     vehicle = create_vehicle(owner, "PORTAL-INVOICES")
@@ -367,8 +370,12 @@ def test_customer_invoice_status_balance_and_pdf_follow_the_intake_account(clien
                                  for email in ("driver@example.com", "previous@example.com", None)]
     due = str(scheduling.workshop_today() + timedelta(days=5))
     line = {"item_type": "labor", "description": "Fren sistemi kontrolü", "quantity": 1, "unit_price": 1000, "tax_rate": 20}
-    for visit in (previous, unlinked):
-        checked(owner.post(f"/api/work-orders/{visit['id']}/invoice", json={"line_items": [line]}), 201)
+    direct_path = f"/api/work-orders/{previous['id']}/invoice"
+    direct = checked(owner.post(direct_path, json={"line_items": [line]}), 201)
+    assert owner.post(direct_path, json={"line_items": [line]}).status_code == 409
+    without_recipient = checked(owner.post(f"/api/work-orders/{unlinked['id']}/invoice", json={"line_items": [line]}), 201)
+    with main.SessionLocal() as db:
+        assert db.get(models.CustomerInvoiceNotification, UUID(without_recipient["id"])) is None
     quote = checked(owner.post(f"/api/work-orders/{order['id']}/estimates", json={
         "valid_until": due, "deposit_mode": "fixed", "deposit_value": 300, "line_items": [line],
     }), 201)
@@ -379,12 +386,20 @@ def test_customer_invoice_status_balance_and_pdf_follow_the_intake_account(clien
         sign_in(driver, codes, "driver@example.com")
         sign_in(previous_driver, codes, "previous@example.com")
         assert checked(driver.get("/api/customer/vehicles"))[0]["invoices"] == []
+        notices_path = "/api/customer/invoice-notifications"
+        assert checked(driver.get(notices_path)) == []
+        [direct_notice] = checked(previous_driver.get(notices_path))
+        assert direct_notice["invoice_id"] == direct["id"]
+        assert anonymous.get(notices_path).status_code == 401
+        assert owner.get(notices_path).status_code == 401
         checked(driver.post(f"/api/public/estimates/{quote['id']}/decision", json={"decision": "approved"}))
         checked(owner.post(f"{estimate_path}/deposit", json={
             "method": "bank_transfer", "amount": 300, "reference": "PRIVATE-FAST-REF", "note": "İşletme içi tahsilat notu",
         }))
         invoice = checked(owner.post(f"{estimate_path}/invoice", json={"due_date": due}), 201)
-        path = f"/api/customer/invoices/{invoice['id']}/pdf"
+        details_path = f"/api/customer/invoices/{invoice['id']}"
+        path = f"{details_path}/pdf"
+        read_path = f"{notices_path}/{invoice['id']}/read"
         payment = f"/api/invoices/{invoice['id']}/payments"
         [row] = checked(driver.get("/api/customer/vehicles"))[0]["invoices"]
         assert set(row) == {"id", "number", "status", "total", "paid", "balance_due", "currency", "issued_at", "due_date"}
@@ -398,6 +413,29 @@ def test_customer_invoice_status_balance_and_pdf_follow_the_intake_account(clien
         assert previous_driver.get(path).status_code == 404
         assert driver.get(f"/api/customer/invoices/{other['id']}/pdf").status_code == 404
         assert driver.get(f"/api/invoices/{invoice['id']}/pdf").status_code == 401
+        assert previous_driver.get(details_path).status_code == 404
+        assert previous_driver.patch(read_path).status_code == 404
+        assert anonymous.get(details_path).status_code == 401
+        notice_response = driver.get(notices_path)
+        assert notice_response.headers["cache-control"] == "private, no-store"
+        [notice] = checked(notice_response)
+        assert notice["invoice_id"] == invoice["id"] and notice["invoice_number"] == invoice["invoice_number"]
+        assert "driver@example.com" not in notice_response.text
+        detail_response = driver.get(details_path)
+        assert detail_response.headers["cache-control"] == "private, no-store"
+        details = checked(detail_response)
+        assert (details["id"], details["number"], details["balance_due"], details["vehicle_code"]) == (
+            invoice["id"], invoice["invoice_number"], "900.00", "PORTAL-INVOICES",
+        )
+        assert details["line_items"][0]["description"] == "Fren sistemi kontrolü"
+        assert details["line_items"][0]["tax_rate"] == "20.00"
+        assert details["tax_breakdown"][0]["tax_amount"] == "200.00"
+        assert "notes" not in details and "payments" not in details
+        assert "inventory_part_id" not in details["line_items"][0]
+        assert driver.patch(read_path).status_code == 204
+        assert driver.patch(read_path).status_code == 204
+        assert checked(driver.get(notices_path)) == []
+        assert checked(previous_driver.get(notices_path)) == [direct_notice]
 
         document = " ".join(" ".join(pdf_pages(driver.get(path), invoice["invoice_number"])).split())
         assert all(value in document for value in ("Fren sistemi kontrolü", "KDV dökümü", "1.200,00", "Tahsil edilen 300,00", "Kalan bakiye 900,00"))
@@ -405,6 +443,7 @@ def test_customer_invoice_status_balance_and_pdf_follow_the_intake_account(clien
         checked(owner.post(payment, json={"method": "cash", "amount": 900}), 201)
         [paid] = checked(driver.get("/api/customer/vehicles"))[0]["invoices"]
         assert (paid["status"], paid["paid"], paid["balance_due"]) == ("paid", "1200.00", "0.00")
+        assert checked(driver.get(details_path))["balance_due"] == "0.00"
         latest = " ".join(" ".join(pdf_pages(driver.get(path + "?language=en"), invoice["invoice_number"])).split())
         assert "Amount paid 1,200.00" in latest and "Balance due 0.00" in latest
 
@@ -413,6 +452,8 @@ def test_customer_invoice_status_balance_and_pdf_follow_the_intake_account(clien
         }))
         assert checked(driver.get("/api/customer/vehicles")) == []
         assert driver.get(path).status_code == 404
+        assert driver.get(details_path).status_code == 404
+        assert driver.patch(read_path).status_code == 404
 
 
 def test_cancelled_invoice_returns_zero_balance_and_a_cancelled_pdf(clients, monkeypatch):

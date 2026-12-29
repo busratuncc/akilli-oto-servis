@@ -1,6 +1,6 @@
 import { ApiError, request } from "./api";
 import type { Language } from "./i18n";
-import type { EstimateStatus, InvoiceStatus } from "./types";
+import type { EstimateStatus, InvoiceStatus, TaxBreakdown } from "./types";
 
 type LinkKind = "tracking" | "estimate";
 type SharedLink = { kind: LinkKind; resource_id: string; token: string };
@@ -44,6 +44,21 @@ export type CustomerEstimateNotice = {
   shared_at: string;
 };
 
+export type CustomerInvoiceNotice = {
+  invoice_id: string;
+  invoice_number: string;
+  workshop: string;
+  issued_at: string;
+};
+
+export type CustomerInvoiceDetails = CustomerInvoice & {
+  workshop: string;
+  vehicle: string;
+  vehicle_code: string;
+  line_items: { id: string; description: string; quantity: string; unit_price: string; line_total: string; tax_rate: string }[];
+  tax_breakdown: TaxBreakdown[];
+};
+
 export function parseSharedLink(value: string): SharedLink | null {
   let url: URL;
   try {
@@ -71,6 +86,12 @@ export const customerApi = {
     request<CustomerEstimateNotice[]>("/customer/estimate-notifications", { signal, cache: "no-store" }),
   readEstimateNotification: (id: string) =>
     request<void>(`/customer/estimate-notifications/${id}/read`, { method: "PATCH" }),
+  invoice: (id: string, signal?: AbortSignal) =>
+    request<CustomerInvoiceDetails>(`/customer/invoices/${encodeURIComponent(id)}`, { signal, cache: "no-store" }),
+  invoiceNotifications: (signal?: AbortSignal) =>
+    request<CustomerInvoiceNotice[]>("/customer/invoice-notifications", { signal, cache: "no-store" }),
+  readInvoiceNotification: (id: string) =>
+    request<void>(`/customer/invoice-notifications/${id}/read`, { method: "PATCH" }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

@@ -98,6 +98,30 @@ class CustomerInvoice(BaseModel):
     due_date: date | None
 
 
+class CustomerInvoiceNotice(BaseModel):
+    invoice_id: uuid.UUID
+    invoice_number: str
+    workshop: str
+    issued_at: schemas.UtcTimestamp
+
+
+class CustomerInvoiceLine(BaseModel):
+    id: uuid.UUID
+    description: str
+    quantity: Decimal
+    unit_price: Decimal
+    line_total: Decimal
+    tax_rate: Decimal
+
+
+class CustomerInvoiceDetails(CustomerInvoice):
+    workshop: str
+    vehicle: str
+    vehicle_code: str
+    line_items: list[CustomerInvoiceLine]
+    tax_breakdown: list[schemas.TaxBreakdown]
+
+
 class CustomerVehicle(BaseModel):
     id: uuid.UUID
     code: str
@@ -215,11 +239,14 @@ def portal_order(db: Session, request: Request, order_id: uuid.UUID) -> models.W
     return order
 
 
-def customer_invoices(email: str):
-    return (select(models.Invoice, models.WorkOrder.vehicle_id)
+def invoices_for_customer(email: str, *columns):
+    return (select(*columns).select_from(models.Invoice)
         .join(models.Invoice.work_order).join(models.WorkOrder.vehicle)
-        .where(models.WorkOrder.customer_email == email, models.Invoice.owner_id == models.Vehicle.owner_id)
-        .options(selectinload(models.Invoice.payments)))
+        .where(models.WorkOrder.customer_email == email, models.Invoice.owner_id == models.Vehicle.owner_id))
+
+
+def customer_invoices(email: str):
+    return invoices_for_customer(email, models.Invoice, models.WorkOrder.vehicle_id).options(selectinload(models.Invoice.payments))
 
 
 def customer_invoice_or_404(db: Session, account: models.CustomerAccount, invoice_id: uuid.UUID) -> models.Invoice:
@@ -229,6 +256,64 @@ def customer_invoice_or_404(db: Session, account: models.CustomerAccount, invoic
     if invoice is None:
         raise HTTPException(status_code=404, detail="Fatura bulunamadı")
     return invoice
+
+
+def customer_invoice_summary(invoice: models.Invoice) -> CustomerInvoice:
+    paid, balance = finance.payment_totals(invoice)
+    return CustomerInvoice(
+        id=invoice.id, number=invoice.invoice_number, status=invoice.status, total=invoice.total_amount,
+        paid=paid, balance_due=balance, currency=invoice.currency, issued_at=invoice.issued_at, due_date=invoice.due_date,
+    )
+
+
+@router.get("/invoices/{invoice_id}", response_model=CustomerInvoiceDetails)
+def customer_invoice_details(invoice_id: uuid.UUID, response: Response, account: models.CustomerAccount = Depends(require_customer),
+                             db: Session = Depends(get_db)):
+    invoice = customer_invoice_or_404(db, account, invoice_id)
+    vehicle = invoice.work_order.vehicle
+    workshop = db.scalar(select(models.User.workshop_name).where(models.User.id == invoice.owner_id))
+    response.headers["Cache-Control"] = "private, no-store"
+    return CustomerInvoiceDetails(
+        **customer_invoice_summary(invoice).model_dump(),
+        workshop=workshop or "Akıllı Oto Servis", vehicle=f"{vehicle.brand} {vehicle.model}", vehicle_code=vehicle.anonymous_code,
+        line_items=[
+            CustomerInvoiceLine(id=line.id, description=line.description, quantity=line.quantity,
+                                unit_price=line.unit_price, line_total=line.line_total,
+                                tax_rate=line.tax_rate if line.tax_rate is not None else invoice.tax_rate)
+            for line in invoice.line_items
+        ],
+        tax_breakdown=finance.invoice_tax_breakdown(invoice),
+    )
+
+
+@router.get("/invoice-notifications", response_model=list[CustomerInvoiceNotice])
+def list_invoice_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+                               db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    notice, invoice = models.CustomerInvoiceNotification, models.Invoice
+    rows = db.execute(
+        invoices_for_customer(account.email, invoice.id, invoice.invoice_number, invoice.issued_at, models.User.workshop_name)
+        .join(notice, notice.invoice_id == invoice.id).join(models.User, models.User.id == invoice.owner_id)
+        .where(notice.recipient_email == account.email, notice.read_at.is_(None))
+        .order_by(invoice.issued_at.desc(), invoice.id)
+    )
+    return [
+        CustomerInvoiceNotice(invoice_id=invoice_id, invoice_number=number, issued_at=issued,
+                              workshop=workshop or "Akıllı Oto Servis")
+        for invoice_id, number, issued, workshop in rows
+    ]
+
+
+@router.patch("/invoice-notifications/{invoice_id}/read", status_code=204)
+def read_invoice_notification(invoice_id: uuid.UUID, account: models.CustomerAccount = Depends(require_customer),
+                              db: Session = Depends(get_db)):
+    invoice = customer_invoice_or_404(db, account, invoice_id)
+    notice = db.get(models.CustomerInvoiceNotification, invoice.id)
+    if notice is None or notice.recipient_email != account.email:
+        raise HTTPException(status_code=404, detail="Fatura bildirimi bulunamadı")
+    if notice.read_at is None:
+        notice.read_at = datetime.now(timezone.utc)
+        db.commit()
 
 
 @router.get("/vehicles", response_model=list[CustomerVehicle])
@@ -264,11 +349,7 @@ def list_customer_vehicles(account: models.CustomerAccount = Depends(require_cus
         invoices = db.execute(customer_invoices(account.email).order_by(models.Invoice.issued_at.desc(), models.Invoice.id)).all()
         for invoice, vehicle_id in invoices:
             if entry := vehicles.get(vehicle_id):
-                paid, balance = finance.payment_totals(invoice)
-                entry.invoices.append(CustomerInvoice(
-                    id=invoice.id, number=invoice.invoice_number, status=invoice.status, total=invoice.total_amount,
-                    paid=paid, balance_due=balance, currency=invoice.currency, issued_at=invoice.issued_at, due_date=invoice.due_date,
-                ))
+                entry.invoices.append(customer_invoice_summary(invoice))
     return list(vehicles.values())
 
 
