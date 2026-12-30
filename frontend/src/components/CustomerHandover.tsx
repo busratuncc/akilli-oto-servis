@@ -1,18 +1,30 @@
+import { useEffect, useId, useRef } from "react";
+
 import { useI18n } from "../i18n";
 import type { CustomerHandover as CustomerHandoverData } from "../types";
 import { formatDate, formatDateOnly, formatNumber } from "../utils";
 import { PdfDownloadButton } from "./PdfDownloadButton";
 
-export function CustomerHandover({ receipt, resource, id, token }: {
+export function CustomerHandover({ receipt, resource, id, token, focusReceipt = false }: {
   receipt: CustomerHandoverData;
   resource: "estimates" | "service-tracking";
   id: string;
   token: string | null;
+  focusReceipt?: boolean;
 }) {
   const { language, t } = useI18n();
+  const titleId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
   const { maintenance, delivered_at } = receipt;
-  return <section className="order-review-panel handover-customer-summary">
-    <h3>{t("handover.receipt")}</h3>
+
+  useEffect(() => {
+    if (!focusReceipt) return;
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: "start" });
+  }, [focusReceipt]);
+
+  return <section className="order-review-panel handover-customer-summary" aria-labelledby={titleId}>
+    <h3 id={titleId} ref={heading} tabIndex={focusReceipt ? -1 : undefined}>{t("handover.receipt")}</h3>
     <p>{receipt.vehicle_description} · {receipt.work_order_code} · <time dateTime={delivered_at}>
       {formatDate(delivered_at, language, "Europe/Istanbul")}
     </time></p>
@@ -27,7 +39,7 @@ export function CustomerHandover({ receipt, resource, id, token }: {
         maintenance.due_mileage !== null && `${formatNumber(maintenance.due_mileage, language)} km`,
       ].filter(Boolean).join(" · ")}</p>
     </div>}
-    <PdfDownloadButton token={token} label={t("handover.receiptDownload")}
+    <PdfDownloadButton token={token} label={t("handover.receiptPdf")}
       pdfPath={(locale) => `/public/${resource}/${id}/handover/pdf?language=${locale}`} />
   </section>;
 }

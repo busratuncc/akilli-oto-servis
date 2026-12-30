@@ -11,8 +11,9 @@ import type { PublicWorkOrderTracking } from "../types";
 
 export default function ServiceTrackingPage() {
   const { orderId = "" } = useParams();
-  const { hash } = useLocation();
+  const { hash, search } = useLocation();
   const token = new URLSearchParams(hash.slice(1)).get("token");
+  const focusReceipt = new URLSearchParams(search).get("view") === "handover";
   const { t } = useI18n();
   const [data, setData] = useState<PublicWorkOrderTracking>();
   const [error, setError] = useState<"invalid" | "request">();
@@ -57,7 +58,7 @@ export default function ServiceTrackingPage() {
         </section>}
         <PublicServiceProgress progress={data.service_progress} showUpdate={!data.pickup} busy={busy} refreshing={busy} onRefresh={refresh} />
         {data.handover && <>
-          <CustomerHandover receipt={data.handover} resource="service-tracking" id={orderId} token={token} />
+          <CustomerHandover receipt={data.handover} resource="service-tracking" id={orderId} token={token} focusReceipt={focusReceipt} />
           {!!data.photos?.length && <CustomerWorkOrderPhotos key={`${orderId}:${token}:${attempt}`}
             resource="service-tracking" id={orderId} token={token} photos={data.photos} />}
         </>}

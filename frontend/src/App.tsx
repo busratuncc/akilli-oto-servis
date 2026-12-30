@@ -400,8 +400,10 @@ export default function App() {
   if (location.pathname === "/customer" || /^\/customer\/invoices\/[^/]+\/?$/.test(location.pathname)) {
     return <Suspense fallback={<div className="auth-splash" role="status">{t("common.loading")}</div>}><CustomerPortalPage /></Suspense>;
   }
-  const customerDetail = location.pathname.startsWith("/service-tracking/") || location.pathname.startsWith("/estimate-approval/");
-  const fromCustomer = customerDetail && (location.state?.fromCustomerPortal || (!location.hash && !location.search));
+  const serviceTracking = location.pathname.startsWith("/service-tracking/");
+  const customerDetail = serviceTracking || location.pathname.startsWith("/estimate-approval/");
+  const receiptView = serviceTracking && new URLSearchParams(location.search).get("view") === "handover";
+  const fromCustomer = customerDetail && (location.state?.fromCustomerPortal || (!location.hash && (!location.search || receiptView)));
   return <>
     {fromCustomer && <div className="customer-detail-nav"><Link className="ghost-button" to="/customer">{t("customer.backToPortal")}</Link></div>}
     <WorkshopApp />

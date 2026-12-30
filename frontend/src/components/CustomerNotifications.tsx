@@ -39,6 +39,7 @@ const noticeActions = {
 } as const;
 
 function noticePath(item: CustomerNotice) {
+  if (item.kind === "service" && item.status === "delivered") return `/service-tracking/${item.workOrderId}?view=handover`;
   if ("workOrderId" in item) return `/service-tracking/${item.workOrderId}`;
   if (item.kind === "estimate") return `/estimate-approval/${item.id}`;
   return `/customer/invoices/${item.kind === "payment" ? item.invoiceId : item.id}`;
@@ -156,24 +157,27 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     </summary>
     <section className="panel part-ready-menu" aria-label={label}>
       <h3>{label}</h3>
-      {items?.length ? <ul>{items.map((item) => <li key={`${item.kind}:${item.id}`}>
-        <button type="button" className="workshop-notice-button customer-notice-button" disabled={busy} onClick={() => void open(item)}>
-          <span className="customer-notice-title">{t(noticeTitle[item.kind])}<ArrowUpRight size={15} aria-hidden="true" /></span>
-          <strong>{item.number}</strong>
-          <span>{item.workshop}</span>
-          {item.kind === "service" && <strong>{t(`tracking.status.${item.status}`)}</strong>}
-          {item.kind === "delivery" && <strong>
-            <time dateTime={item.deliveryTime ? `${item.deliveryDate}T${item.deliveryTime}` : item.deliveryDate}>
-              {formatDateOnly(item.deliveryDate, language)}{item.deliveryTime && ` · ${item.deliveryTime.slice(0, 5)}`}
-            </time>
-          </strong>}
-          {item.kind === "payment" && <span className="customer-notice-payment">
-            <span>{t("customer.paymentRecordedAmount")} <strong>{formatCurrency(item.amount, language, item.currency)}</strong></span>
-            <span>{t("customer.invoiceBalance")} <strong>{formatCurrency(item.balance, language, item.currency)}</strong></span>
-          </span>}
-          <small><time dateTime={item.date}>{formatDate(item.date, language, "Europe/Istanbul")}</time></small>
-        </button>
-      </li>)}</ul> : !loadError && <p>{t(items ? "customer.noNotifications" : "common.loading")}</p>}
+      {items?.length ? <ul>{items.map((item) => {
+        const delivered = item.kind === "service" && item.status === "delivered";
+        return <li key={`${item.kind}:${item.id}`}>
+          <button type="button" className="workshop-notice-button customer-notice-button" disabled={busy} onClick={() => void open(item)}>
+            <span className="customer-notice-title">{t(delivered ? "tracking.status.delivered" : noticeTitle[item.kind])}<ArrowUpRight size={15} aria-hidden="true" /></span>
+            <strong>{item.number}</strong>
+            <span>{item.workshop}</span>
+            {item.kind === "service" && <strong>{t(delivered ? "handover.receipt" : `tracking.status.${item.status}`)}</strong>}
+            {item.kind === "delivery" && <strong>
+              <time dateTime={item.deliveryTime ? `${item.deliveryDate}T${item.deliveryTime}` : item.deliveryDate}>
+                {formatDateOnly(item.deliveryDate, language)}{item.deliveryTime && ` · ${item.deliveryTime.slice(0, 5)}`}
+              </time>
+            </strong>}
+            {item.kind === "payment" && <span className="customer-notice-payment">
+              <span>{t("customer.paymentRecordedAmount")} <strong>{formatCurrency(item.amount, language, item.currency)}</strong></span>
+              <span>{t("customer.invoiceBalance")} <strong>{formatCurrency(item.balance, language, item.currency)}</strong></span>
+            </span>}
+            <small><time dateTime={item.date}>{formatDate(item.date, language, "Europe/Istanbul")}</time></small>
+          </button>
+        </li>;
+      })}</ul> : !loadError && <p>{t(items ? "customer.noNotifications" : "common.loading")}</p>}
       {loadError && <p className="inline-warning" role="alert">{t("common.connectionError")}</p>}
       {openError && <p className="inline-warning" role="alert">{t(openError)}</p>}
     </section>
