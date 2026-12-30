@@ -814,6 +814,7 @@ def test_customer_marks_all_notification_types_read_without_changing_other_accou
         "pickup": ("pickup-notifications", "id"),
     }
     mark_all = "/api/customer/notifications/read-all"
+    unread = "/api/customer/notifications/{kind}/{notice_id}/unread"
     assert owner.patch(mark_all).status_code == 401
     with TestClient(main.app) as driver, TestClient(main.app) as other:
         assert driver.patch(mark_all).status_code == 401
@@ -825,18 +826,43 @@ def test_customer_marks_all_notification_types_read_without_changing_other_accou
         for kind, (endpoint, key) in endpoints.items():
             [notice] = checked(driver.get(f"/api/customer/{endpoint}"))
             before[kind] = notice[key]
-        assert checked(driver.patch(mark_all)) == {kind: [notice_id] for kind, notice_id in before.items()}
-        assert checked(driver.patch(mark_all)) == {kind: [] for kind in endpoints}
+        all_read = {**{kind: [notice_id] for kind, notice_id in before.items()}, "archive": []}
+        none_changed = {kind: [] for kind in all_read}
+        assert checked(driver.patch(mark_all)) == all_read
+        assert checked(driver.patch(mark_all)) == none_changed
         for kind, (endpoint, key) in endpoints.items():
             assert checked(driver.get(f"/api/customer/{endpoint}")) == []
             [notice] = checked(driver.get(f"/api/customer/{endpoint}?include_read=true"))
             assert notice[key] == before[kind] and notice["read_at"]
         assert checked(other.get(other_inbox)) == [other_notice]
 
+        invoice_unread = unread.format(kind="invoice", notice_id=invoice["id"])
+        assert owner.patch(invoice_unread).status_code == 401
+        for kind, (endpoint, key) in endpoints.items():
+            action = unread.format(kind=kind, notice_id=before[kind])
+            assert other.patch(action).status_code == 404
+            assert driver.patch(action).status_code == 204
+            assert driver.patch(action).status_code == 204
+            [notice] = checked(driver.get(f"/api/customer/{endpoint}"))
+            assert notice[key] == before[kind] and notice["read_at"] is None
+        assert checked(other.get(other_inbox)) == [other_notice]
+
         checked(owner.post(f"{path}/deliver"))
-        assert checked(driver.get("/api/customer/archived-notifications"))[0]["kind"] == "pickup"
-        [new_notice] = checked(driver.get(other_inbox))
-        assert new_notice["status"] == "delivered" and new_notice["read_at"] is None
+        delivered_notices = checked(driver.get(other_inbox))
+        assert any(notice["status"] == "delivered" and notice["read_at"] is None for notice in delivered_notices)
+        archive_path = "/api/customer/archived-notifications"
+        [archived_pickup] = checked(driver.get(archive_path))
+        assert archived_pickup["kind"] == "pickup" and archived_pickup["read_at"] is None
+        changed = checked(driver.patch(mark_all))
+        assert changed["pickup"] == [] and changed["archive"] == [archived_pickup["id"]]
+        archive_unread = unread.format(kind="archive", notice_id=archived_pickup["id"])
+        assert other.patch(archive_unread).status_code == 404
+        assert driver.patch(archive_unread).status_code == 204
+        [archived_pickup] = checked(driver.get(archive_path))
+        assert archived_pickup["read_at"] is None
+        assert driver.patch(f"{archive_path}/{archived_pickup['id']}/read").status_code == 204
+        [archived_pickup] = checked(driver.get(archive_path))
+        assert archived_pickup["read_at"]
 
 
 def test_cancelled_invoice_returns_zero_balance_and_a_cancelled_pdf(clients, monkeypatch):

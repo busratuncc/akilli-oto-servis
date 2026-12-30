@@ -1009,6 +1009,7 @@ class CustomerEstimateNotification(Base):
     recipient_email: Mapped[str] = mapped_column(String(320), index=True)
     shared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    keep_in_history: Mapped[bool] = mapped_column(Boolean, server_default=false())
 
 
 class CustomerInvoiceNotification(Base):
@@ -1056,6 +1057,7 @@ class CustomerDeliveryPlanNotification(Base):
     recipient_email: Mapped[str] = mapped_column(String(320), index=True)
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    keep_in_history: Mapped[bool] = mapped_column(Boolean, server_default=false())
 
 
 class CustomerPickupNotification(Base):
@@ -1068,6 +1070,7 @@ class CustomerPickupNotification(Base):
     recipient_email: Mapped[str] = mapped_column(String(320), index=True)
     ready_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    keep_in_history: Mapped[bool] = mapped_column(Boolean, server_default=false())
 
 
 class ArchivedCustomerNotification(Base):
@@ -1083,7 +1086,7 @@ class ArchivedCustomerNotification(Base):
     )
     recipient_email: Mapped[str] = mapped_column(String(320), index=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CustomerSavedLink(Base):

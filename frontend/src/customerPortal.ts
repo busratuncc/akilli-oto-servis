@@ -38,7 +38,7 @@ export type CustomerInvoice = {
 };
 
 type CustomerNoticeReadState = { read_at: string | null };
-type CustomerUnreadNoticeKind = "estimate" | "invoice" | "payment" | "service" | "delivery" | "pickup";
+type CustomerNoticeKind = "estimate" | "invoice" | "payment" | "service" | "delivery" | "pickup" | "archive";
 
 export type CustomerEstimateNotice = CustomerNoticeReadState & {
   estimate_id: string;
@@ -100,7 +100,7 @@ export type ArchivedCustomerNotice = {
   reference: string;
   workshop: string;
   occurred_at: string;
-  read_at: string;
+  read_at: string | null;
 };
 
 export type CustomerInvoiceDetails = CustomerInvoice & {
@@ -162,8 +162,12 @@ export const customerApi = {
     request<void>(`/customer/pickup-notifications/${id}/read`, { method: "PATCH" }),
   archivedNotifications: (signal?: AbortSignal) =>
     request<ArchivedCustomerNotice[]>("/customer/archived-notifications", { signal, cache: "no-store" }),
+  readArchivedNotification: (id: string) =>
+    request<void>(`/customer/archived-notifications/${id}/read`, { method: "PATCH" }),
+  unreadNotification: (kind: CustomerNoticeKind, id: string) =>
+    request<void>(`/customer/notifications/${kind}/${id}/unread`, { method: "PATCH" }),
   readAllNotifications: () =>
-    request<Record<CustomerUnreadNoticeKind, string[]>>("/customer/notifications/read-all", { method: "PATCH" }),
+    request<Record<CustomerNoticeKind, string[]>>("/customer/notifications/read-all", { method: "PATCH" }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

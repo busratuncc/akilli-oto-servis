@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 COOKIE_NAME = "autoservis_customer_portal_session"
 LEGACY_COOKIE_NAME = "autoservis_customer_session"
 LinkKind = Literal["tracking", "estimate"]
-NoticeKind = Literal["estimate", "invoice", "payment", "service", "delivery", "pickup"]
+NoticeKind = Literal["estimate", "invoice", "payment", "service", "delivery", "pickup", "archive"]
 
 
 class CustomerCodeRequest(BaseModel):
@@ -109,7 +109,7 @@ class ArchivedCustomerNotice(BaseModel):
     reference: str
     workshop: str
     occurred_at: schemas.UtcTimestamp
-    read_at: schemas.UtcTimestamp
+    read_at: schemas.UtcTimestamp | None
 
 
 class CustomerEstimate(BaseModel):
@@ -232,15 +232,23 @@ def notify_service_status_change(db: Session, order: models.WorkOrder, previous_
     ))
 
 
-def archive_read_notice(
+def archive_notice_history(
     db: Session, kind: str, work_order_id: uuid.UUID, recipient_email: str, occurred_at: datetime,
-    read_at: datetime | None, *, estimate_id: uuid.UUID | None = None,
+    read_at: datetime | None, keep_in_history: bool, *, estimate_id: uuid.UUID | None = None,
 ) -> None:
-    if read_at is not None:
+    if read_at is not None or keep_in_history:
         db.add(models.ArchivedCustomerNotification(
             kind=kind, work_order_id=work_order_id, estimate_id=estimate_id,
             recipient_email=recipient_email, occurred_at=occurred_at, read_at=read_at,
         ))
+
+
+def archived_notices_for_customer(email: str, *columns):
+    notice, order = models.ArchivedCustomerNotification, models.WorkOrder
+    return (
+        select(*columns).select_from(notice).join(order, order.id == notice.work_order_id)
+        .where(notice.recipient_email == email, order.customer_email == email)
+    )
 
 
 @router.get("/archived-notifications", response_model=list[ArchivedCustomerNotice])
@@ -249,11 +257,10 @@ def list_archived_notifications(response: Response, account: models.CustomerAcco
     response.headers["Cache-Control"] = "private, no-store"
     notice, order, offer = models.ArchivedCustomerNotification, models.WorkOrder, models.Estimate
     rows = db.execute(
-        select(notice, offer.estimate_number, models.User.workshop_name).select_from(notice)
-        .join(order, order.id == notice.work_order_id).join(order.vehicle)
+        archived_notices_for_customer(account.email, notice, offer.estimate_number, models.User.workshop_name)
+        .join(order.vehicle)
         .outerjoin(offer, offer.id == notice.estimate_id)
         .outerjoin(models.User, models.User.id == models.Vehicle.owner_id)
-        .where(notice.recipient_email == account.email, order.customer_email == account.email)
         .order_by(notice.occurred_at.desc(), notice.id)
     )
     return [
@@ -264,6 +271,19 @@ def list_archived_notifications(response: Response, account: models.CustomerAcco
         )
         for record, number, workshop in rows
     ]
+
+
+@router.patch("/archived-notifications/{notice_id}/read", status_code=204)
+def read_archived_notification(notice_id: uuid.UUID, account: models.CustomerAccount = Depends(require_customer),
+                               db: Session = Depends(get_db)):
+    notice = models.ArchivedCustomerNotification
+    accessible = archived_notices_for_customer(account.email, notice.id)
+    marked = db.scalar(update(notice).where(
+        notice.id == notice_id, notice.id.in_(accessible),
+    ).values(read_at=func.coalesce(notice.read_at, datetime.now(timezone.utc))).returning(notice.id))
+    if marked is None:
+        raise HTTPException(status_code=404, detail="Bildirim bulunamadı")
+    db.commit()
 
 
 def service_status_notices_for_customer(email: str, *columns):
@@ -311,7 +331,9 @@ def notify_delivery_plan_change(db: Session, order: models.WorkOrder, *, shared:
     notice = models.CustomerDeliveryPlanNotification
     current = db.scalar(select(notice).where(notice.work_order_id == order.id).with_for_update())
     if current is not None:
-        archive_read_notice(db, "delivery", order.id, current.recipient_email, current.changed_at, current.read_at)
+        archive_notice_history(
+            db, "delivery", order.id, current.recipient_email, current.changed_at, current.read_at, current.keep_in_history,
+        )
         db.delete(current)
         db.flush()
     if shared and order.customer_email is not None:
@@ -324,7 +346,9 @@ def delivery_plan_notices_for_customer(email: str, *columns, include_read: bool 
         order.delivered_at.is_(None), order.status != "cancelled",
         order.customer_show_delivery_date.is_(True), order.expected_delivery_on.is_not(None),
     )
-    visibility = active | notice.read_at.is_not(None) if include_read else active
+    visibility = active | notice.keep_in_history
+    if include_read:
+        visibility |= notice.read_at.is_not(None)
     return (
         select(*columns).select_from(notice).join(order, order.id == notice.work_order_id)
         .where(notice.recipient_email == email, order.customer_email == email, visibility)
@@ -379,7 +403,9 @@ def sync_pickup_notification(db: Session, order: models.WorkOrder) -> None:
         models.WorkOrder.id == order.id, finance.pickup_ready_condition(),
     )))
     if current is not None and (not ready or current.recipient_email != email):
-        archive_read_notice(db, "pickup", order.id, current.recipient_email, current.ready_at, current.read_at)
+        archive_notice_history(
+            db, "pickup", order.id, current.recipient_email, current.ready_at, current.read_at, current.keep_in_history,
+        )
         db.delete(current)
         db.flush()
         current = None
@@ -391,7 +417,8 @@ def pickup_notices_for_customer(email: str, *columns):
     notice, order = models.CustomerPickupNotification, models.WorkOrder
     return (
         select(*columns).select_from(notice).join(order, order.id == notice.work_order_id)
-        .where(notice.recipient_email == email, order.customer_email == email, finance.pickup_ready_condition())
+        .where(notice.recipient_email == email, order.customer_email == email,
+               finance.pickup_ready_condition() | notice.keep_in_history)
     )
 
 
@@ -446,24 +473,28 @@ def notify_estimate_shared(db: Session, record: models.Estimate, *, resending: b
             estimate_id=record.id, recipient_email=email, shared_at=datetime.now(timezone.utc),
         ))
     elif resending or notice.recipient_email != email:
-        archive_read_notice(
-            db, "estimate", record.work_order_id, notice.recipient_email, notice.shared_at, notice.read_at, estimate_id=record.id,
+        archive_notice_history(
+            db, "estimate", record.work_order_id, notice.recipient_email, notice.shared_at, notice.read_at,
+            notice.keep_in_history, estimate_id=record.id,
         )
         notice.recipient_email = email
         notice.shared_at = datetime.now(timezone.utc)
         notice.read_at = None
+        notice.keep_in_history = False
 
 
 def customer_estimate_notices(email: str, *, include_read: bool = False):
     notice, offer, order = models.CustomerEstimateNotification, models.Estimate, models.WorkOrder
     active = and_(order.status != "cancelled", order.delivered_at.is_(None),
                   offer.status == "sent", offer.approval_expires_at > datetime.now(timezone.utc))
+    visibility = active | notice.keep_in_history
+    if include_read:
+        visibility |= notice.read_at.is_not(None)
     return (
         select(notice.estimate_id, offer.estimate_number, notice.shared_at, notice.read_at, models.User.workshop_name)
         .join(offer, offer.id == notice.estimate_id).join(offer.work_order)
         .join(models.User, models.User.id == offer.owner_id)
-        .where(notice.recipient_email == email, order.customer_email == email,
-               active | notice.read_at.is_not(None) if include_read else active)
+        .where(notice.recipient_email == email, order.customer_email == email, visibility)
     )
 
 
@@ -638,28 +669,48 @@ def read_invoice_payment_notification(payment_id: uuid.UUID, account: models.Cus
         db.commit()
 
 
-@router.patch("/notifications/read-all", response_model=dict[NoticeKind, list[uuid.UUID]])
-def read_all_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
-                           db: Session = Depends(get_db)):
-    response.headers["Cache-Control"] = "private, no-store"
-    email = account.email
-    read_at = datetime.now(timezone.utc)
+def notification_scopes(email: str, *, include_read: bool = False):
     estimate, invoice, payment = (
         models.CustomerEstimateNotification, models.CustomerInvoiceNotification, models.CustomerInvoicePaymentNotification,
     )
     service, delivery, pickup = (
         models.CustomerServiceStatusNotification, models.CustomerDeliveryPlanNotification, models.CustomerPickupNotification,
     )
-    scopes = (
-        ("estimate", estimate, estimate.estimate_id, customer_estimate_notices(email).with_only_columns(estimate.estimate_id)),
-        ("invoice", invoice, invoice.invoice_id, invoice_notices_for_customer(email, invoice.invoice_id)),
-        ("payment", payment, payment.payment_id, invoice_payment_notices_for_customer(email, payment.payment_id)),
-        ("service", service, service.id, service_status_notices_for_customer(email, service.id)),
-        ("delivery", delivery, delivery.id, delivery_plan_notices_for_customer(email, delivery.id)),
-        ("pickup", pickup, pickup.id, pickup_notices_for_customer(email, pickup.id)),
-    )
+    archive = models.ArchivedCustomerNotification
+    return {
+        "estimate": (estimate, estimate.estimate_id,
+                     customer_estimate_notices(email, include_read=include_read).with_only_columns(estimate.estimate_id)),
+        "invoice": (invoice, invoice.invoice_id, invoice_notices_for_customer(email, invoice.invoice_id)),
+        "payment": (payment, payment.payment_id, invoice_payment_notices_for_customer(email, payment.payment_id)),
+        "service": (service, service.id, service_status_notices_for_customer(email, service.id)),
+        "delivery": (delivery, delivery.id, delivery_plan_notices_for_customer(email, delivery.id, include_read=include_read)),
+        "pickup": (pickup, pickup.id, pickup_notices_for_customer(email, pickup.id)),
+        "archive": (archive, archive.id, archived_notices_for_customer(email, archive.id)),
+    }
+
+
+@router.patch("/notifications/{kind}/{notice_id}/unread", status_code=204)
+def unread_notification(kind: NoticeKind, notice_id: uuid.UUID, account: models.CustomerAccount = Depends(require_customer),
+                        db: Session = Depends(get_db)):
+    email = account.email
+    notice, key, scope = notification_scopes(email, include_read=True)[kind]
+    statement = update(notice).where(key == notice_id, notice.recipient_email == email, key.in_(scope))
+    if kind in ("estimate", "delivery", "pickup"):
+        statement = statement.values(keep_in_history=notice.keep_in_history | notice.read_at.is_not(None))
+    marked = db.scalar(statement.values(read_at=None).returning(key))
+    if marked is None:
+        raise HTTPException(status_code=404, detail="Bildirim bulunamadı")
+    db.commit()
+
+
+@router.patch("/notifications/read-all", response_model=dict[NoticeKind, list[uuid.UUID]])
+def read_all_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+                           db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    email = account.email
+    read_at = datetime.now(timezone.utc)
     changed: dict[NoticeKind, list[uuid.UUID]] = {}
-    for kind, notice, key, scope in scopes:
+    for kind, (notice, key, scope) in notification_scopes(email).items():
         changed[kind] = list(db.scalars(
             update(notice).where(
                 notice.recipient_email == email, notice.read_at.is_(None), key.in_(scope),

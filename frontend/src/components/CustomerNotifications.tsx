@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bell, CheckCheck } from "lucide-react";
+import { ArrowUpRight, Bell, CheckCheck, Mail } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -44,6 +44,7 @@ const noticeActions = {
   service: { read: customerApi.readServiceStatusNotification, unavailable: "customer.serviceUnavailable" },
   delivery: { read: customerApi.readDeliveryPlanNotification, unavailable: "customer.deliveryPlanUnavailable" },
   pickup: { read: customerApi.readPickupNotification, unavailable: "customer.pickupUnavailable" },
+  archive: { read: customerApi.readArchivedNotification, unavailable: "customer.noticeUnavailable" },
 } as const;
 
 function noticePath(item: CustomerNotice) {
@@ -61,9 +62,8 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const revision = useRef(0);
   const [items, setItems] = useState<CustomerNotice[]>();
   const [filter, setFilter] = useState<keyof typeof noticeFilters>("all");
-  const [busy, setBusy] = useState(false);
-  const [markingAll, setMarkingAll] = useState(false);
-  const [refreshAfterRead, setRefreshAfterRead] = useState(0);
+  const [pending, setPending] = useState<"open" | "read-all" | "unread">();
+  const [refreshAfterChange, setRefreshAfterChange] = useState(0);
   const [loadError, setLoadError] = useState(false);
   const [openError, setOpenError] = useState("");
   const label = t("customer.notifications");
@@ -129,7 +129,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
         const archiveItems: CustomerNotice[] = archives.status === "fulfilled"
           ? archives.value.map((item) => ({
             kind: "archive", originalKind: item.kind, id: item.id, workOrderId: item.work_order_id, estimateId: item.estimate_id,
-            number: item.reference, workshop: item.workshop, date: item.occurred_at, read: true,
+            number: item.reference, workshop: item.workshop, date: item.occurred_at, read: Boolean(item.read_at),
           }))
           : current?.filter((item) => item.kind === "archive") ?? [];
         return [...estimateItems, ...invoiceItems, ...paymentItems, ...serviceItems, ...deliveryItems, ...pickupItems, ...archiveItems]
@@ -150,7 +150,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       window.removeEventListener("focus", load);
       menu?.removeEventListener("toggle", reloadWhenOpen);
     };
-  }, [refreshKey, refreshAfterRead]);
+  }, [refreshKey, refreshAfterChange]);
 
   function remove(notice: CustomerNotice) {
     revision.current += 1;
@@ -158,7 +158,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   }
 
   async function markAllRead() {
-    setMarkingAll(true);
+    setPending("read-all");
     setOpenError("");
     try {
       const changed = await customerApi.readAllNotifications();
@@ -167,22 +167,46 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       setItems((current) => current?.map((item) =>
         !item.read && read.has(`${item.kind}:${item.id}`) ? { ...item, read: true } : item,
       ));
-      setRefreshAfterRead((value) => value + 1);
+      setRefreshAfterChange((value) => value + 1);
     } catch (problem) {
       setOpenError(problem instanceof ApiError && problem.status === 401 ? "customer.sessionExpired" : "customer.noticeReadAllFailed");
     } finally {
-      setMarkingAll(false);
+      setPending(undefined);
+    }
+  }
+
+  async function markUnread(item: CustomerNotice) {
+    setPending("unread");
+    setOpenError("");
+    try {
+      await customerApi.unreadNotification(item.kind, item.id);
+      revision.current += 1;
+      setItems((current) => current?.map((notice) =>
+        notice.id === item.id && notice.kind === item.kind ? { ...notice, read: false } : notice,
+      ));
+      setRefreshAfterChange((value) => value + 1);
+    } catch (problem) {
+      if (problem instanceof ApiError && problem.status === 404) {
+        remove(item);
+        setRefreshAfterChange((value) => value + 1);
+        setOpenError("customer.noticeUnavailable");
+      } else {
+        setOpenError(problem instanceof ApiError && problem.status === 401
+          ? "customer.sessionExpired" : "customer.noticeMarkUnreadFailed");
+      }
+    } finally {
+      setPending(undefined);
     }
   }
 
   async function open(item: CustomerNotice) {
     const path = noticePath(item);
-    if (item.read || item.kind === "archive") {
+    if (item.read) {
       if (details.current) details.current.open = false;
       navigate(path, { state: { fromCustomerPortal: true } });
       return;
     }
-    setBusy(true);
+    setPending("open");
     setOpenError("");
     const action = noticeActions[item.kind];
     try {
@@ -201,7 +225,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
         setOpenError(problem instanceof ApiError && problem.status === 401 ? "customer.sessionExpired" : "common.connectionError");
       }
     } finally {
-      setBusy(false);
+      setPending(undefined);
     }
   }
 
@@ -212,10 +236,10 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     </summary>
     <section className="panel part-ready-menu" aria-label={label}>
       <h3>{t("customer.notificationHistory")}</h3>
-      <button type="button" className="ghost-button customer-notice-read-all" disabled={busy || markingAll || unreadCount === 0}
+      <button type="button" className="ghost-button customer-notice-action" disabled={Boolean(pending) || unreadCount === 0}
         onClick={() => void markAllRead()}>
         <CheckCheck size={16} aria-hidden="true" />
-        {t(markingAll ? "common.saving" : "customer.noticeReadAll")}
+        {t(pending === "read-all" ? "common.saving" : "customer.noticeReadAll")}
       </button>
       <div className="customer-notice-filters" role="group" aria-label={t("customer.notificationFilter")}>
         {(Object.keys(noticeFilters) as (keyof typeof noticeFilters)[]).map((value) =>
@@ -228,7 +252,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
         const delivered = item.kind === "service" && item.status === "delivered";
         const title = delivered ? "tracking.status.delivered" : noticeTitle[item.kind === "archive" ? item.originalKind : item.kind];
         return <li key={`${item.kind}:${item.id}`}>
-          <button type="button" className="workshop-notice-button customer-notice-button" disabled={busy || markingAll} onClick={() => void open(item)}>
+          <button type="button" className="workshop-notice-button customer-notice-button" disabled={Boolean(pending)} onClick={() => void open(item)}>
             <span className="customer-notice-title">{t(title)}<ArrowUpRight size={15} aria-hidden="true" /></span>
             <strong>{item.number}</strong>
             <span>{item.workshop}</span>
@@ -247,6 +271,11 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
               <span className={item.read ? undefined : "customer-notice-unread"}>{t(noticeFilters[item.read ? "read" : "unread"])}</span>
             </small>
           </button>
+          {item.read && <button type="button" className="ghost-button customer-notice-action" disabled={Boolean(pending)}
+            onClick={() => void markUnread(item)}>
+            <Mail size={15} aria-hidden="true" />
+            {t("customer.noticeMarkUnread")}
+          </button>}
         </li>;
       })}</ul> : !loadError && <p>{t(!items ? "common.loading" : filter === "all" ? "customer.emptyNotificationHistory" :
         filter === "read" ? "customer.noReadNotices" : "customer.noNotifications")}</p>}
