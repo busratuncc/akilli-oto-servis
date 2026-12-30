@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import and_, func, or_, select, union_all
 from sqlalchemy.orm import Session
+from sqlalchemy.sql import ColumnElement
 
 from app import models, scheduling, schemas
 
@@ -91,6 +92,29 @@ def balance_due(invoice: models.Invoice) -> Decimal:
 
 def outstanding(total: Decimal, paid: Decimal) -> Decimal:
     return max(money(total - paid), Decimal("0.00"))
+
+
+def invoice_pending_extra(invoice_id: UUID | ColumnElement[UUID]) -> ColumnElement[bool]:
+    return (
+        select(models.EstimateExtra.id)
+        .join(models.Estimate, models.Estimate.id == models.EstimateExtra.estimate_id)
+        .where(models.Estimate.converted_invoice_id == invoice_id, models.EstimateExtra.status == "pending")
+        .exists()
+    )
+
+
+def pickup_ready_condition() -> ColumnElement[bool]:
+    order, invoice, payment, refund = models.WorkOrder, models.Invoice, models.Payment, models.DepositRefund
+    paid = (
+        select(func.coalesce(func.sum(payment.amount - func.coalesce(refund.amount, 0)), 0))
+        .select_from(payment).outerjoin(refund, refund.payment_id == payment.id)
+        .where(payment.invoice_id == invoice.id).correlate(invoice).scalar_subquery()
+    )
+    payable_invoice = select(invoice.id).where(
+        invoice.work_order_id == order.id, invoice.status != "cancelled", ~invoice_pending_extra(invoice.id),
+        func.round(invoice.total_amount - paid, 2) <= 0,
+    ).exists()
+    return and_(order.status == "completed", order.delivered_at.is_(None), payable_invoice)
 
 
 def payment_totals(invoice: models.Invoice) -> tuple[Decimal, Decimal]:

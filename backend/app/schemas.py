@@ -1691,9 +1691,15 @@ class CustomerProgressRead(CustomerDeliveryUpdate):
     milestones: list[CustomerProgressMilestone]
 
 
+class CustomerPickupDetails(BaseModel):
+    work_order_code: str
+    vehicle_description: str
+
+
 class PublicWorkOrderTracking(BaseModel):
     workshop_name: str
     service_progress: CustomerProgressRead
+    pickup: CustomerPickupDetails | None = None
     handover: CustomerHandover | None
     photos: list[WorkOrderPhotoRead]
 

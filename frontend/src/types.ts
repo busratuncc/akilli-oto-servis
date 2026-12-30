@@ -1154,6 +1154,7 @@ export type DeliveryDelayShare = Pick<CustomerProgress, "expected_delivery_on" |
 export type PublicWorkOrderTracking = {
   workshop_name: string;
   service_progress: CustomerProgress;
+  pickup?: { work_order_code: string; vehicle_description: string } | null;
   handover?: CustomerHandover | null;
   photos?: WorkOrderPhoto[];
 };

@@ -21,7 +21,6 @@ from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy import BigInteger, JSON, String, and_, case, delete, extract, func, literal, or_, select, text, true, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, aliased, joinedload, load_only, selectinload
-from sqlalchemy.sql import ColumnElement
 from starlette.concurrency import run_in_threadpool
 
 from app import analytics, auth, estimate, evaluation, finance, inspection, inventory, ml, models, schemas, scheduling, services, technician as technician_service, test_bank
@@ -872,17 +871,8 @@ def estimate_display_status(record: models.Estimate) -> str:
     return record.status
 
 
-def invoice_pending_extra(invoice_id: uuid.UUID | ColumnElement[uuid.UUID]) -> ColumnElement[bool]:
-    return (
-        select(models.EstimateExtra.id)
-        .join(models.Estimate, models.Estimate.id == models.EstimateExtra.estimate_id)
-        .where(models.Estimate.converted_invoice_id == invoice_id, models.EstimateExtra.status == "pending")
-        .exists()
-    )
-
-
 def require_no_pending_extra(db: Session, invoice_id: uuid.UUID) -> None:
-    if db.scalar(select(invoice_pending_extra(invoice_id))):
+    if db.scalar(select(finance.invoice_pending_extra(invoice_id))):
         raise HTTPException(status_code=409, detail="Ek masraf kararı tamamlanmadan tahsilat veya teslim yapılamaz")
 
 
@@ -1058,7 +1048,6 @@ def get_card_challenge_or_404(
 ) -> models.CardPaymentChallenge:
     query = (
         select(models.CardPaymentChallenge)
-        .options(selectinload(models.CardPaymentChallenge.invoice))
         .where(
             models.CardPaymentChallenge.id == challenge_id,
             models.CardPaymentChallenge.owner_id == user_id,
@@ -1943,7 +1932,7 @@ def list_workshop_queue(request: Request, db: Session = Depends(get_db)) -> sche
         select(
             order, vehicle.anonymous_code, vehicle.brand, vehicle.model, technician.id, technician.full_name, record, invoice,
             part_summary.c.received, part_notice, part_notification_recipient(owner_id),
-            invoice_pending_extra(invoice.id),
+            finance.invoice_pending_extra(invoice.id),
             notifications.c.last_at, notifications.c.revision,
             ranked_reminders.c.id, ranked_reminders.c.actor_name, ranked_reminders.c.created_at,
         )
@@ -2151,6 +2140,8 @@ def change_repair_timer(
         order.status = "repairing"
     repair_timer.move(db, order, now, payload.action, payload.reason)
     customer_portal.notify_service_status_change(db, order, previous_status)
+    if order.status == "completed":
+        customer_portal.sync_pickup_notification(db, order)
     db.commit()
     return repair_timer.read(order, now)
 
@@ -3766,6 +3757,8 @@ def update_work_order(
             work_order.completed_at = None
             work_order.repair_delay_reason = None
         customer_portal.notify_service_status_change(db, work_order, previous_customer_status)
+        if "completed" in {previous_status, work_order.status}:
+            customer_portal.sync_pickup_notification(db, work_order)
 
     if payload.dtc_codes is not None:
         work_order.dtc_codes = [
@@ -3932,6 +3925,8 @@ def update_work_order_customer_email(
         if payload.previous_email != order.customer_email:
             raise HTTPException(status_code=409, detail="Müşteri e-postası değişti. Güncel kaydı yeniden yükleyin")
         order.customer_email = payload.customer_email
+        if order.status == "completed" and not order.delivered_at:
+            customer_portal.sync_pickup_notification(db, order)
         auth.add_audit_event(db, owner_id, "work_order.customer_email_updated", entity_type="work_order", entity_id=order.id)
         db.commit()
     response.headers["Cache-Control"] = "private, no-store"
@@ -4052,13 +4047,21 @@ def tracking_order_or_404(work_order_id: uuid.UUID, token: str | None, db: Sessi
 def public_work_order_tracking(work_order_id: uuid.UUID, payload: schemas.EstimatePublicAccess, request: Request, db: Session = Depends(get_db)):
     order = tracking_order_or_404(work_order_id, payload.token, db, request)
     delivered = customer_handover(order)
+    pickup = None
+    if order.status == "completed" and not order.delivered_at and db.scalar(select(models.WorkOrder.id).where(
+        models.WorkOrder.id == order.id, finance.pickup_ready_condition(),
+    )):
+        pickup = schemas.CustomerPickupDetails(
+            work_order_code=vehicle_history_pdf.order_code(order.id),
+            vehicle_description=f"{order.vehicle.brand} {order.vehicle.model}",
+        )
     workshop_name = db.scalar(
         select(models.User.workshop_name).join(models.Vehicle, models.Vehicle.owner_id == models.User.id)
         .where(models.Vehicle.id == order.vehicle_id)
     ) or "Akıllı Oto Servis"
     return schemas.PublicWorkOrderTracking(
         workshop_name=workshop_name, service_progress=service_tracking_progress(order, closed=order.status == "cancelled"),
-        handover=delivered, photos=photo_list(db, order.id, shared_only=True) if delivered else [],
+        pickup=pickup, handover=delivered, photos=photo_list(db, order.id, shared_only=True) if delivered else [],
     )
 
 
@@ -4334,7 +4337,7 @@ def get_work_order_handover(
         models.Invoice.work_order_id == order.id, models.Invoice.owner_id == owner_id,
     ))
     balance = finance.balance_due(invoice) if invoice and invoice.status != "cancelled" else None
-    pending_extra = bool(invoice and db.scalar(select(invoice_pending_extra(invoice.id))))
+    pending_extra = bool(invoice and db.scalar(select(finance.invoice_pending_extra(invoice.id))))
     has_estimate = db.scalar(select(select(models.Estimate.id).where(
         models.Estimate.work_order_id == order.id, models.Estimate.owner_id == owner_id,
     ).exists()))
@@ -4385,6 +4388,7 @@ def deliver_work_order(
     order.delivered_by_id = actor.id
     order.delivered_by_name = actor.full_name
     customer_portal.notify_service_status_change(db, order, previous_status)
+    customer_portal.sync_pickup_notification(db, order)
     auth.add_audit_event(
         db, user_id, "work_order.delivered", entity_type="work_order", entity_id=order.id, created_at=delivered_at,
     )
@@ -4689,7 +4693,10 @@ def create_invoice(
         db=db,
     )
     try:
-        db.flush()
+        if work_order.status == "completed":
+            customer_portal.sync_pickup_notification(db, work_order)
+        else:
+            db.flush()
         auth.add_audit_event(
             db,
             request.state.owner_id,
@@ -4781,7 +4788,17 @@ def render_invoice_pdf(invoice: models.Invoice, language: schemas.Language, db: 
     return pdf_response(financial_pdf.invoice(data, workshop, vehicle, language), data.invoice_number)
 
 
-def apply_invoice_payment(invoice: models.Invoice, payment: models.Payment) -> None:
+def lock_invoice_for_payment(invoice_id: uuid.UUID, owner_id: uuid.UUID, db: Session) -> models.Invoice:
+    order, invoice = models.WorkOrder, models.Invoice
+    work_order_id = db.scalar(select(order.id).join(invoice, invoice.work_order_id == order.id).where(
+        invoice.id == invoice_id, invoice.owner_id == owner_id,
+    ).with_for_update(of=order))
+    if work_order_id is None:
+        raise HTTPException(status_code=404, detail="Fatura bulunamadı")
+    return get_invoice_or_404(invoice_id, owner_id, db, lock_for_update=True)
+
+
+def apply_invoice_payment(db: Session, invoice: models.Invoice, payment: models.Payment) -> None:
     invoice.payments.append(payment)
     finance.update_status(invoice)
     if invoice.work_order.customer_email is not None:
@@ -4790,6 +4807,8 @@ def apply_invoice_payment(invoice: models.Invoice, payment: models.Payment) -> N
             balance_due=finance.balance_due(invoice),
             recorded_at=datetime.now(timezone.utc),
         )
+    if invoice.work_order.status == "completed":
+        customer_portal.sync_pickup_notification(db, invoice.work_order)
 
 
 @app.post(
@@ -4803,12 +4822,7 @@ def record_payment(
     request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.InvoiceRead:
-    invoice = get_invoice_or_404(
-        invoice_id,
-        request.state.owner_id,
-        db,
-        lock_for_update=True,
-    )
+    invoice = lock_invoice_for_payment(invoice_id, request.state.owner_id, db)
     if invoice.status == "cancelled":
         raise HTTPException(status_code=409, detail="İptal edilmiş faturaya ödeme eklenemez")
     require_no_pending_extra(db, invoice.id)
@@ -4828,7 +4842,7 @@ def record_payment(
         reference=payload.reference.strip() if payload.reference else None,
         notes=payload.notes.strip() if payload.notes else None,
     )
-    apply_invoice_payment(invoice, payment)
+    apply_invoice_payment(db, invoice, payment)
     db.flush()
     auth.add_audit_event(
         db,
@@ -5017,12 +5031,7 @@ def verify_test_card_challenge(
             attempts_remaining=attempts_remaining,
         )
 
-    invoice = get_invoice_or_404(
-        challenge.invoice_id,
-        request.state.owner_id,
-        db,
-        lock_for_update=True,
-    )
+    invoice = lock_invoice_for_payment(challenge.invoice_id, request.state.owner_id, db)
     require_no_pending_extra(db, invoice.id)
     remaining = finance.balance_due(invoice)
     if invoice.status == "cancelled" or challenge.amount > remaining:
@@ -5042,7 +5051,7 @@ def verify_test_card_challenge(
         reference=f"3DS-{challenge.id.hex[:10].upper()}",
         notes="Yerel test bankası 3D Secure simülasyonu",
     )
-    apply_invoice_payment(invoice, payment)
+    apply_invoice_payment(db, invoice, payment)
     challenge.status = "succeeded"
     challenge.completed_at = datetime.now(timezone.utc)
     db.flush()
@@ -7135,7 +7144,7 @@ def verify_customer_payment(
                         amount=amount, method="test_card", reference=reference,
                         notes="Müşteri bağlantısından yapılan test ödemesi",
                     )
-                    apply_invoice_payment(invoice, payment)
+                    apply_invoice_payment(db, invoice, payment)
                     db.flush()
                     auth.add_audit_event(
                         db, record.owner_id, "card_payment.succeeded",
@@ -7202,6 +7211,8 @@ def request_estimate_extra(
         line_total=line_total, tax_rate=tax_rate, charged_amount=charged_amount, status="pending",
     )
     record.extras.append(extra)
+    if record.converted_invoice_id and record.work_order.status == "completed":
+        customer_portal.sync_pickup_notification(db, record.work_order)
     db.flush()
     auth.add_audit_event(
         db, user_id, "estimate.extra_requested", entity_type="estimate_extra", entity_id=extra.id,
@@ -7233,6 +7244,8 @@ def withdraw_estimate_extra(
     if extra.status == "pending":
         extra.status = "withdrawn"
         extra.decided_at = datetime.now(timezone.utc)
+        if record.converted_invoice_id and record.work_order.status == "completed":
+            customer_portal.sync_pickup_notification(db, record.work_order)
         auth.add_audit_event(db, user_id, "estimate.extra_withdrawn", entity_type="estimate_extra", entity_id=extra.id)
         db.commit()
     return estimate_read(record)
@@ -7277,6 +7290,8 @@ def decide_estimate_extra(
             finance.update_status(invoice)
         extra.status = payload.decision
         extra.decided_at = datetime.now(timezone.utc)
+        if record.converted_invoice_id and record.work_order.status == "completed":
+            customer_portal.sync_pickup_notification(db, record.work_order)
         auth.add_audit_event(
             db, record.owner_id, f"estimate.extra_{payload.decision}",
             entity_type="estimate_extra", entity_id=extra.id,
@@ -7356,6 +7371,8 @@ def cancel_and_refund_deposit(
     record.work_order.completed_at = None
     record.work_order.repair_delay_reason = None
     customer_portal.notify_service_status_change(db, record.work_order, previous_status)
+    if previous_status == "completed":
+        customer_portal.sync_pickup_notification(db, record.work_order)
     db.execute(
         update(models.Appointment)
         .where(
@@ -7439,7 +7456,10 @@ def convert_estimate_to_invoice(
         invoice.payments.append(estimate_record.deposit)
         finance.update_status(invoice)
     try:
-        db.flush()
+        if estimate_record.work_order.status == "completed":
+            customer_portal.sync_pickup_notification(db, estimate_record.work_order)
+        else:
+            db.flush()
         auth.add_audit_event(
             db,
             request.state.owner_id,

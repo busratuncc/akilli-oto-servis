@@ -1,10 +1,10 @@
-import { LoaderCircle, ShieldCheck, Wrench, XCircle } from "lucide-react";
+import { CircleCheck, LoaderCircle, ShieldCheck, Wrench, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api";
 import { CustomerHandover } from "../components/CustomerHandover";
-import { PublicServiceProgress } from "../components/CustomerProgress";
+import { PublicServiceProgress, ServiceProgressUpdate } from "../components/CustomerProgress";
 import { CustomerWorkOrderPhotos } from "../components/WorkOrderPhotos";
 import { useI18n } from "../i18n";
 import type { PublicWorkOrderTracking } from "../types";
@@ -49,7 +49,13 @@ export default function ServiceTrackingPage() {
         <span className="public-security"><ShieldCheck size={16} /> {t("publicEstimate.privateLink")}</span>
       </header>
       <div className="public-estimate-content">
-        <PublicServiceProgress progress={data.service_progress} busy={busy} refreshing={busy} onRefresh={refresh} />
+        {data.pickup && <section className="order-review-panel handover-customer-summary" aria-labelledby="pickup-details-title">
+          <span className="estimate-status estimate-status-approved"><CircleCheck size={15} aria-hidden="true" />{t("handover.state.ready_for_pickup")}</span>
+          <h3 id="pickup-details-title">{t("customer.pickupDetails")}</h3>
+          <p>{data.pickup.vehicle_description} · {data.pickup.work_order_code}</p>
+          <ServiceProgressUpdate {...data.service_progress} />
+        </section>}
+        <PublicServiceProgress progress={data.service_progress} showUpdate={!data.pickup} busy={busy} refreshing={busy} onRefresh={refresh} />
         {data.handover && <>
           <CustomerHandover receipt={data.handover} resource="service-tracking" id={orderId} token={token} />
           {!!data.photos?.length && <CustomerWorkOrderPhotos key={`${orderId}:${token}:${attempt}`}

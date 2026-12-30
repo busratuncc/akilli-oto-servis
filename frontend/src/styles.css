@@ -450,6 +450,7 @@ input:focus, select:focus, textarea:focus { border-color: #ef9166; box-shadow: 0
 .handover-inspection li span, .handover-inspection li small { color: var(--muted); }
 .handover-customer-summary { display: grid; gap: 10px; margin-top: 15px; }
 .handover-customer-summary > button { justify-self: start; }
+.handover-customer-summary > .estimate-status { justify-self: start; }
 .handover-customer-summary h3, .handover-customer-summary h4, .handover-customer-summary p { margin: 0; }
 @media (max-width: 850px) { .handover-layout { grid-template-columns: minmax(0, 1fr); } }
 .queue-row .queue-today { color: var(--blue); font-weight: 750; }

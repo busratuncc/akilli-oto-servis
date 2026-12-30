@@ -14,7 +14,7 @@ const actionTargets: Partial<Record<NonNullable<CustomerProgress["next_action"]>
   review_extra: "estimate-extras",
 };
 
-function ServiceProgressUpdate({ expected_delivery_on: date, expected_delivery_time: time, note, updated_at: updatedAt }: Pick<
+export function ServiceProgressUpdate({ expected_delivery_on: date, expected_delivery_time: time, note, updated_at: updatedAt }: Pick<
   CustomerProgress, "expected_delivery_on" | "expected_delivery_time" | "note" | "updated_at"
 >) {
   const { language, t } = useI18n();
@@ -31,8 +31,9 @@ function ServiceProgressUpdate({ expected_delivery_on: date, expected_delivery_t
   </div>;
 }
 
-export function PublicServiceProgress({ progress, busy, refreshing, onRefresh }: {
+export function PublicServiceProgress({ progress, showUpdate = true, busy, refreshing, onRefresh }: {
   progress: CustomerProgress;
+  showUpdate?: boolean;
   busy: boolean;
   refreshing: boolean;
   onRefresh: () => void;
@@ -61,7 +62,7 @@ export function PublicServiceProgress({ progress, busy, refreshing, onRefresh }:
         section?.scrollIntoView({ block: "start" });
       }}>{t(`tracking.action.${action}`)}</button> : <strong>{t(`tracking.action.${action}`)}</strong>}
     </div>}
-    <ServiceProgressUpdate {...progress} />
+    {showUpdate && <ServiceProgressUpdate {...progress} />}
     <h3>{t("tracking.history")}</h3>
     <ol className="service-progress-timeline">
       {progress.milestones.map(({ event, at }) => <li key={event}>

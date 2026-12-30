@@ -17,6 +17,7 @@ type CustomerNotice = {
   | { kind: "payment"; invoiceId: string; amount: string; balance: string; currency: string }
   | { kind: "service"; workOrderId: string; status: CustomerServiceStatusNotice["status"] }
   | { kind: "delivery"; workOrderId: string; deliveryDate: string; deliveryTime: string | null }
+  | { kind: "pickup"; workOrderId: string }
 );
 
 const noticeTitle = {
@@ -25,6 +26,7 @@ const noticeTitle = {
   payment: "customer.invoicePaymentNotification",
   service: "customer.serviceStatusNotification",
   delivery: "customer.deliveryPlanNotification",
+  pickup: "customer.pickupNotification",
 } as const;
 
 const noticeActions = {
@@ -33,10 +35,11 @@ const noticeActions = {
   payment: { read: customerApi.readInvoicePaymentNotification, unavailable: "customer.invoiceUnavailable" },
   service: { read: customerApi.readServiceStatusNotification, unavailable: "customer.serviceUnavailable" },
   delivery: { read: customerApi.readDeliveryPlanNotification, unavailable: "customer.deliveryPlanUnavailable" },
+  pickup: { read: customerApi.readPickupNotification, unavailable: "customer.pickupUnavailable" },
 } as const;
 
 function noticePath(item: CustomerNotice) {
-  if (item.kind === "service" || item.kind === "delivery") return `/service-tracking/${item.workOrderId}`;
+  if ("workOrderId" in item) return `/service-tracking/${item.workOrderId}`;
   if (item.kind === "estimate") return `/estimate-approval/${item.id}`;
   return `/customer/invoices/${item.kind === "payment" ? item.invoiceId : item.id}`;
 }
@@ -57,14 +60,15 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     async function load() {
       if (document.hidden) return;
       const requested = ++revision.current;
-      const [estimates, invoices, payments, services, deliveries] = await Promise.allSettled([
+      const [estimates, invoices, payments, services, deliveries, pickups] = await Promise.allSettled([
         customerApi.estimateNotifications(controller.signal), customerApi.invoiceNotifications(controller.signal),
         customerApi.invoicePaymentNotifications(controller.signal),
         customerApi.serviceStatusNotifications(controller.signal),
         customerApi.deliveryPlanNotifications(controller.signal),
+        customerApi.pickupNotifications(controller.signal),
       ]);
       if (controller.signal.aborted || requested !== revision.current) return;
-      setLoadError([estimates, invoices, payments, services, deliveries].some((result) => result.status === "rejected"));
+      setLoadError([estimates, invoices, payments, services, deliveries, pickups].some((result) => result.status === "rejected"));
       setItems((current) => {
         const estimateItems: CustomerNotice[] = estimates.status === "fulfilled"
           ? estimates.value.map((item) => ({
@@ -94,7 +98,12 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
             date: item.changed_at, deliveryDate: item.expected_delivery_on, deliveryTime: item.expected_delivery_time,
           }))
           : current?.filter((item) => item.kind === "delivery") ?? [];
-        return [...estimateItems, ...invoiceItems, ...paymentItems, ...serviceItems, ...deliveryItems]
+        const pickupItems: CustomerNotice[] = pickups.status === "fulfilled"
+          ? pickups.value.map((item) => ({
+            kind: "pickup", id: item.id, workOrderId: item.work_order_id, number: item.reference, workshop: item.workshop, date: item.ready_at,
+          }))
+          : current?.filter((item) => item.kind === "pickup") ?? [];
+        return [...estimateItems, ...invoiceItems, ...paymentItems, ...serviceItems, ...deliveryItems, ...pickupItems]
           .sort((first, second) => Date.parse(second.date) - Date.parse(first.date));
       });
     }

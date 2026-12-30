@@ -81,6 +81,14 @@ export type CustomerDeliveryPlanNotice = {
   changed_at: string;
 };
 
+export type CustomerPickupNotice = {
+  id: string;
+  work_order_id: string;
+  reference: string;
+  workshop: string;
+  ready_at: string;
+};
+
 export type CustomerInvoiceDetails = CustomerInvoice & {
   workshop: string;
   vehicle: string;
@@ -134,6 +142,10 @@ export const customerApi = {
     request<CustomerDeliveryPlanNotice[]>("/customer/delivery-plan-notifications", { signal, cache: "no-store" }),
   readDeliveryPlanNotification: (id: string) =>
     request<void>(`/customer/delivery-plan-notifications/${id}/read`, { method: "PATCH" }),
+  pickupNotifications: (signal?: AbortSignal) =>
+    request<CustomerPickupNotice[]>("/customer/pickup-notifications", { signal, cache: "no-store" }),
+  readPickupNotification: (id: string) =>
+    request<void>(`/customer/pickup-notifications/${id}/read`, { method: "PATCH" }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app import auth, customer_portal, customer_tracking, main, models, scheduling
 from app.config import settings
 from test_financial_pdf import pdf_pages
-from test_speech_and_estimate_changes import checked, proposal
+from test_speech_and_estimate_changes import checked, extra, proposal
 from test_team_and_photos import create_invite, sample_image
 from test_work_order_review import clients, create_order, create_vehicle  # noqa: F401
 
@@ -661,6 +661,103 @@ def test_delivery_plan_notice_tracks_the_latest_shared_date_and_time(clients, mo
         checked(owner.patch(path, json={"status": "cancelled"}))
         assert checked(other.get(inbox)) == []
         assert other.patch(f"{inbox}/{new_customer['id']}/read").status_code == 404
+
+
+def test_pickup_notification_requires_completed_repair_and_a_settled_invoice(clients, monkeypatch):
+    owner, _ = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    order = create_order(owner, create_vehicle(owner, "PORTAL-PICKUP"), "P0299", customer_email="driver@example.com")
+    path = f"/api/work-orders/{order['id']}"
+    tracking = f"/api/public/service-tracking/{order['id']}/details"
+    inbox = "/api/customer/pickup-notifications"
+    expected_date = str(scheduling.workshop_today() + timedelta(days=1))
+    checked(owner.put(f"{path}/customer-progress", json={
+        "expected_delivery_on": expected_date, "expected_delivery_time": "16:20",
+        "customer_show_delivery_time": True, "customer_update_note": "Teslimde servis danışmanına uğrayın.", "version": None,
+    }))
+    invoice = checked(owner.post(f"{path}/invoice", json={"line_items": [
+        {"item_type": "labor", "description": "İşçilik", "quantity": 1, "unit_price": 1000, "tax_rate": 20},
+    ]}), 201)
+    payment = f"/api/invoices/{invoice['id']}/payments"
+    assert owner.get(inbox).status_code == 401
+    with TestClient(main.app) as driver, TestClient(main.app) as other:
+        sign_in(driver, codes, "driver@example.com")
+        sign_in(other, codes, "other@example.com")
+        checked(owner.post(payment, json={"method": "cash", "amount": 300}), 201)
+        assert checked(driver.get(inbox)) == []
+        checked(owner.patch(path, json={"status": "completed"}))
+        assert checked(driver.get(inbox)) == []
+        assert checked(driver.post(tracking, json={}))["pickup"] is None
+        checked(owner.post(payment, json={"method": "bank_transfer", "amount": 900}), 201)
+        response = driver.get(inbox)
+        assert response.headers["cache-control"] == "private, no-store"
+        [ready] = checked(response)
+        assert ready["work_order_id"] == order["id"]
+        assert checked(other.get(inbox)) == []
+        read = f"{inbox}/{ready['id']}/read"
+        assert other.patch(read).status_code == 404
+        assert other.post(tracking, json={}).status_code == 404
+        details = checked(driver.post(tracking, json={}))
+        assert details["pickup"]["work_order_code"] == ready["reference"]
+        assert details["handover"] is None
+        assert details["service_progress"]["expected_delivery_on"] == expected_date
+        assert details["service_progress"]["expected_delivery_time"] == "16:20:00"
+        assert driver.patch(read).status_code == 204
+        assert driver.patch(read).status_code == 204
+        checked(owner.patch(path, json={"status": "completed"}))
+        assert checked(driver.get(inbox)) == []
+
+        checked(owner.patch(path, json={"status": "repairing"}))
+        assert driver.patch(read).status_code == 404
+        checked(owner.patch(path, json={"status": "completed"}))
+        [ready_again] = checked(driver.get(inbox))
+        assert ready_again["id"] != ready["id"]
+        checked(owner.patch(f"{path}/customer-email", json={
+            "previous_email": "driver@example.com", "customer_email": "other@example.com",
+        }))
+        assert checked(driver.get(inbox)) == []
+        [transferred] = checked(other.get(inbox))
+        assert transferred["id"] != ready_again["id"]
+        checked(owner.post(f"{path}/deliver"))
+        assert checked(other.get(inbox)) == []
+        assert other.patch(f"{inbox}/{transferred['id']}/read").status_code == 404
+        delivered = checked(other.post(tracking, json={}))
+        assert delivered["pickup"] is None and delivered["handover"] is not None
+
+
+def test_pending_extra_revokes_pickup_notice_until_the_work_order_is_ready_again(clients, monkeypatch):
+    owner, _ = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    order, quote, public, customer_link, access = proposal(owner)
+    path = f"/api/work-orders/{order['id']}"
+    checked(owner.patch(f"{path}/customer-email", json={"previous_email": None, "customer_email": "driver@example.com"}))
+    checked(owner.post(f"{quote}/deposit", json={"method": "cash", "amount": 1000, "note": "Kapora alındı"}))
+    invoice = checked(owner.post(f"{quote}/invoice", json={}), 201)
+    payment = f"/api/invoices/{invoice['id']}/payments"
+    checked(owner.post(payment, json={"method": "cash", "amount": invoice["balance_due"]}), 201)
+
+    with TestClient(main.app) as driver:
+        sign_in(driver, codes, "driver@example.com")
+        inbox = "/api/customer/pickup-notifications"
+        assert checked(driver.get(inbox)) == []
+        checked(owner.patch(path, json={"status": "completed"}))
+        [first] = checked(driver.get(inbox))
+        item = extra(owner, quote)
+        assert checked(driver.get(inbox)) == []
+        assert driver.patch(f"{inbox}/{first['id']}/read").status_code == 404
+        checked(customer_link.post(f"{public}/extras/{item}/decision", json={**access, "decision": "rejected"}))
+        [second] = checked(driver.get(inbox))
+        assert second["id"] != first["id"]
+
+        item = extra(owner, quote)
+        checked(customer_link.post(f"{public}/extras/{item}/decision", json={**access, "decision": "approved"}))
+        assert checked(driver.get(inbox)) == []
+        balance = checked(owner.get(f"/api/invoices/{invoice['id']}"))["balance_due"]
+        checked(owner.post(payment, json={"method": "cash", "amount": balance}), 201)
+        [third] = checked(driver.get(inbox))
+        assert third["id"] != second["id"]
 
 
 def test_cancelled_invoice_returns_zero_balance_and_a_cancelled_pdf(clients, monkeypatch):

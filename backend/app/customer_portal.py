@@ -88,6 +88,14 @@ class CustomerDeliveryPlanNotice(BaseModel):
     changed_at: schemas.UtcTimestamp
 
 
+class CustomerPickupNotice(BaseModel):
+    id: uuid.UUID
+    work_order_id: uuid.UUID
+    reference: str
+    workshop: str
+    ready_at: schemas.UtcTimestamp
+
+
 class CustomerEstimate(BaseModel):
     id: uuid.UUID
     number: str
@@ -301,6 +309,62 @@ def read_delivery_plan_notification(notice_id: uuid.UUID, account: models.Custom
     ).values(read_at=func.coalesce(notice.read_at, datetime.now(timezone.utc))).returning(notice.id))
     if marked is None:
         raise HTTPException(status_code=404, detail="Teslim planı bildirimi bulunamadı")
+    db.commit()
+
+
+def sync_pickup_notification(db: Session, order: models.WorkOrder) -> None:
+    """Refresh readiness after an update under the work order lock."""
+    db.flush()
+    notice = models.CustomerPickupNotification
+    current = db.scalar(select(notice).where(notice.work_order_id == order.id))
+    email = order.customer_email
+    ready = bool(email and db.scalar(select(models.WorkOrder.id).where(
+        models.WorkOrder.id == order.id, finance.pickup_ready_condition(),
+    )))
+    if current is not None and (not ready or current.recipient_email != email):
+        db.delete(current)
+        db.flush()
+        current = None
+    if ready and current is None:
+        db.add(notice(work_order_id=order.id, recipient_email=email, ready_at=datetime.now(timezone.utc)))
+
+
+def pickup_notices_for_customer(email: str, *columns):
+    notice, order = models.CustomerPickupNotification, models.WorkOrder
+    return (
+        select(*columns).select_from(notice).join(order, order.id == notice.work_order_id)
+        .where(notice.recipient_email == email, order.customer_email == email, finance.pickup_ready_condition())
+    )
+
+
+@router.get("/pickup-notifications", response_model=list[CustomerPickupNotice])
+def list_pickup_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+                              db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    notice = models.CustomerPickupNotification
+    rows = db.execute(pickup_notices_for_customer(
+        account.email, notice.id, notice.work_order_id, notice.ready_at, models.User.workshop_name,
+    ).join(models.WorkOrder.vehicle).outerjoin(models.User, models.User.id == models.Vehicle.owner_id)
+        .where(notice.read_at.is_(None)).order_by(notice.ready_at.desc(), notice.id))
+    return [
+        CustomerPickupNotice(
+            id=row.id, work_order_id=row.work_order_id, reference=vehicle_history_pdf.order_code(row.work_order_id),
+            ready_at=row.ready_at, workshop=row.workshop_name or "Akıllı Oto Servis",
+        )
+        for row in rows
+    ]
+
+
+@router.patch("/pickup-notifications/{notice_id}/read", status_code=204)
+def read_pickup_notification(notice_id: uuid.UUID, account: models.CustomerAccount = Depends(require_customer),
+                             db: Session = Depends(get_db)):
+    notice = models.CustomerPickupNotification
+    accessible = pickup_notices_for_customer(account.email, notice.id)
+    marked = db.scalar(update(notice).where(
+        notice.id == notice_id, notice.id.in_(accessible),
+    ).values(read_at=func.coalesce(notice.read_at, datetime.now(timezone.utc))).returning(notice.id))
+    if marked is None:
+        raise HTTPException(status_code=404, detail="Teslime hazır bildirimi bulunamadı")
     db.commit()
 
 
