@@ -78,9 +78,11 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const navigate = useNavigate();
   const details = useRef<HTMLDetailsElement>(null);
   const revision = useRef(0);
+  const searchId = useId();
   const typeFilterId = useId();
   const dateRangeErrorId = useId();
   const [items, setItems] = useState<CustomerNotice[]>();
+  const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<keyof typeof noticeFilters>("all");
   const [typeFilter, setTypeFilter] = useState<keyof typeof noticeTypeFilters>("all");
   const [dateRange, setDateRange] = useState(emptyDateRange);
@@ -90,17 +92,19 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const [openError, setOpenError] = useState("");
   const label = t("customer.notifications");
   const unreadCount = items?.filter((item) => !item.read).length ?? 0;
+  const searchTerm = search.trim().toUpperCase();
   const { start, end } = dateRange;
   const hasDateFilter = Boolean(start || end);
   const invalidDateRange = Boolean(start && end && start > end);
   const visibleItems = invalidDateRange ? [] : items?.filter((item) => {
     if (filter !== "all" && item.read !== (filter === "read")) return false;
     if (typeFilter !== "all" && noticeType(item) !== typeFilter) return false;
+    if (searchTerm && !item.number.toUpperCase().includes(searchTerm)) return false;
     if (!hasDateFilter) return true;
     const day = noticeDay.format(new Date(item.date));
     return (!start || day >= start) && (!end || day <= end);
   });
-  const emptyMessage = typeFilter !== "all" || hasDateFilter ? "customer.noMatchingNotices" :
+  const emptyMessage = typeFilter !== "all" || hasDateFilter || searchTerm ? "customer.noMatchingNotices" :
     filter === "all" ? "customer.emptyNotificationHistory" :
     filter === "read" ? "customer.noReadNotices" : "customer.noNotifications";
 
@@ -265,7 +269,12 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
           </button>,
         )}
       </div>
-      <div className="customer-notice-type">
+      <div className="customer-notice-field">
+        <label htmlFor={searchId}>{t("customer.noticeSearch")}</label>
+        <input id={searchId} type="search" value={search} autoComplete="off" spellCheck={false}
+          onChange={(event) => setSearch(event.target.value)} />
+      </div>
+      <div className="customer-notice-field">
         <label htmlFor={typeFilterId}>{t("customer.notificationTypeFilter")}</label>
         <select id={typeFilterId} value={typeFilter}
           onChange={(event) => setTypeFilter(event.target.value as keyof typeof noticeTypeFilters)}>
