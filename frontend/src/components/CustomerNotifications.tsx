@@ -57,6 +57,10 @@ const noticeActions = {
   archive: { read: customerApi.readArchivedNotification, unavailable: "customer.noticeUnavailable" },
 } as const;
 
+const noticeTimeZone = "Europe/Istanbul";
+const noticeDay = new Intl.DateTimeFormat("sv-SE", { timeZone: noticeTimeZone });
+const emptyDateRange = { start: "", end: "" };
+
 function noticeType(item: CustomerNotice) {
   return item.kind === "archive" ? item.originalKind : item.kind;
 }
@@ -75,20 +79,28 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const details = useRef<HTMLDetailsElement>(null);
   const revision = useRef(0);
   const typeFilterId = useId();
+  const dateRangeErrorId = useId();
   const [items, setItems] = useState<CustomerNotice[]>();
   const [filter, setFilter] = useState<keyof typeof noticeFilters>("all");
   const [typeFilter, setTypeFilter] = useState<keyof typeof noticeTypeFilters>("all");
+  const [dateRange, setDateRange] = useState(emptyDateRange);
   const [pending, setPending] = useState<"single" | "read-all">();
   const [refreshAfterChange, setRefreshAfterChange] = useState(0);
   const [loadError, setLoadError] = useState(false);
   const [openError, setOpenError] = useState("");
   const label = t("customer.notifications");
   const unreadCount = items?.filter((item) => !item.read).length ?? 0;
-  const visibleItems = items?.filter((item) =>
-    (filter === "all" || item.read === (filter === "read")) &&
-    (typeFilter === "all" || noticeType(item) === typeFilter),
-  );
-  const emptyMessage = typeFilter !== "all" ? "customer.noMatchingNotices" :
+  const { start, end } = dateRange;
+  const hasDateFilter = Boolean(start || end);
+  const invalidDateRange = Boolean(start && end && start > end);
+  const visibleItems = invalidDateRange ? [] : items?.filter((item) => {
+    if (filter !== "all" && item.read !== (filter === "read")) return false;
+    if (typeFilter !== "all" && noticeType(item) !== typeFilter) return false;
+    if (!hasDateFilter) return true;
+    const day = noticeDay.format(new Date(item.date));
+    return (!start || day >= start) && (!end || day <= end);
+  });
+  const emptyMessage = typeFilter !== "all" || hasDateFilter ? "customer.noMatchingNotices" :
     filter === "all" ? "customer.emptyNotificationHistory" :
     filter === "read" ? "customer.noReadNotices" : "customer.noNotifications";
 
@@ -262,6 +274,28 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
           )}
         </select>
       </div>
+      <fieldset className="customer-notice-dates" aria-describedby={invalidDateRange ? dateRangeErrorId : undefined}>
+        <legend>{t("customer.notificationDateRange")}</legend>
+        <div>
+          <label>
+            {t("vehicleHistory.startDate")}
+            <input type="date" value={start} aria-invalid={invalidDateRange || undefined}
+              onChange={(event) => setDateRange({ start: event.target.value, end })} />
+          </label>
+          <label>
+            {t("vehicleHistory.endDate")}
+            <input type="date" value={end} aria-invalid={invalidDateRange || undefined}
+              onChange={(event) => setDateRange({ start, end: event.target.value })} />
+          </label>
+        </div>
+        {hasDateFilter && <button type="button" className="ghost-button customer-notice-action"
+          onClick={() => setDateRange(emptyDateRange)}>
+          {t("customer.clearNoticeDates")}
+        </button>}
+      </fieldset>
+      {invalidDateRange && <p id={dateRangeErrorId} className="inline-warning" role="alert">
+        {t("customer.invalidNoticeDates")}
+      </p>}
       {visibleItems?.length ? <ul>{visibleItems.map((item) => {
         const delivered = item.kind === "service" && item.status === "delivered";
         const title = delivered ? "tracking.status.delivered" : noticeTitle[noticeType(item)];
@@ -281,7 +315,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
               <span>{t("customer.invoiceBalance")} <strong>{formatCurrency(item.balance, language, item.currency)}</strong></span>
             </span>}
             <small className="customer-notice-meta">
-              <time dateTime={item.date}>{formatDate(item.date, language, "Europe/Istanbul")}</time>
+              <time dateTime={item.date}>{formatDate(item.date, language, noticeTimeZone)}</time>
               <span className={item.read ? undefined : "customer-notice-unread"}>{t(noticeFilters[item.read ? "read" : "unread"])}</span>
             </small>
           </button>
@@ -291,7 +325,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
             {t(item.read ? "customer.noticeMarkUnread" : "customer.noticeMarkRead")}
           </button>
         </li>;
-      })}</ul> : !loadError && <p role="status">{t(items ? emptyMessage : "common.loading")}</p>}
+      })}</ul> : !loadError && !invalidDateRange && <p role="status">{t(items ? emptyMessage : "common.loading")}</p>}
       {loadError && <p className="inline-warning" role="alert">{t("common.connectionError")}</p>}
       {openError && <p className="inline-warning" role="alert">{t(openError)}</p>}
     </section>
