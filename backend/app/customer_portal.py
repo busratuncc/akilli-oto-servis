@@ -69,7 +69,11 @@ class CustomerVisit(BaseModel):
     created_at: schemas.UtcTimestamp
 
 
-class CustomerServiceStatusNotice(BaseModel):
+class CustomerNoticeReadState(BaseModel):
+    read_at: schemas.UtcTimestamp | None
+
+
+class CustomerServiceStatusNotice(CustomerNoticeReadState):
     id: uuid.UUID
     work_order_id: uuid.UUID
     reference: str
@@ -78,22 +82,33 @@ class CustomerServiceStatusNotice(BaseModel):
     changed_at: schemas.UtcTimestamp
 
 
-class CustomerDeliveryPlanNotice(BaseModel):
+class CustomerDeliveryPlanNotice(CustomerNoticeReadState):
     id: uuid.UUID
     work_order_id: uuid.UUID
     reference: str
     workshop: str
-    expected_delivery_on: date
+    expected_delivery_on: date | None
     expected_delivery_time: time | None
     changed_at: schemas.UtcTimestamp
 
 
-class CustomerPickupNotice(BaseModel):
+class CustomerPickupNotice(CustomerNoticeReadState):
     id: uuid.UUID
     work_order_id: uuid.UUID
     reference: str
     workshop: str
     ready_at: schemas.UtcTimestamp
+
+
+class ArchivedCustomerNotice(BaseModel):
+    id: uuid.UUID
+    kind: Literal["estimate", "delivery", "pickup"]
+    work_order_id: uuid.UUID
+    estimate_id: uuid.UUID | None
+    reference: str
+    workshop: str
+    occurred_at: schemas.UtcTimestamp
+    read_at: schemas.UtcTimestamp
 
 
 class CustomerEstimate(BaseModel):
@@ -106,7 +121,7 @@ class CustomerEstimate(BaseModel):
     created_at: schemas.UtcTimestamp
 
 
-class CustomerEstimateNotice(BaseModel):
+class CustomerEstimateNotice(CustomerNoticeReadState):
     estimate_id: uuid.UUID
     estimate_number: str
     workshop: str
@@ -125,14 +140,14 @@ class CustomerInvoice(BaseModel):
     due_date: date | None
 
 
-class CustomerInvoiceNotice(BaseModel):
+class CustomerInvoiceNotice(CustomerNoticeReadState):
     invoice_id: uuid.UUID
     invoice_number: str
     workshop: str
     issued_at: schemas.UtcTimestamp
 
 
-class CustomerInvoicePaymentNotice(BaseModel):
+class CustomerInvoicePaymentNotice(CustomerNoticeReadState):
     payment_id: uuid.UUID
     invoice_id: uuid.UUID
     invoice_number: str
@@ -216,6 +231,40 @@ def notify_service_status_change(db: Session, order: models.WorkOrder, previous_
     ))
 
 
+def archive_read_notice(
+    db: Session, kind: str, work_order_id: uuid.UUID, recipient_email: str, occurred_at: datetime,
+    read_at: datetime | None, *, estimate_id: uuid.UUID | None = None,
+) -> None:
+    if read_at is not None:
+        db.add(models.ArchivedCustomerNotification(
+            kind=kind, work_order_id=work_order_id, estimate_id=estimate_id,
+            recipient_email=recipient_email, occurred_at=occurred_at, read_at=read_at,
+        ))
+
+
+@router.get("/archived-notifications", response_model=list[ArchivedCustomerNotice])
+def list_archived_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+                                db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    notice, order, offer = models.ArchivedCustomerNotification, models.WorkOrder, models.Estimate
+    rows = db.execute(
+        select(notice, offer.estimate_number, models.User.workshop_name).select_from(notice)
+        .join(order, order.id == notice.work_order_id).join(order.vehicle)
+        .outerjoin(offer, offer.id == notice.estimate_id)
+        .outerjoin(models.User, models.User.id == models.Vehicle.owner_id)
+        .where(notice.recipient_email == account.email, order.customer_email == account.email)
+        .order_by(notice.occurred_at.desc(), notice.id)
+    )
+    return [
+        ArchivedCustomerNotice(
+            id=record.id, kind=record.kind, work_order_id=record.work_order_id, estimate_id=record.estimate_id,
+            reference=number or vehicle_history_pdf.order_code(record.work_order_id), workshop=workshop or "Akıllı Oto Servis",
+            occurred_at=record.occurred_at, read_at=record.read_at,
+        )
+        for record, number, workshop in rows
+    ]
+
+
 def service_status_notices_for_customer(email: str, *columns):
     notice, order = models.CustomerServiceStatusNotification, models.WorkOrder
     return (
@@ -225,20 +274,20 @@ def service_status_notices_for_customer(email: str, *columns):
 
 
 @router.get("/service-status-notifications", response_model=list[CustomerServiceStatusNotice])
-def list_service_status_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+def list_service_status_notifications(response: Response, include_read: bool = False, account: models.CustomerAccount = Depends(require_customer),
                                       db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
     notice = models.CustomerServiceStatusNotification
-    rows = db.execute(
-        service_status_notices_for_customer(
-            account.email, notice.id, notice.work_order_id, notice.status, notice.changed_at, models.User.workshop_name,
-        ).join(models.WorkOrder.vehicle).outerjoin(models.User, models.User.id == models.Vehicle.owner_id)
-        .where(notice.read_at.is_(None)).order_by(notice.changed_at.desc(), notice.id)
-    )
+    query = service_status_notices_for_customer(
+        account.email, notice.id, notice.work_order_id, notice.status, notice.changed_at, notice.read_at, models.User.workshop_name,
+    ).join(models.WorkOrder.vehicle).outerjoin(models.User, models.User.id == models.Vehicle.owner_id)
+    if not include_read:
+        query = query.where(notice.read_at.is_(None))
+    rows = db.execute(query.order_by(notice.changed_at.desc(), notice.id))
     return [
         CustomerServiceStatusNotice(
             id=row.id, work_order_id=row.work_order_id, reference=vehicle_history_pdf.order_code(row.work_order_id),
-            workshop=row.workshop_name or "Akıllı Oto Servis", status=row.status, changed_at=row.changed_at,
+            workshop=row.workshop_name or "Akıllı Oto Servis", status=row.status, changed_at=row.changed_at, read_at=row.read_at,
         )
         for row in rows
     ]
@@ -259,41 +308,48 @@ def read_service_status_notification(notice_id: uuid.UUID, account: models.Custo
 
 def notify_delivery_plan_change(db: Session, order: models.WorkOrder, *, shared: bool, changed_at: datetime) -> None:
     notice = models.CustomerDeliveryPlanNotification
-    db.execute(delete(notice).where(notice.work_order_id == order.id))
+    current = db.scalar(select(notice).where(notice.work_order_id == order.id).with_for_update())
+    if current is not None:
+        archive_read_notice(db, "delivery", order.id, current.recipient_email, current.changed_at, current.read_at)
+        db.delete(current)
+        db.flush()
     if shared and order.customer_email is not None:
         db.add(notice(work_order_id=order.id, recipient_email=order.customer_email, changed_at=changed_at))
 
 
-def delivery_plan_notices_for_customer(email: str, *columns):
+def delivery_plan_notices_for_customer(email: str, *columns, include_read: bool = False):
     notice, order = models.CustomerDeliveryPlanNotification, models.WorkOrder
+    active = and_(
+        order.delivered_at.is_(None), order.status != "cancelled",
+        order.customer_show_delivery_date.is_(True), order.expected_delivery_on.is_not(None),
+    )
+    visibility = active | notice.read_at.is_not(None) if include_read else active
     return (
         select(*columns).select_from(notice).join(order, order.id == notice.work_order_id)
-        .where(
-            notice.recipient_email == email, order.customer_email == email,
-            order.delivered_at.is_(None), order.status != "cancelled",
-            order.customer_show_delivery_date.is_(True), order.expected_delivery_on.is_not(None),
-        )
+        .where(notice.recipient_email == email, order.customer_email == email, visibility)
     )
 
 
 @router.get("/delivery-plan-notifications", response_model=list[CustomerDeliveryPlanNotice])
-def list_delivery_plan_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+def list_delivery_plan_notifications(response: Response, include_read: bool = False, account: models.CustomerAccount = Depends(require_customer),
                                      db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
     notice, order = models.CustomerDeliveryPlanNotification, models.WorkOrder
-    rows = db.execute(
-        delivery_plan_notices_for_customer(
-            account.email, notice.id, notice.work_order_id, notice.changed_at, models.User.workshop_name,
-            order.expected_delivery_on,
-            case((order.customer_show_delivery_time.is_(True), order.expected_delivery_time)).label("expected_delivery_time"),
-        ).join(order.vehicle).outerjoin(models.User, models.User.id == models.Vehicle.owner_id)
-        .where(notice.read_at.is_(None)).order_by(notice.changed_at.desc(), notice.id)
-    )
+    show_date = and_(order.delivered_at.is_(None), order.status != "cancelled", order.customer_show_delivery_date.is_(True))
+    query = delivery_plan_notices_for_customer(
+        account.email, notice.id, notice.work_order_id, notice.changed_at, notice.read_at, models.User.workshop_name,
+        case((show_date, order.expected_delivery_on)).label("expected_delivery_on"),
+        case((and_(show_date, order.customer_show_delivery_time.is_(True)), order.expected_delivery_time)).label("expected_delivery_time"),
+        include_read=include_read,
+    ).join(order.vehicle).outerjoin(models.User, models.User.id == models.Vehicle.owner_id)
+    if not include_read:
+        query = query.where(notice.read_at.is_(None))
+    rows = db.execute(query.order_by(notice.changed_at.desc(), notice.id))
     return [
         CustomerDeliveryPlanNotice(
             id=row.id, work_order_id=row.work_order_id, reference=vehicle_history_pdf.order_code(row.work_order_id),
             workshop=row.workshop_name or "Akıllı Oto Servis", expected_delivery_on=row.expected_delivery_on,
-            expected_delivery_time=row.expected_delivery_time, changed_at=row.changed_at,
+            expected_delivery_time=row.expected_delivery_time, changed_at=row.changed_at, read_at=row.read_at,
         )
         for row in rows
     ]
@@ -316,12 +372,13 @@ def sync_pickup_notification(db: Session, order: models.WorkOrder) -> None:
     """Refresh readiness after an update under the work order lock."""
     db.flush()
     notice = models.CustomerPickupNotification
-    current = db.scalar(select(notice).where(notice.work_order_id == order.id))
+    current = db.scalar(select(notice).where(notice.work_order_id == order.id).with_for_update())
     email = order.customer_email
     ready = bool(email and db.scalar(select(models.WorkOrder.id).where(
         models.WorkOrder.id == order.id, finance.pickup_ready_condition(),
     )))
     if current is not None and (not ready or current.recipient_email != email):
+        archive_read_notice(db, "pickup", order.id, current.recipient_email, current.ready_at, current.read_at)
         db.delete(current)
         db.flush()
         current = None
@@ -338,18 +395,20 @@ def pickup_notices_for_customer(email: str, *columns):
 
 
 @router.get("/pickup-notifications", response_model=list[CustomerPickupNotice])
-def list_pickup_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+def list_pickup_notifications(response: Response, include_read: bool = False, account: models.CustomerAccount = Depends(require_customer),
                               db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
     notice = models.CustomerPickupNotification
-    rows = db.execute(pickup_notices_for_customer(
-        account.email, notice.id, notice.work_order_id, notice.ready_at, models.User.workshop_name,
+    query = pickup_notices_for_customer(
+        account.email, notice.id, notice.work_order_id, notice.ready_at, notice.read_at, models.User.workshop_name,
     ).join(models.WorkOrder.vehicle).outerjoin(models.User, models.User.id == models.Vehicle.owner_id)
-        .where(notice.read_at.is_(None)).order_by(notice.ready_at.desc(), notice.id))
+    if not include_read:
+        query = query.where(notice.read_at.is_(None))
+    rows = db.execute(query.order_by(notice.ready_at.desc(), notice.id))
     return [
         CustomerPickupNotice(
             id=row.id, work_order_id=row.work_order_id, reference=vehicle_history_pdf.order_code(row.work_order_id),
-            ready_at=row.ready_at, workshop=row.workshop_name or "Akıllı Oto Servis",
+            ready_at=row.ready_at, workshop=row.workshop_name or "Akıllı Oto Servis", read_at=row.read_at,
         )
         for row in rows
     ]
@@ -380,38 +439,45 @@ def notify_estimate_shared(db: Session, record: models.Estimate, *, resending: b
     email = record.work_order.customer_email
     if email is None:
         return
-    notice = db.get(models.CustomerEstimateNotification, record.id)
+    notice = db.get(models.CustomerEstimateNotification, record.id, with_for_update=True)
     if notice is None:
         db.add(models.CustomerEstimateNotification(
             estimate_id=record.id, recipient_email=email, shared_at=datetime.now(timezone.utc),
         ))
     elif resending or notice.recipient_email != email:
+        archive_read_notice(
+            db, "estimate", record.work_order_id, notice.recipient_email, notice.shared_at, notice.read_at, estimate_id=record.id,
+        )
         notice.recipient_email = email
         notice.shared_at = datetime.now(timezone.utc)
         notice.read_at = None
 
 
-def customer_estimate_notices(email: str):
+def customer_estimate_notices(email: str, *, include_read: bool = False):
     notice, offer, order = models.CustomerEstimateNotification, models.Estimate, models.WorkOrder
+    active = and_(order.status != "cancelled", order.delivered_at.is_(None),
+                  offer.status == "sent", offer.approval_expires_at > datetime.now(timezone.utc))
     return (
-        select(notice.estimate_id, offer.estimate_number, notice.shared_at, models.User.workshop_name)
+        select(notice.estimate_id, offer.estimate_number, notice.shared_at, notice.read_at, models.User.workshop_name)
         .join(offer, offer.id == notice.estimate_id).join(offer.work_order)
         .join(models.User, models.User.id == offer.owner_id)
-        .where(notice.recipient_email == email, order.customer_email == email, order.status != "cancelled",
-               order.delivered_at.is_(None), offer.status == "sent", offer.approval_expires_at > datetime.now(timezone.utc))
+        .where(notice.recipient_email == email, order.customer_email == email,
+               active | notice.read_at.is_not(None) if include_read else active)
     )
 
 
 @router.get("/estimate-notifications", response_model=list[CustomerEstimateNotice])
-def list_estimate_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+def list_estimate_notifications(response: Response, include_read: bool = False, account: models.CustomerAccount = Depends(require_customer),
                                 db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
     notice = models.CustomerEstimateNotification
-    rows = db.execute(customer_estimate_notices(account.email).where(notice.read_at.is_(None))
-                      .order_by(notice.shared_at.desc(), notice.estimate_id))
+    query = customer_estimate_notices(account.email, include_read=include_read)
+    if not include_read:
+        query = query.where(notice.read_at.is_(None))
+    rows = db.execute(query.order_by(notice.shared_at.desc(), notice.estimate_id))
     return [
         CustomerEstimateNotice(estimate_id=row.estimate_id, estimate_number=row.estimate_number,
-                               workshop=row.workshop_name or "Akıllı Oto Servis", shared_at=row.shared_at)
+                               workshop=row.workshop_name or "Akıllı Oto Servis", shared_at=row.shared_at, read_at=row.read_at)
         for row in rows
     ]
 
@@ -487,20 +553,22 @@ def customer_invoice_details(invoice_id: uuid.UUID, response: Response, account:
 
 
 @router.get("/invoice-notifications", response_model=list[CustomerInvoiceNotice])
-def list_invoice_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+def list_invoice_notifications(response: Response, include_read: bool = False, account: models.CustomerAccount = Depends(require_customer),
                                db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
     notice, invoice = models.CustomerInvoiceNotification, models.Invoice
-    rows = db.execute(
-        invoices_for_customer(account.email, invoice.id, invoice.invoice_number, invoice.issued_at, models.User.workshop_name)
+    query = (
+        invoices_for_customer(account.email, invoice.id, invoice.invoice_number, invoice.issued_at, models.User.workshop_name, notice.read_at)
         .join(notice, notice.invoice_id == invoice.id).join(models.User, models.User.id == invoice.owner_id)
-        .where(notice.recipient_email == account.email, notice.read_at.is_(None))
-        .order_by(invoice.issued_at.desc(), invoice.id)
+        .where(notice.recipient_email == account.email)
     )
+    if not include_read:
+        query = query.where(notice.read_at.is_(None))
+    rows = db.execute(query.order_by(invoice.issued_at.desc(), invoice.id))
     return [
         CustomerInvoiceNotice(invoice_id=invoice_id, invoice_number=number, issued_at=issued,
-                              workshop=workshop or "Akıllı Oto Servis")
-        for invoice_id, number, issued, workshop in rows
+                              workshop=workshop or "Akıllı Oto Servis", read_at=read_at)
+        for invoice_id, number, issued, workshop, read_at in rows
     ]
 
 
@@ -527,23 +595,22 @@ def invoice_payment_notices_for_customer(email: str, *columns):
 
 
 @router.get("/invoice-payment-notifications", response_model=list[CustomerInvoicePaymentNotice])
-def list_invoice_payment_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+def list_invoice_payment_notifications(response: Response, include_read: bool = False, account: models.CustomerAccount = Depends(require_customer),
                                        db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
     invoice, payment, notice = models.Invoice, models.Payment, models.CustomerInvoicePaymentNotification
-    rows = db.execute(
-        invoice_payment_notices_for_customer(
-            account.email, notice.payment_id, invoice.id.label("invoice_id"), invoice.invoice_number,
-            models.User.workshop_name, payment.amount, notice.balance_due, invoice.currency, notice.recorded_at,
-        ).join(models.User, models.User.id == invoice.owner_id)
-        .where(notice.read_at.is_(None))
-        .order_by(notice.recorded_at.desc(), notice.payment_id)
-    )
+    query = invoice_payment_notices_for_customer(
+        account.email, notice.payment_id, invoice.id.label("invoice_id"), invoice.invoice_number,
+        models.User.workshop_name, payment.amount, notice.balance_due, invoice.currency, notice.recorded_at, notice.read_at,
+    ).join(models.User, models.User.id == invoice.owner_id)
+    if not include_read:
+        query = query.where(notice.read_at.is_(None))
+    rows = db.execute(query.order_by(notice.recorded_at.desc(), notice.payment_id))
     return [
         CustomerInvoicePaymentNotice(
             payment_id=row.payment_id, invoice_id=row.invoice_id, invoice_number=row.invoice_number,
             workshop=row.workshop_name or "Akıllı Oto Servis",
-            amount=row.amount, balance_due=row.balance_due, currency=row.currency, recorded_at=row.recorded_at,
+            amount=row.amount, balance_due=row.balance_due, currency=row.currency, recorded_at=row.recorded_at, read_at=row.read_at,
         )
         for row in rows
     ]

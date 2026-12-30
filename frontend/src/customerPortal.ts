@@ -37,21 +37,23 @@ export type CustomerInvoice = {
   due_date: string | null;
 };
 
-export type CustomerEstimateNotice = {
+type CustomerNoticeReadState = { read_at: string | null };
+
+export type CustomerEstimateNotice = CustomerNoticeReadState & {
   estimate_id: string;
   estimate_number: string;
   workshop: string;
   shared_at: string;
 };
 
-export type CustomerInvoiceNotice = {
+export type CustomerInvoiceNotice = CustomerNoticeReadState & {
   invoice_id: string;
   invoice_number: string;
   workshop: string;
   issued_at: string;
 };
 
-export type CustomerInvoicePaymentNotice = {
+export type CustomerInvoicePaymentNotice = CustomerNoticeReadState & {
   payment_id: string;
   invoice_id: string;
   invoice_number: string;
@@ -62,7 +64,7 @@ export type CustomerInvoicePaymentNotice = {
   recorded_at: string;
 };
 
-export type CustomerServiceStatusNotice = {
+export type CustomerServiceStatusNotice = CustomerNoticeReadState & {
   id: string;
   work_order_id: string;
   reference: string;
@@ -71,22 +73,33 @@ export type CustomerServiceStatusNotice = {
   changed_at: string;
 };
 
-export type CustomerDeliveryPlanNotice = {
+export type CustomerDeliveryPlanNotice = CustomerNoticeReadState & {
   id: string;
   work_order_id: string;
   reference: string;
   workshop: string;
-  expected_delivery_on: string;
+  expected_delivery_on: string | null;
   expected_delivery_time: string | null;
   changed_at: string;
 };
 
-export type CustomerPickupNotice = {
+export type CustomerPickupNotice = CustomerNoticeReadState & {
   id: string;
   work_order_id: string;
   reference: string;
   workshop: string;
   ready_at: string;
+};
+
+export type ArchivedCustomerNotice = {
+  id: string;
+  kind: "estimate" | "delivery" | "pickup";
+  work_order_id: string;
+  estimate_id: string | null;
+  reference: string;
+  workshop: string;
+  occurred_at: string;
+  read_at: string;
 };
 
 export type CustomerInvoiceDetails = CustomerInvoice & {
@@ -121,31 +134,33 @@ export const customerApi = {
   logout: () => request<void>("/customer/auth/logout", { method: "POST" }),
   vehicles: (signal?: AbortSignal) => request<CustomerVehicle[]>("/customer/vehicles", { signal }),
   estimateNotifications: (signal?: AbortSignal) =>
-    request<CustomerEstimateNotice[]>("/customer/estimate-notifications", { signal, cache: "no-store" }),
+    request<CustomerEstimateNotice[]>("/customer/estimate-notifications?include_read=true", { signal, cache: "no-store" }),
   readEstimateNotification: (id: string) =>
     request<void>(`/customer/estimate-notifications/${id}/read`, { method: "PATCH" }),
   invoice: (id: string, signal?: AbortSignal) =>
     request<CustomerInvoiceDetails>(`/customer/invoices/${encodeURIComponent(id)}`, { signal, cache: "no-store" }),
   invoiceNotifications: (signal?: AbortSignal) =>
-    request<CustomerInvoiceNotice[]>("/customer/invoice-notifications", { signal, cache: "no-store" }),
+    request<CustomerInvoiceNotice[]>("/customer/invoice-notifications?include_read=true", { signal, cache: "no-store" }),
   readInvoiceNotification: (id: string) =>
     request<void>(`/customer/invoice-notifications/${id}/read`, { method: "PATCH" }),
   invoicePaymentNotifications: (signal?: AbortSignal) =>
-    request<CustomerInvoicePaymentNotice[]>("/customer/invoice-payment-notifications", { signal, cache: "no-store" }),
+    request<CustomerInvoicePaymentNotice[]>("/customer/invoice-payment-notifications?include_read=true", { signal, cache: "no-store" }),
   readInvoicePaymentNotification: (id: string) =>
     request<void>(`/customer/invoice-payment-notifications/${id}/read`, { method: "PATCH" }),
   serviceStatusNotifications: (signal?: AbortSignal) =>
-    request<CustomerServiceStatusNotice[]>("/customer/service-status-notifications", { signal, cache: "no-store" }),
+    request<CustomerServiceStatusNotice[]>("/customer/service-status-notifications?include_read=true", { signal, cache: "no-store" }),
   readServiceStatusNotification: (id: string) =>
     request<void>(`/customer/service-status-notifications/${id}/read`, { method: "PATCH" }),
   deliveryPlanNotifications: (signal?: AbortSignal) =>
-    request<CustomerDeliveryPlanNotice[]>("/customer/delivery-plan-notifications", { signal, cache: "no-store" }),
+    request<CustomerDeliveryPlanNotice[]>("/customer/delivery-plan-notifications?include_read=true", { signal, cache: "no-store" }),
   readDeliveryPlanNotification: (id: string) =>
     request<void>(`/customer/delivery-plan-notifications/${id}/read`, { method: "PATCH" }),
   pickupNotifications: (signal?: AbortSignal) =>
-    request<CustomerPickupNotice[]>("/customer/pickup-notifications", { signal, cache: "no-store" }),
+    request<CustomerPickupNotice[]>("/customer/pickup-notifications?include_read=true", { signal, cache: "no-store" }),
   readPickupNotification: (id: string) =>
     request<void>(`/customer/pickup-notifications/${id}/read`, { method: "PATCH" }),
+  archivedNotifications: (signal?: AbortSignal) =>
+    request<ArchivedCustomerNotice[]>("/customer/archived-notifications", { signal, cache: "no-store" }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

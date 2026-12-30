@@ -21,6 +21,11 @@
 .customer-notice-title { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .82rem; }
 .customer-notice-title svg { flex: none; }
 .customer-notice-payment { display: flex; flex-wrap: wrap; gap: 5px 12px; font-size: .83rem; }
+.customer-notice-filters { display: flex; flex-wrap: wrap; gap: 4px; margin: 9px 0 12px; }
+.customer-notice-filters button { flex: 1; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--muted); font-size: .8rem; }
+.customer-notice-filters button[aria-pressed="true"] { color: inherit; border-color: var(--orange); background: color-mix(in srgb, var(--orange) 10%, transparent); }
+.customer-notice-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.customer-notice-meta .customer-notice-unread { color: var(--orange); font-weight: 700; }
 .customer-footer { margin-top: auto; padding-block: 20px; font-size: .84rem; color: var(--muted); }
 .customer-footer a:hover, .customer-back:hover { text-decoration: underline; }
 .access-choice, .customer-dashboard { width: min(100%, 980px); margin: 0 auto; padding-block: clamp(36px, 8vh, 100px) 44px; }

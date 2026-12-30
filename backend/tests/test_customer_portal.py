@@ -336,6 +336,8 @@ def test_shared_estimate_notifies_only_intake_customer_and_read_survives_link_re
         assert recipient_client.patch(read_path).status_code == 204
         fresh_session.cookies.set(customer_portal.COOKIE_NAME, recipient_client.cookies.get(customer_portal.COOKIE_NAME))
         assert checked(fresh_session.get(list_path)) == []
+        [read_notice] = checked(fresh_session.get(f"{list_path}?include_read=true"))
+        assert read_notice["read_at"] and read_notice["shared_at"] == notice["shared_at"]
         checked(owner.post(send_path))
         assert checked(fresh_session.get(list_path)) == []
 
@@ -344,10 +346,15 @@ def test_shared_estimate_notifies_only_intake_customer_and_read_survives_link_re
         [resent] = checked(fresh_session.get(list_path))
         assert resent["estimate_id"] == notice["estimate_id"]
         assert resent["shared_at"] > notice["shared_at"]
+        [archived] = checked(fresh_session.get("/api/customer/archived-notifications"))
+        assert archived["estimate_id"] == offer["id"]
+        assert archived["kind"] == "estimate" and archived["read_at"] == read_notice["read_at"]
+        assert checked(other.get("/api/customer/archived-notifications")) == []
 
         email_path = f"/api/work-orders/{order['id']}/customer-email"
         checked(owner.patch(email_path, json={"customer_email": other_email, "previous_email": recipient}))
         assert checked(recipient_client.get(list_path)) == []
+        assert checked(recipient_client.get("/api/customer/archived-notifications")) == []
         assert recipient_client.patch(read_path).status_code == 404
         assert checked(other.get(list_path)) == []
         checked(owner.post(send_path))
@@ -493,6 +500,9 @@ def test_invoice_payment_notices_preserve_each_payment_and_verify_current_custom
         assert driver.patch(read_path).status_code == 204
         assert driver.patch(read_path).status_code == 204
         assert checked(driver.get(inbox)) == [partial]
+        history = checked(driver.get(f"{inbox}?include_read=true"))
+        assert history[0]["payment_id"] == final["payment_id"] and history[0]["read_at"]
+        assert history[1] == partial and history[1]["read_at"] is None
         assert checked(driver.get(f"/api/customer/invoices/{invoice['id']}"))["balance_due"] == "0.00"
 
         checked(owner.patch(f"/api/work-orders/{order['id']}/customer-email", json={
@@ -639,12 +649,17 @@ def test_delivery_plan_notice_tracks_the_latest_shared_date_and_time(clients, mo
         assert driver.patch(f"{inbox}/{shared['id']}/read").status_code == 204
         assert driver.patch(f"{inbox}/{shared['id']}/read").status_code == 204
         assert checked(driver.get(inbox)) == []
+        [read_notice] = checked(driver.get(f"{inbox}?include_read=true"))
+        assert read_notice["id"] == shared["id"] and read_notice["read_at"]
         progress = checked(driver.post(tracking, json={}))["service_progress"]
         assert (progress["expected_delivery_on"], progress["expected_delivery_time"]) == (new_date, "15:45:00")
 
         change(expected_delivery_time="16:20")
         [rescheduled] = checked(driver.get(inbox))
         assert rescheduled["id"] != shared["id"] and rescheduled["expected_delivery_time"] == "16:20:00"
+        [archived] = checked(driver.get("/api/customer/archived-notifications"))
+        assert archived["kind"] == "delivery" and archived["work_order_id"] == order["id"]
+        assert archived["read_at"] == read_notice["read_at"] and "expected_delivery_time" not in archived
         change(customer_show_delivery_date=False)
         assert checked(driver.get(inbox)) == []
         assert driver.patch(f"{inbox}/{rescheduled['id']}/read").status_code == 404
@@ -705,11 +720,15 @@ def test_pickup_notification_requires_completed_repair_and_a_settled_invoice(cli
         assert details["service_progress"]["expected_delivery_time"] == "16:20:00"
         assert driver.patch(read).status_code == 204
         assert driver.patch(read).status_code == 204
+        [read_notice] = checked(driver.get(f"{inbox}?include_read=true"))
+        assert read_notice["id"] == ready["id"] and read_notice["read_at"]
         checked(owner.patch(path, json={"status": "completed"}))
         assert checked(driver.get(inbox)) == []
 
         checked(owner.patch(path, json={"status": "repairing"}))
         assert driver.patch(read).status_code == 404
+        [archived] = checked(driver.get("/api/customer/archived-notifications"))
+        assert archived["kind"] == "pickup" and archived["work_order_id"] == order["id"]
         checked(owner.patch(path, json={"status": "completed"}))
         [ready_again] = checked(driver.get(inbox))
         assert ready_again["id"] != ready["id"]
@@ -717,6 +736,7 @@ def test_pickup_notification_requires_completed_repair_and_a_settled_invoice(cli
             "previous_email": "driver@example.com", "customer_email": "other@example.com",
         }))
         assert checked(driver.get(inbox)) == []
+        assert checked(driver.get("/api/customer/archived-notifications")) == []
         [transferred] = checked(other.get(inbox))
         assert transferred["id"] != ready_again["id"]
         checked(owner.post(f"{path}/deliver"))

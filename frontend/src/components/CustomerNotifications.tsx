@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ApiError } from "../api";
-import { customerApi, type CustomerServiceStatusNotice } from "../customerPortal";
+import { customerApi, type ArchivedCustomerNotice, type CustomerServiceStatusNotice } from "../customerPortal";
 import { useI18n } from "../i18n";
 import { formatCurrency, formatDate, formatDateOnly } from "../utils";
 
@@ -12,13 +12,21 @@ type CustomerNotice = {
   number: string;
   workshop: string;
   date: string;
+  read: boolean;
 } & (
   | { kind: "estimate" | "invoice" }
   | { kind: "payment"; invoiceId: string; amount: string; balance: string; currency: string }
   | { kind: "service"; workOrderId: string; status: CustomerServiceStatusNotice["status"] }
-  | { kind: "delivery"; workOrderId: string; deliveryDate: string; deliveryTime: string | null }
+  | { kind: "delivery"; workOrderId: string; deliveryDate: string | null; deliveryTime: string | null }
   | { kind: "pickup"; workOrderId: string }
+  | { kind: "archive"; originalKind: ArchivedCustomerNotice["kind"]; workOrderId: string; estimateId: string | null }
 );
+
+const noticeFilters = {
+  all: "common.all",
+  unread: "customer.noticeUnread",
+  read: "customer.noticeRead",
+} as const;
 
 const noticeTitle = {
   estimate: "customer.newEstimateNotification",
@@ -39,6 +47,7 @@ const noticeActions = {
 } as const;
 
 function noticePath(item: CustomerNotice) {
+  if (item.kind === "archive" && item.estimateId) return `/estimate-approval/${item.estimateId}`;
   if (item.kind === "service" && item.status === "delivered") return `/service-tracking/${item.workOrderId}?view=handover`;
   if ("workOrderId" in item) return `/service-tracking/${item.workOrderId}`;
   if (item.kind === "estimate") return `/estimate-approval/${item.id}`;
@@ -51,60 +60,77 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const details = useRef<HTMLDetailsElement>(null);
   const revision = useRef(0);
   const [items, setItems] = useState<CustomerNotice[]>();
+  const [filter, setFilter] = useState<keyof typeof noticeFilters>("all");
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [openError, setOpenError] = useState("");
   const label = t("customer.notifications");
+  const unreadCount = items?.filter((item) => !item.read).length ?? 0;
+  const visibleItems = items?.filter((item) => filter === "all" || item.read === (filter === "read"));
 
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
       if (document.hidden) return;
       const requested = ++revision.current;
-      const [estimates, invoices, payments, services, deliveries, pickups] = await Promise.allSettled([
+      const results = await Promise.allSettled([
         customerApi.estimateNotifications(controller.signal), customerApi.invoiceNotifications(controller.signal),
         customerApi.invoicePaymentNotifications(controller.signal),
         customerApi.serviceStatusNotifications(controller.signal),
         customerApi.deliveryPlanNotifications(controller.signal),
         customerApi.pickupNotifications(controller.signal),
+        customerApi.archivedNotifications(controller.signal),
       ]);
       if (controller.signal.aborted || requested !== revision.current) return;
-      setLoadError([estimates, invoices, payments, services, deliveries, pickups].some((result) => result.status === "rejected"));
+      const [estimates, invoices, payments, services, deliveries, pickups, archives] = results;
+      setLoadError(results.some((result) => result.status === "rejected"));
       setItems((current) => {
         const estimateItems: CustomerNotice[] = estimates.status === "fulfilled"
           ? estimates.value.map((item) => ({
             kind: "estimate", id: item.estimate_id, number: item.estimate_number, workshop: item.workshop, date: item.shared_at,
+            read: Boolean(item.read_at),
           }))
           : current?.filter((item) => item.kind === "estimate") ?? [];
         const invoiceItems: CustomerNotice[] = invoices.status === "fulfilled"
           ? invoices.value.map((item) => ({
             kind: "invoice", id: item.invoice_id, number: item.invoice_number, workshop: item.workshop, date: item.issued_at,
+            read: Boolean(item.read_at),
           }))
           : current?.filter((item) => item.kind === "invoice") ?? [];
         const paymentItems: CustomerNotice[] = payments.status === "fulfilled"
           ? payments.value.map((item) => ({
             kind: "payment", id: item.payment_id, invoiceId: item.invoice_id, number: item.invoice_number,
             workshop: item.workshop, date: item.recorded_at, amount: item.amount, balance: item.balance_due, currency: item.currency,
+            read: Boolean(item.read_at),
           }))
           : current?.filter((item) => item.kind === "payment") ?? [];
         const serviceItems: CustomerNotice[] = services.status === "fulfilled"
           ? services.value.map((item) => ({
             kind: "service", id: item.id, workOrderId: item.work_order_id, number: item.reference,
             workshop: item.workshop, date: item.changed_at, status: item.status,
+            read: Boolean(item.read_at),
           }))
           : current?.filter((item) => item.kind === "service") ?? [];
         const deliveryItems: CustomerNotice[] = deliveries.status === "fulfilled"
           ? deliveries.value.map((item) => ({
             kind: "delivery", id: item.id, workOrderId: item.work_order_id, number: item.reference, workshop: item.workshop,
             date: item.changed_at, deliveryDate: item.expected_delivery_on, deliveryTime: item.expected_delivery_time,
+            read: Boolean(item.read_at),
           }))
           : current?.filter((item) => item.kind === "delivery") ?? [];
         const pickupItems: CustomerNotice[] = pickups.status === "fulfilled"
           ? pickups.value.map((item) => ({
             kind: "pickup", id: item.id, workOrderId: item.work_order_id, number: item.reference, workshop: item.workshop, date: item.ready_at,
+            read: Boolean(item.read_at),
           }))
           : current?.filter((item) => item.kind === "pickup") ?? [];
-        return [...estimateItems, ...invoiceItems, ...paymentItems, ...serviceItems, ...deliveryItems, ...pickupItems]
+        const archiveItems: CustomerNotice[] = archives.status === "fulfilled"
+          ? archives.value.map((item) => ({
+            kind: "archive", originalKind: item.kind, id: item.id, workOrderId: item.work_order_id, estimateId: item.estimate_id,
+            number: item.reference, workshop: item.workshop, date: item.occurred_at, read: true,
+          }))
+          : current?.filter((item) => item.kind === "archive") ?? [];
+        return [...estimateItems, ...invoiceItems, ...paymentItems, ...serviceItems, ...deliveryItems, ...pickupItems, ...archiveItems]
           .sort((first, second) => Date.parse(second.date) - Date.parse(first.date));
       });
     }
@@ -130,14 +156,23 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   }
 
   async function open(item: CustomerNotice) {
+    const path = noticePath(item);
+    if (item.read || item.kind === "archive") {
+      if (details.current) details.current.open = false;
+      navigate(path, { state: { fromCustomerPortal: true } });
+      return;
+    }
     setBusy(true);
     setOpenError("");
     const action = noticeActions[item.kind];
     try {
       await action.read(item.id);
-      remove(item);
+      revision.current += 1;
+      setItems((current) => current?.map((notice) =>
+        notice.id === item.id && notice.kind === item.kind ? { ...notice, read: true } : notice,
+      ));
       if (details.current) details.current.open = false;
-      navigate(noticePath(item), { state: { fromCustomerPortal: true } });
+      navigate(path, { state: { fromCustomerPortal: true } });
     } catch (problem) {
       if (problem instanceof ApiError && problem.status === 404) {
         remove(item);
@@ -153,19 +188,27 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   return <details ref={details} className="part-ready-notifications customer-notifications">
     <summary className="icon-button" title={label} aria-label={label}>
       <Bell size={18} aria-hidden="true" />
-      {Boolean(items?.length) && <span className="part-ready-count" aria-live="polite">{items?.length}</span>}
+      {unreadCount > 0 && <span className="part-ready-count" aria-live="polite">{unreadCount}</span>}
     </summary>
     <section className="panel part-ready-menu" aria-label={label}>
-      <h3>{label}</h3>
-      {items?.length ? <ul>{items.map((item) => {
+      <h3>{t("customer.notificationHistory")}</h3>
+      <div className="customer-notice-filters" role="group" aria-label={t("customer.notificationFilter")}>
+        {(Object.keys(noticeFilters) as (keyof typeof noticeFilters)[]).map((value) =>
+          <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>
+            {t(noticeFilters[value])}
+          </button>,
+        )}
+      </div>
+      {visibleItems?.length ? <ul>{visibleItems.map((item) => {
         const delivered = item.kind === "service" && item.status === "delivered";
+        const title = delivered ? "tracking.status.delivered" : noticeTitle[item.kind === "archive" ? item.originalKind : item.kind];
         return <li key={`${item.kind}:${item.id}`}>
           <button type="button" className="workshop-notice-button customer-notice-button" disabled={busy} onClick={() => void open(item)}>
-            <span className="customer-notice-title">{t(delivered ? "tracking.status.delivered" : noticeTitle[item.kind])}<ArrowUpRight size={15} aria-hidden="true" /></span>
+            <span className="customer-notice-title">{t(title)}<ArrowUpRight size={15} aria-hidden="true" /></span>
             <strong>{item.number}</strong>
             <span>{item.workshop}</span>
             {item.kind === "service" && <strong>{t(delivered ? "handover.receipt" : `tracking.status.${item.status}`)}</strong>}
-            {item.kind === "delivery" && <strong>
+            {item.kind === "delivery" && item.deliveryDate && <strong>
               <time dateTime={item.deliveryTime ? `${item.deliveryDate}T${item.deliveryTime}` : item.deliveryDate}>
                 {formatDateOnly(item.deliveryDate, language)}{item.deliveryTime && ` · ${item.deliveryTime.slice(0, 5)}`}
               </time>
@@ -174,10 +217,14 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
               <span>{t("customer.paymentRecordedAmount")} <strong>{formatCurrency(item.amount, language, item.currency)}</strong></span>
               <span>{t("customer.invoiceBalance")} <strong>{formatCurrency(item.balance, language, item.currency)}</strong></span>
             </span>}
-            <small><time dateTime={item.date}>{formatDate(item.date, language, "Europe/Istanbul")}</time></small>
+            <small className="customer-notice-meta">
+              <time dateTime={item.date}>{formatDate(item.date, language, "Europe/Istanbul")}</time>
+              <span className={item.read ? undefined : "customer-notice-unread"}>{t(noticeFilters[item.read ? "read" : "unread"])}</span>
+            </small>
           </button>
         </li>;
-      })}</ul> : !loadError && <p>{t(items ? "customer.noNotifications" : "common.loading")}</p>}
+      })}</ul> : !loadError && <p>{t(!items ? "common.loading" : filter === "all" ? "customer.emptyNotificationHistory" :
+        filter === "read" ? "customer.noReadNotices" : "customer.noNotifications")}</p>}
       {loadError && <p className="inline-warning" role="alert">{t("common.connectionError")}</p>}
       {openError && <p className="inline-warning" role="alert">{t(openError)}</p>}
     </section>
