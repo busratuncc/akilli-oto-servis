@@ -780,6 +780,65 @@ def test_pending_extra_revokes_pickup_notice_until_the_work_order_is_ready_again
         assert third["id"] != second["id"]
 
 
+def test_customer_marks_all_notification_types_read_without_changing_other_accounts(clients, monkeypatch):
+    owner, _ = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    email, other_email = "driver@example.com", "other@example.com"
+    vehicle = create_vehicle(owner, "PORTAL-READ-ALL")
+    order = create_order(owner, vehicle, "P0299", customer_email=email)
+    offer_order = create_order(owner, vehicle, "P0299", customer_email=email)
+    other_order = create_order(owner, vehicle, "P0299", customer_email=other_email)
+    path = f"/api/work-orders/{order['id']}"
+    checked(owner.patch(f"/api/work-orders/{other_order['id']}", json={"status": "inspection"}))
+    offer = checked(owner.post(f"/api/work-orders/{offer_order['id']}/estimates", json={
+        "valid_until": str(scheduling.workshop_today() + timedelta(days=5)),
+        "line_items": [{"item_type": "labor", "description": "Bakım", "quantity": 1, "unit_price": 500}],
+    }), 201)
+    checked(owner.post(f"/api/estimates/{offer['id']}/send"))
+    checked(owner.put(f"{path}/customer-progress", json={
+        "expected_delivery_on": str(scheduling.workshop_today() + timedelta(days=1)),
+        "customer_update_note": None, "version": None,
+    }))
+    checked(owner.patch(path, json={"status": "completed"}))
+    invoice = checked(owner.post(f"{path}/invoice", json={"line_items": [
+        {"item_type": "labor", "description": "İşçilik", "quantity": 1, "unit_price": 1000, "tax_rate": 20},
+    ]}), 201)
+    checked(owner.post(f"/api/invoices/{invoice['id']}/payments", json={"amount": 1200, "method": "cash"}), 201)
+    endpoints = {
+        "estimate": ("estimate-notifications", "estimate_id"),
+        "invoice": ("invoice-notifications", "invoice_id"),
+        "payment": ("invoice-payment-notifications", "payment_id"),
+        "service": ("service-status-notifications", "id"),
+        "delivery": ("delivery-plan-notifications", "id"),
+        "pickup": ("pickup-notifications", "id"),
+    }
+    mark_all = "/api/customer/notifications/read-all"
+    assert owner.patch(mark_all).status_code == 401
+    with TestClient(main.app) as driver, TestClient(main.app) as other:
+        assert driver.patch(mark_all).status_code == 401
+        sign_in(driver, codes, email)
+        sign_in(other, codes, other_email)
+        other_inbox = "/api/customer/service-status-notifications"
+        [other_notice] = checked(other.get(other_inbox))
+        before = {}
+        for kind, (endpoint, key) in endpoints.items():
+            [notice] = checked(driver.get(f"/api/customer/{endpoint}"))
+            before[kind] = notice[key]
+        assert checked(driver.patch(mark_all)) == {kind: [notice_id] for kind, notice_id in before.items()}
+        assert checked(driver.patch(mark_all)) == {kind: [] for kind in endpoints}
+        for kind, (endpoint, key) in endpoints.items():
+            assert checked(driver.get(f"/api/customer/{endpoint}")) == []
+            [notice] = checked(driver.get(f"/api/customer/{endpoint}?include_read=true"))
+            assert notice[key] == before[kind] and notice["read_at"]
+        assert checked(other.get(other_inbox)) == [other_notice]
+
+        checked(owner.post(f"{path}/deliver"))
+        assert checked(driver.get("/api/customer/archived-notifications"))[0]["kind"] == "pickup"
+        [new_notice] = checked(driver.get(other_inbox))
+        assert new_notice["status"] == "delivered" and new_notice["read_at"] is None
+
+
 def test_cancelled_invoice_returns_zero_balance_and_a_cancelled_pdf(clients, monkeypatch):
     owner, _ = clients
     codes = {}

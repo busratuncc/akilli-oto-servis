@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 COOKIE_NAME = "autoservis_customer_portal_session"
 LEGACY_COOKIE_NAME = "autoservis_customer_session"
 LinkKind = Literal["tracking", "estimate"]
+NoticeKind = Literal["estimate", "invoice", "payment", "service", "delivery", "pickup"]
 
 
 class CustomerCodeRequest(BaseModel):
@@ -511,6 +512,14 @@ def invoices_for_customer(email: str, *columns):
         .where(models.WorkOrder.customer_email == email, models.Invoice.owner_id == models.Vehicle.owner_id))
 
 
+def invoice_notices_for_customer(email: str, *columns):
+    notice, invoice = models.CustomerInvoiceNotification, models.Invoice
+    return (
+        invoices_for_customer(email, *columns).join(notice, notice.invoice_id == invoice.id)
+        .where(notice.recipient_email == email)
+    )
+
+
 def customer_invoices(email: str):
     return invoices_for_customer(email, models.Invoice, models.WorkOrder.vehicle_id).options(selectinload(models.Invoice.payments))
 
@@ -557,11 +566,9 @@ def list_invoice_notifications(response: Response, include_read: bool = False, a
                                db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
     notice, invoice = models.CustomerInvoiceNotification, models.Invoice
-    query = (
-        invoices_for_customer(account.email, invoice.id, invoice.invoice_number, invoice.issued_at, models.User.workshop_name, notice.read_at)
-        .join(notice, notice.invoice_id == invoice.id).join(models.User, models.User.id == invoice.owner_id)
-        .where(notice.recipient_email == account.email)
-    )
+    query = invoice_notices_for_customer(
+        account.email, invoice.id, invoice.invoice_number, invoice.issued_at, models.User.workshop_name, notice.read_at,
+    ).join(models.User, models.User.id == invoice.owner_id)
     if not include_read:
         query = query.where(notice.read_at.is_(None))
     rows = db.execute(query.order_by(invoice.issued_at.desc(), invoice.id))
@@ -629,6 +636,37 @@ def read_invoice_payment_notification(payment_id: uuid.UUID, account: models.Cus
     if record.read_at is None:
         record.read_at = datetime.now(timezone.utc)
         db.commit()
+
+
+@router.patch("/notifications/read-all", response_model=dict[NoticeKind, list[uuid.UUID]])
+def read_all_notifications(response: Response, account: models.CustomerAccount = Depends(require_customer),
+                           db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    email = account.email
+    read_at = datetime.now(timezone.utc)
+    estimate, invoice, payment = (
+        models.CustomerEstimateNotification, models.CustomerInvoiceNotification, models.CustomerInvoicePaymentNotification,
+    )
+    service, delivery, pickup = (
+        models.CustomerServiceStatusNotification, models.CustomerDeliveryPlanNotification, models.CustomerPickupNotification,
+    )
+    scopes = (
+        ("estimate", estimate, estimate.estimate_id, customer_estimate_notices(email).with_only_columns(estimate.estimate_id)),
+        ("invoice", invoice, invoice.invoice_id, invoice_notices_for_customer(email, invoice.invoice_id)),
+        ("payment", payment, payment.payment_id, invoice_payment_notices_for_customer(email, payment.payment_id)),
+        ("service", service, service.id, service_status_notices_for_customer(email, service.id)),
+        ("delivery", delivery, delivery.id, delivery_plan_notices_for_customer(email, delivery.id)),
+        ("pickup", pickup, pickup.id, pickup_notices_for_customer(email, pickup.id)),
+    )
+    changed: dict[NoticeKind, list[uuid.UUID]] = {}
+    for kind, notice, key, scope in scopes:
+        changed[kind] = list(db.scalars(
+            update(notice).where(
+                notice.recipient_email == email, notice.read_at.is_(None), key.in_(scope),
+            ).values(read_at=read_at).returning(key)
+        ))
+    db.commit()
+    return changed
 
 
 @router.get("/vehicles", response_model=list[CustomerVehicle])
