@@ -1,4 +1,4 @@
-import { ArrowUpRight, Bell, CheckCheck, Mail } from "lucide-react";
+import { ArrowUpRight, Bell, CheckCheck, Mail, MailOpen } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -62,7 +62,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const revision = useRef(0);
   const [items, setItems] = useState<CustomerNotice[]>();
   const [filter, setFilter] = useState<keyof typeof noticeFilters>("all");
-  const [pending, setPending] = useState<"open" | "read-all" | "unread">();
+  const [pending, setPending] = useState<"single" | "read-all">();
   const [refreshAfterChange, setRefreshAfterChange] = useState(0);
   const [loadError, setLoadError] = useState(false);
   const [openError, setOpenError] = useState("");
@@ -175,58 +175,41 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     }
   }
 
-  async function markUnread(item: CustomerNotice) {
-    setPending("unread");
+  async function markNotice(item: CustomerNotice, read: boolean) {
+    setPending("single");
     setOpenError("");
+    const action = noticeActions[item.kind];
     try {
-      await customerApi.unreadNotification(item.kind, item.id);
+      if (read) {
+        await action.read(item.id);
+      } else {
+        await customerApi.unreadNotification(item.kind, item.id);
+      }
       revision.current += 1;
       setItems((current) => current?.map((notice) =>
-        notice.id === item.id && notice.kind === item.kind ? { ...notice, read: false } : notice,
+        notice.id === item.id && notice.kind === item.kind ? { ...notice, read } : notice,
       ));
       setRefreshAfterChange((value) => value + 1);
+      return true;
     } catch (problem) {
       if (problem instanceof ApiError && problem.status === 404) {
         remove(item);
         setRefreshAfterChange((value) => value + 1);
-        setOpenError("customer.noticeUnavailable");
+        setOpenError(read ? action.unavailable : "customer.noticeUnavailable");
       } else {
         setOpenError(problem instanceof ApiError && problem.status === 401
-          ? "customer.sessionExpired" : "customer.noticeMarkUnreadFailed");
+          ? "customer.sessionExpired" : read ? "customer.noticeMarkReadFailed" : "customer.noticeMarkUnreadFailed");
       }
+      return false;
     } finally {
       setPending(undefined);
     }
   }
 
   async function open(item: CustomerNotice) {
-    const path = noticePath(item);
-    if (item.read) {
-      if (details.current) details.current.open = false;
-      navigate(path, { state: { fromCustomerPortal: true } });
-      return;
-    }
-    setPending("open");
-    setOpenError("");
-    const action = noticeActions[item.kind];
-    try {
-      await action.read(item.id);
-      revision.current += 1;
-      setItems((current) => current?.map((notice) =>
-        notice.id === item.id && notice.kind === item.kind ? { ...notice, read: true } : notice,
-      ));
-      if (details.current) details.current.open = false;
-      navigate(path, { state: { fromCustomerPortal: true } });
-    } catch (problem) {
-      if (problem instanceof ApiError && problem.status === 404) {
-        remove(item);
-        setOpenError(action.unavailable);
-      } else {
-        setOpenError(problem instanceof ApiError && problem.status === 401 ? "customer.sessionExpired" : "common.connectionError");
-      }
-    } finally {
-      setPending(undefined);
-    }
+    if (!item.read && !(await markNotice(item, true))) return;
+    if (details.current) details.current.open = false;
+    navigate(noticePath(item), { state: { fromCustomerPortal: true } });
   }
 
   return <details ref={details} className="part-ready-notifications customer-notifications">
@@ -271,11 +254,11 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
               <span className={item.read ? undefined : "customer-notice-unread"}>{t(noticeFilters[item.read ? "read" : "unread"])}</span>
             </small>
           </button>
-          {item.read && <button type="button" className="ghost-button customer-notice-action" disabled={Boolean(pending)}
-            onClick={() => void markUnread(item)}>
-            <Mail size={15} aria-hidden="true" />
-            {t("customer.noticeMarkUnread")}
-          </button>}
+          <button type="button" className="ghost-button customer-notice-action" disabled={Boolean(pending)}
+            onClick={() => void markNotice(item, !item.read)}>
+            {item.read ? <Mail size={15} aria-hidden="true" /> : <MailOpen size={15} aria-hidden="true" />}
+            {t(item.read ? "customer.noticeMarkUnread" : "customer.noticeMarkRead")}
+          </button>
         </li>;
       })}</ul> : !loadError && <p>{t(!items ? "common.loading" : filter === "all" ? "customer.emptyNotificationHistory" :
         filter === "read" ? "customer.noReadNotices" : "customer.noNotifications")}</p>}
