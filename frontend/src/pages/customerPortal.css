@@ -26,6 +26,8 @@
 .customer-notifications li .customer-notice-action { margin-inline-start: 7px; }
 .customer-notice-filters button { flex: 1; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--muted); font-size: .8rem; }
 .customer-notice-filters button[aria-pressed="true"] { color: inherit; border-color: var(--orange); background: color-mix(in srgb, var(--orange) 10%, transparent); }
+.customer-notice-type { display: grid; gap: 5px; margin-bottom: 12px; color: var(--muted); font-size: .8rem; }
+.customer-notice-type select { min-height: 36px; padding: 6px 8px; }
 .customer-notice-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 .customer-notice-meta .customer-notice-unread { color: var(--orange); font-weight: 700; }
 .customer-footer { margin-top: auto; padding-block: 20px; font-size: .84rem; color: var(--muted); }

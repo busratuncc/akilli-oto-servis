@@ -1,5 +1,5 @@
 import { ArrowUpRight, Bell, CheckCheck, Mail, MailOpen } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ApiError } from "../api";
@@ -37,6 +37,16 @@ const noticeTitle = {
   pickup: "customer.pickupNotification",
 } as const;
 
+const noticeTypeFilters = {
+  all: "customer.allNoticeTypes",
+  estimate: "customer.noticeTypeEstimate",
+  invoice: "customer.noticeTypeInvoice",
+  payment: "customer.noticeTypePayment",
+  service: "customer.noticeTypeService",
+  delivery: "customer.noticeTypeDelivery",
+  pickup: "customer.noticeTypePickup",
+} as const satisfies Record<keyof typeof noticeTitle | "all", string>;
+
 const noticeActions = {
   estimate: { read: customerApi.readEstimateNotification, unavailable: "customer.estimateNotificationUnavailable" },
   invoice: { read: customerApi.readInvoiceNotification, unavailable: "customer.invoiceUnavailable" },
@@ -46,6 +56,10 @@ const noticeActions = {
   pickup: { read: customerApi.readPickupNotification, unavailable: "customer.pickupUnavailable" },
   archive: { read: customerApi.readArchivedNotification, unavailable: "customer.noticeUnavailable" },
 } as const;
+
+function noticeType(item: CustomerNotice) {
+  return item.kind === "archive" ? item.originalKind : item.kind;
+}
 
 function noticePath(item: CustomerNotice) {
   if (item.kind === "archive" && item.estimateId) return `/estimate-approval/${item.estimateId}`;
@@ -60,15 +74,23 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const navigate = useNavigate();
   const details = useRef<HTMLDetailsElement>(null);
   const revision = useRef(0);
+  const typeFilterId = useId();
   const [items, setItems] = useState<CustomerNotice[]>();
   const [filter, setFilter] = useState<keyof typeof noticeFilters>("all");
+  const [typeFilter, setTypeFilter] = useState<keyof typeof noticeTypeFilters>("all");
   const [pending, setPending] = useState<"single" | "read-all">();
   const [refreshAfterChange, setRefreshAfterChange] = useState(0);
   const [loadError, setLoadError] = useState(false);
   const [openError, setOpenError] = useState("");
   const label = t("customer.notifications");
   const unreadCount = items?.filter((item) => !item.read).length ?? 0;
-  const visibleItems = items?.filter((item) => filter === "all" || item.read === (filter === "read"));
+  const visibleItems = items?.filter((item) =>
+    (filter === "all" || item.read === (filter === "read")) &&
+    (typeFilter === "all" || noticeType(item) === typeFilter),
+  );
+  const emptyMessage = typeFilter !== "all" ? "customer.noMatchingNotices" :
+    filter === "all" ? "customer.emptyNotificationHistory" :
+    filter === "read" ? "customer.noReadNotices" : "customer.noNotifications";
 
   useEffect(() => {
     const controller = new AbortController();
@@ -231,9 +253,18 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
           </button>,
         )}
       </div>
+      <div className="customer-notice-type">
+        <label htmlFor={typeFilterId}>{t("customer.notificationTypeFilter")}</label>
+        <select id={typeFilterId} value={typeFilter}
+          onChange={(event) => setTypeFilter(event.target.value as keyof typeof noticeTypeFilters)}>
+          {Object.entries(noticeTypeFilters).map(([type, title]) =>
+            <option key={type} value={type}>{t(title)}</option>,
+          )}
+        </select>
+      </div>
       {visibleItems?.length ? <ul>{visibleItems.map((item) => {
         const delivered = item.kind === "service" && item.status === "delivered";
-        const title = delivered ? "tracking.status.delivered" : noticeTitle[item.kind === "archive" ? item.originalKind : item.kind];
+        const title = delivered ? "tracking.status.delivered" : noticeTitle[noticeType(item)];
         return <li key={`${item.kind}:${item.id}`}>
           <button type="button" className="workshop-notice-button customer-notice-button" disabled={Boolean(pending)} onClick={() => void open(item)}>
             <span className="customer-notice-title">{t(title)}<ArrowUpRight size={15} aria-hidden="true" /></span>
@@ -260,8 +291,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
             {t(item.read ? "customer.noticeMarkUnread" : "customer.noticeMarkRead")}
           </button>
         </li>;
-      })}</ul> : !loadError && <p>{t(!items ? "common.loading" : filter === "all" ? "customer.emptyNotificationHistory" :
-        filter === "read" ? "customer.noReadNotices" : "customer.noNotifications")}</p>}
+      })}</ul> : !loadError && <p role="status">{t(items ? emptyMessage : "common.loading")}</p>}
       {loadError && <p className="inline-warning" role="alert">{t("common.connectionError")}</p>}
       {openError && <p className="inline-warning" role="alert">{t(openError)}</p>}
     </section>
