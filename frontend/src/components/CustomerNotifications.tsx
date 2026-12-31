@@ -95,6 +95,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const searchTerm = search.trim().toUpperCase();
   const { start, end } = dateRange;
   const hasDateFilter = Boolean(start || end);
+  const hasFilters = Boolean(search || hasDateFilter || typeFilter !== "all" || filter !== "all");
   const invalidDateRange = Boolean(start && end && start > end);
   const visibleItems = invalidDateRange ? [] : items?.filter((item) => {
     if (filter !== "all" && item.read !== (filter === "read")) return false;
@@ -244,6 +245,13 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     }
   }
 
+  function clearFilters() {
+    setSearch("");
+    setDateRange(emptyDateRange);
+    setTypeFilter("all");
+    setFilter("all");
+  }
+
   async function open(item: CustomerNotice) {
     if (!item.read && !(await markNotice(item, true))) return;
     if (details.current) details.current.open = false;
@@ -297,11 +305,17 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
               onChange={(event) => setDateRange({ start, end: event.target.value })} />
           </label>
         </div>
+      </fieldset>
+      <div className="customer-notice-filter-actions">
         {hasDateFilter && <button type="button" className="ghost-button customer-notice-action"
           onClick={() => setDateRange(emptyDateRange)}>
           {t("customer.clearNoticeDates")}
         </button>}
-      </fieldset>
+        <button type="button" className="ghost-button customer-notice-action" disabled={!hasFilters}
+          onClick={clearFilters}>
+          {t("customer.clearNoticeFilters")}
+        </button>
+      </div>
       {invalidDateRange && <p id={dateRangeErrorId} className="inline-warning" role="alert">
         {t("customer.invalidNoticeDates")}
       </p>}
