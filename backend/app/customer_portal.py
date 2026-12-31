@@ -55,6 +55,11 @@ class SavedNoticeFilter(SaveNoticeFilter):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    is_default: bool
+
+
+class NoticeFilterDefault(BaseModel):
+    is_default: bool
 
 
 class CustomerCodeRequest(BaseModel):
@@ -775,6 +780,23 @@ def update_notice_filter(filter_id: uuid.UUID, payload: SaveNoticeFilter, respon
     if saved is None:
         raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
     return write_notice_filter(db, saved, payload)
+
+
+@router.put("/notifications/saved-filters/{filter_id}/default", status_code=204)
+def set_default_notice_filter(filter_id: uuid.UUID, payload: NoticeFilterDefault,
+                              account: models.CustomerAccount = Depends(require_customer), db: Session = Depends(get_db)):
+    account_id = account.id
+    # Serialize default changes for this account, even when they target different filters.
+    db.scalar(select(models.CustomerAccount.id).where(models.CustomerAccount.id == account_id).with_for_update())
+    preset = models.CustomerNoticeSavedFilter
+    scope = preset.account_id == account_id
+    chosen = db.scalar(select(preset).where(scope, preset.id == filter_id).with_for_update())
+    if chosen is None:
+        raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
+    if payload.is_default and not chosen.is_default:
+        db.execute(update(preset).where(scope, preset.is_default.is_(True)).values(is_default=False))
+    chosen.is_default = payload.is_default
+    db.commit()
 
 
 def write_notice_filter(db: Session, saved: models.CustomerNoticeSavedFilter, payload: SaveNoticeFilter):

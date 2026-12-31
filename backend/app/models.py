@@ -1093,6 +1093,8 @@ class CustomerNoticeSavedFilter(Base):
     __tablename__ = "customer_notice_saved_filters"
     __table_args__ = (
         UniqueConstraint("account_id", "name_key", name="uq_customer_notice_filter_name"),
+        Index("uq_customer_notice_default_filter", "account_id", unique=True,
+              postgresql_where=text("is_default"), sqlite_where=text("is_default")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -1102,6 +1104,7 @@ class CustomerNoticeSavedFilter(Base):
     name: Mapped[str] = mapped_column(String(80))
     name_key: Mapped[str] = mapped_column(String(240))
     filters: Mapped[dict] = mapped_column(JSON)
+    is_default: Mapped[bool] = mapped_column(Boolean, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

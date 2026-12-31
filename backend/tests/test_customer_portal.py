@@ -44,7 +44,10 @@ def test_customer_notification_filters_persist_and_are_private(clients, monkeypa
         response = customer.post(path, json=payload)
         assert response.headers["cache-control"] == "private, no-store"
         saved = checked(response, 201)
-        assert saved == {"id": saved["id"], "name": "Okunmamış faturalar", "filters": {**filters, "search": "FTR-123"}}
+        assert saved == {
+            "id": saved["id"], "name": "Okunmamış faturalar", "filters": {**filters, "search": "FTR-123"},
+            "is_default": False,
+        }
         assert customer.post(path, json={**payload, "name": "okunmamış faturalar"}).status_code == 409
         assert customer.post(path, json={**payload, "name": "OKUNMAMIŞ FATURALAR"}).status_code == 409
         fresh.cookies.set(customer_portal.COOKIE_NAME, customer.cookies.get(customer_portal.COOKIE_NAME))
@@ -75,10 +78,33 @@ def test_customer_notification_filters_persist_and_are_private(clients, monkeypa
         assert updated == {
             "id": saved["id"], "name": "Servis geçmişi",
             "filters": {**updated_payload["filters"], "search": "SE-123"},
+            "is_default": False,
         }
         assert checked(customer.put(endpoint, json=updated_payload)) == updated
         assert {item["id"]: item for item in checked(fresh.get(path))} == {conflicting["id"]: conflicting, updated["id"]: updated}
         assert checked(other.get(path)) == [other_saved]
+
+        def defaults(client):
+            return [item["id"] for item in checked(client.get(path)) if item["is_default"]]
+
+        default_endpoint = endpoint + "/default"
+        select_default = {"is_default": True}
+        assert owner.put(default_endpoint, json=select_default).status_code == 401
+        assert other.put(default_endpoint, json=select_default).status_code == 404
+        assert defaults(fresh) == []
+        assert customer.put(default_endpoint, json=select_default).status_code == 204
+        assert customer.put(default_endpoint, json=select_default).status_code == 204
+        assert defaults(fresh) == [saved["id"]]
+        assert defaults(other) == []
+
+        assert checked(customer.put(endpoint, json=updated_payload))["is_default"] is True
+        conflict_default = f"{path}/{conflicting['id']}/default"
+        assert customer.put(conflict_default, json=select_default).status_code == 204
+        assert defaults(fresh) == [conflicting["id"]]
+        assert customer.put(default_endpoint, json={"is_default": False}).status_code == 204
+        assert defaults(fresh) == [conflicting["id"]]
+        assert customer.put(conflict_default, json={"is_default": False}).status_code == 204
+        assert defaults(fresh) == []
 
 
 def test_customer_session_and_saved_links_are_separate_from_workshop_access(clients, monkeypatch):

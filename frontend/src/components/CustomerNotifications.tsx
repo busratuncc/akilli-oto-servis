@@ -1,5 +1,5 @@
 import { ArrowUpRight, Bell, CheckCheck, Mail, MailOpen } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ApiError } from "../api";
@@ -78,11 +78,13 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const { language, t } = useI18n();
   const navigate = useNavigate();
   const details = useRef<HTMLDetailsElement>(null);
+  const filtersTouched = useRef(false);
   const revision = useRef(0);
   const searchId = useId();
   const typeFilterId = useId();
   const dateRangeErrorId = useId();
   const [items, setItems] = useState<CustomerNotice[]>();
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<keyof typeof noticeFilters>("all");
   const [typeFilter, setTypeFilter] = useState<keyof typeof noticeTypeFilters>("all");
@@ -253,12 +255,16 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     setFilter("all");
   }
 
-  function applyFilters(filters: CustomerNoticeFilters) {
+  const applyFilters = useCallback((filters: CustomerNoticeFilters) => {
     setSearch(filters.search);
     setDateRange({ start: filters.start ?? "", end: filters.end ?? "" });
     setTypeFilter(filters.notice_type);
     setFilter(filters.read_status);
-  }
+  }, []);
+
+  const applyDefaultFilters = useCallback((filters: CustomerNoticeFilters) => {
+    if (!filtersTouched.current) applyFilters(filters);
+  }, [applyFilters]);
 
   async function open(item: CustomerNotice) {
     if (!item.read && !(await markNotice(item, true))) return;
@@ -266,7 +272,11 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     navigate(noticePath(item), { state: { fromCustomerPortal: true } });
   }
 
-  return <details ref={details} className="part-ready-notifications customer-notifications">
+  return <details ref={details} className="part-ready-notifications customer-notifications" onToggle={(event) => {
+    if (event.target !== event.currentTarget) return;
+    if (!event.currentTarget.open) filtersTouched.current = false;
+    setHistoryOpen(event.currentTarget.open);
+  }}>
     <summary className="icon-button" title={label} aria-label={label}>
       <Bell size={18} aria-hidden="true" />
       {unreadCount > 0 && <span className="part-ready-count" aria-live="polite">{unreadCount}</span>}
@@ -280,7 +290,8 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       </button>
       <div className="customer-notice-filters" role="group" aria-label={t("customer.notificationFilter")}>
         {(Object.keys(noticeFilters) as (keyof typeof noticeFilters)[]).map((value) =>
-          <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>
+          <button key={value} type="button" aria-pressed={filter === value}
+            onClick={() => { filtersTouched.current = true; setFilter(value); }}>
             {t(noticeFilters[value])}
           </button>,
         )}
@@ -288,12 +299,15 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       <div className="customer-notice-field">
         <label htmlFor={searchId}>{t("customer.noticeSearch")}</label>
         <input id={searchId} type="search" value={search} maxLength={120} autoComplete="off" spellCheck={false}
-          onChange={(event) => setSearch(event.target.value)} />
+          onChange={(event) => { filtersTouched.current = true; setSearch(event.target.value); }} />
       </div>
       <div className="customer-notice-field">
         <label htmlFor={typeFilterId}>{t("customer.notificationTypeFilter")}</label>
         <select id={typeFilterId} value={typeFilter}
-          onChange={(event) => setTypeFilter(event.target.value as keyof typeof noticeTypeFilters)}>
+          onChange={(event) => {
+            filtersTouched.current = true;
+            setTypeFilter(event.target.value as keyof typeof noticeTypeFilters);
+          }}>
           {Object.entries(noticeTypeFilters).map(([type, title]) =>
             <option key={type} value={type}>{t(title)}</option>,
           )}
@@ -305,22 +319,22 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
           <label>
             {t("vehicleHistory.startDate")}
             <input type="date" value={start} aria-invalid={invalidDateRange || undefined}
-              onChange={(event) => setDateRange({ start: event.target.value, end })} />
+              onChange={(event) => { filtersTouched.current = true; setDateRange({ start: event.target.value, end }); }} />
           </label>
           <label>
             {t("vehicleHistory.endDate")}
             <input type="date" value={end} aria-invalid={invalidDateRange || undefined}
-              onChange={(event) => setDateRange({ start, end: event.target.value })} />
+              onChange={(event) => { filtersTouched.current = true; setDateRange({ start, end: event.target.value }); }} />
           </label>
         </div>
       </fieldset>
       <div className="customer-notice-filter-actions">
         {hasDateFilter && <button type="button" className="ghost-button customer-notice-action"
-          onClick={() => setDateRange(emptyDateRange)}>
+          onClick={() => { filtersTouched.current = true; setDateRange(emptyDateRange); }}>
           {t("customer.clearNoticeDates")}
         </button>}
         <button type="button" className="ghost-button customer-notice-action" disabled={!hasFilters}
-          onClick={clearFilters}>
+          onClick={() => { filtersTouched.current = true; clearFilters(); }}>
           {t("customer.clearNoticeFilters")}
         </button>
       </div>
@@ -328,9 +342,11 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
         {t("customer.invalidNoticeDates")}
       </p>}
       <CustomerNoticeSavedFilters
+        historyOpen={historyOpen}
         filters={{ search, notice_type: typeFilter, read_status: filter, start: start || null, end: end || null }}
         canSave={!invalidDateRange && Boolean(searchTerm || hasDateFilter || typeFilter !== "all" || filter !== "all")}
-        onApply={applyFilters}
+        onApply={(saved) => { filtersTouched.current = true; applyFilters(saved); }}
+        onApplyDefault={applyDefaultFilters}
       />
       {visibleItems?.length ? <ul>{visibleItems.map((item) => {
         const delivered = item.kind === "service" && item.status === "delivered";

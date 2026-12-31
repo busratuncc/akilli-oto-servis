@@ -41,7 +41,9 @@
 .customer-notice-presets[open] summary::after { content: "−"; }
 .customer-notice-preset-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .customer-notice-preset-row { display: flex; min-width: 0; max-width: 100%; gap: 3px; }
-.customer-notice-preset-row button:last-child { flex: none; }
+.customer-notice-preset-row button:first-child { min-width: 0; }
+.customer-notice-preset-row button:not(:first-child) { flex: none; }
+.customer-notice-preset-row button[aria-pressed="true"] { color: var(--orange); border-color: var(--orange); }
 .customer-notice-presets form { margin-top: 8px; }
 .customer-notice-presets p { margin: 6px 0 0; font-size: .8rem; overflow-wrap: anywhere; }
 .customer-notice-presets .customer-notice-edit-help { margin-bottom: 8px; }

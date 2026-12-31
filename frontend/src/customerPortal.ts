@@ -51,6 +51,7 @@ export type CustomerNoticeSavedFilter = {
   id: string;
   name: string;
   filters: CustomerNoticeFilters;
+  is_default: boolean;
 };
 
 export type CustomerEstimateNotice = CustomerNoticeReadState & {
@@ -188,6 +189,9 @@ export const customerApi = {
   updateNoticeFilter: (id: string, name: string, filters: CustomerNoticeFilters) =>
     request<CustomerNoticeSavedFilter>(`/customer/notifications/saved-filters/${id}`,
       { ...postJson({ name, filters }), method: "PUT" }),
+  setDefaultNoticeFilter: (id: string, isDefault: boolean) =>
+    request<void>(`/customer/notifications/saved-filters/${id}/default`,
+      { ...postJson({ is_default: isDefault }), method: "PUT" }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),
