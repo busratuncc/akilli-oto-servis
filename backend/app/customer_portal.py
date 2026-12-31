@@ -761,16 +761,36 @@ def list_notice_filters(response: Response, account: models.CustomerAccount = De
 def save_notice_filter(payload: SaveNoticeFilter, response: Response, account: models.CustomerAccount = Depends(require_customer),
                        db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
-    preset = models.CustomerNoticeSavedFilter
-    account_id = account.id
-    name_key = normalize("NFC", payload.name).casefold().replace("ı", "i").replace("i\u0307", "i")
-    saved = preset(account_id=account_id, name=payload.name, name_key=name_key, filters=payload.filters.model_dump(mode="json"))
+    saved = models.CustomerNoticeSavedFilter(account_id=account.id)
     db.add(saved)
+    return write_notice_filter(db, saved, payload)
+
+
+@router.put("/notifications/saved-filters/{filter_id}", response_model=SavedNoticeFilter)
+def update_notice_filter(filter_id: uuid.UUID, payload: SaveNoticeFilter, response: Response,
+                         account: models.CustomerAccount = Depends(require_customer), db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    preset = models.CustomerNoticeSavedFilter
+    saved = db.scalar(select(preset).where(preset.id == filter_id, preset.account_id == account.id).with_for_update())
+    if saved is None:
+        raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
+    return write_notice_filter(db, saved, payload)
+
+
+def write_notice_filter(db: Session, saved: models.CustomerNoticeSavedFilter, payload: SaveNoticeFilter):
+    preset = models.CustomerNoticeSavedFilter
+    account_id, filter_id = saved.account_id, saved.id
+    name_key = normalize("NFC", payload.name).casefold().replace("ı", "i").replace("i\u0307", "i")
+    saved.name = payload.name
+    saved.name_key = name_key
+    saved.filters = payload.filters.model_dump(mode="json")
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        if db.scalar(select(preset.id).where(preset.account_id == account_id, preset.name_key == name_key)) is not None:
+        if db.scalar(select(preset.id).where(
+            preset.account_id == account_id, preset.name_key == name_key, preset.id != filter_id,
+        )) is not None:
             raise HTTPException(status_code=409, detail="Bu adla kayıtlı bir filtre var") from exc
         raise
     return saved

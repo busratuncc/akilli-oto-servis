@@ -185,6 +185,9 @@ export const customerApi = {
     request<CustomerNoticeSavedFilter[]>("/customer/notifications/saved-filters", { signal, cache: "no-store" }),
   saveNoticeFilter: (name: string, filters: CustomerNoticeFilters) =>
     request<CustomerNoticeSavedFilter>("/customer/notifications/saved-filters", postJson({ name, filters })),
+  updateNoticeFilter: (id: string, name: string, filters: CustomerNoticeFilters) =>
+    request<CustomerNoticeSavedFilter>(`/customer/notifications/saved-filters/${id}`,
+      { ...postJson({ name, filters }), method: "PUT" }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

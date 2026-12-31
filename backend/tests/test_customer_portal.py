@@ -57,6 +57,29 @@ def test_customer_notification_filters_persist_and_are_private(clients, monkeypa
         assert checked(other.get(path)) == [other_saved]
         assert checked(fresh.get(path)) == [saved]
 
+        endpoint = f"{path}/{saved['id']}"
+        updated_payload = {"name": "  Yeni servis kayıtları  ", "filters": {
+            "search": " SE-123 ", "notice_type": "service", "read_status": "read", "start": None, "end": "2026-12-31",
+        }}
+        assert owner.put(endpoint, json=updated_payload).status_code == 401
+        assert other.put(endpoint, json=updated_payload).status_code == 404
+        assert customer.put(endpoint, json={**updated_payload, "filters": {}}).status_code == 422
+        conflicting = checked(customer.post(path, json={"name": updated_payload["name"], "filters": {"notice_type": "payment"}}), 201)
+        assert customer.put(endpoint, json=updated_payload).status_code == 409
+        assert {item["id"]: item for item in checked(fresh.get(path))} == {conflicting["id"]: conflicting, saved["id"]: saved}
+
+        updated_payload["name"] = "  Servis geçmişi  "
+        response = customer.put(endpoint, json=updated_payload)
+        assert response.headers["cache-control"] == "private, no-store"
+        updated = checked(response)
+        assert updated == {
+            "id": saved["id"], "name": "Servis geçmişi",
+            "filters": {**updated_payload["filters"], "search": "SE-123"},
+        }
+        assert checked(customer.put(endpoint, json=updated_payload)) == updated
+        assert {item["id"]: item for item in checked(fresh.get(path))} == {conflicting["id"]: conflicting, updated["id"]: updated}
+        assert checked(other.get(path)) == [other_saved]
+
 
 def test_customer_session_and_saved_links_are_separate_from_workshop_access(clients, monkeypatch):
     owner, other_workshop = clients
