@@ -3,9 +3,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ApiError } from "../api";
-import { customerApi, type ArchivedCustomerNotice, type CustomerServiceStatusNotice } from "../customerPortal";
+import { customerApi, type ArchivedCustomerNotice, type CustomerNoticeFilters, type CustomerServiceStatusNotice } from "../customerPortal";
 import { useI18n } from "../i18n";
 import { formatCurrency, formatDate, formatDateOnly } from "../utils";
+import { CustomerNoticeSavedFilters } from "./CustomerNoticeSavedFilters";
 
 type CustomerNotice = {
   id: string;
@@ -252,6 +253,13 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     setFilter("all");
   }
 
+  function applyFilters(filters: CustomerNoticeFilters) {
+    setSearch(filters.search);
+    setDateRange({ start: filters.start ?? "", end: filters.end ?? "" });
+    setTypeFilter(filters.notice_type);
+    setFilter(filters.read_status);
+  }
+
   async function open(item: CustomerNotice) {
     if (!item.read && !(await markNotice(item, true))) return;
     if (details.current) details.current.open = false;
@@ -279,7 +287,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       </div>
       <div className="customer-notice-field">
         <label htmlFor={searchId}>{t("customer.noticeSearch")}</label>
-        <input id={searchId} type="search" value={search} autoComplete="off" spellCheck={false}
+        <input id={searchId} type="search" value={search} maxLength={120} autoComplete="off" spellCheck={false}
           onChange={(event) => setSearch(event.target.value)} />
       </div>
       <div className="customer-notice-field">
@@ -319,6 +327,11 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       {invalidDateRange && <p id={dateRangeErrorId} className="inline-warning" role="alert">
         {t("customer.invalidNoticeDates")}
       </p>}
+      <CustomerNoticeSavedFilters
+        filters={{ search, notice_type: typeFilter, read_status: filter, start: start || null, end: end || null }}
+        canSave={!invalidDateRange && Boolean(searchTerm || hasDateFilter || typeFilter !== "all" || filter !== "all")}
+        onApply={applyFilters}
+      />
       {visibleItems?.length ? <ul>{visibleItems.map((item) => {
         const delivered = item.kind === "service" && item.status === "delivered";
         const title = delivered ? "tracking.status.delivered" : noticeTitle[noticeType(item)];

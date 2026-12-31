@@ -8,11 +8,12 @@ from base64 import urlsafe_b64encode
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
-from typing import Literal
+from typing import Annotated, Literal
+from unicodedata import normalize
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, model_validator
 from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -27,6 +28,33 @@ COOKIE_NAME = "autoservis_customer_portal_session"
 LEGACY_COOKIE_NAME = "autoservis_customer_session"
 LinkKind = Literal["tracking", "estimate"]
 NoticeKind = Literal["estimate", "invoice", "payment", "service", "delivery", "pickup", "archive"]
+
+
+class NoticeFilterValues(BaseModel):
+    search: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    notice_type: Literal["all", "estimate", "invoice", "payment", "service", "delivery", "pickup"] = "all"
+    read_status: Literal["all", "read", "unread"] = "all"
+    start: date | None = None
+    end: date | None = None
+
+    @model_validator(mode="after")
+    def validate_selection(self):
+        if self.start and self.end and self.start > self.end:
+            raise ValueError("Başlangıç tarihi bitiş tarihinden sonra olamaz")
+        if not (self.search or self.start or self.end or self.notice_type != "all" or self.read_status != "all"):
+            raise ValueError("Kaydetmek için en az bir filtre seçin")
+        return self
+
+
+class SaveNoticeFilter(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    filters: NoticeFilterValues
+
+
+class SavedNoticeFilter(SaveNoticeFilter):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
 
 
 class CustomerCodeRequest(BaseModel):
@@ -718,6 +746,34 @@ def read_all_notifications(response: Response, account: models.CustomerAccount =
         ))
     db.commit()
     return changed
+
+
+@router.get("/notifications/saved-filters", response_model=list[SavedNoticeFilter])
+def list_notice_filters(response: Response, account: models.CustomerAccount = Depends(require_customer),
+                        db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    preset = models.CustomerNoticeSavedFilter
+    return list(db.scalars(select(preset).where(preset.account_id == account.id)
+                           .order_by(preset.created_at.desc(), preset.id)))
+
+
+@router.post("/notifications/saved-filters", response_model=SavedNoticeFilter, status_code=201)
+def save_notice_filter(payload: SaveNoticeFilter, response: Response, account: models.CustomerAccount = Depends(require_customer),
+                       db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    preset = models.CustomerNoticeSavedFilter
+    account_id = account.id
+    name_key = normalize("NFC", payload.name).casefold().replace("ı", "i").replace("i\u0307", "i")
+    saved = preset(account_id=account_id, name=payload.name, name_key=name_key, filters=payload.filters.model_dump(mode="json"))
+    db.add(saved)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if db.scalar(select(preset.id).where(preset.account_id == account_id, preset.name_key == name_key)) is not None:
+            raise HTTPException(status_code=409, detail="Bu adla kayıtlı bir filtre var") from exc
+        raise
+    return saved
 
 
 @router.get("/vehicles", response_model=list[CustomerVehicle])

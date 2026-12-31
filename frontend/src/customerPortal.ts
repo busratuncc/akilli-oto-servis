@@ -39,6 +39,19 @@ export type CustomerInvoice = {
 
 type CustomerNoticeReadState = { read_at: string | null };
 type CustomerNoticeKind = "estimate" | "invoice" | "payment" | "service" | "delivery" | "pickup" | "archive";
+export type CustomerNoticeFilters = {
+  search: string;
+  notice_type: Exclude<CustomerNoticeKind, "archive"> | "all";
+  read_status: "all" | "read" | "unread";
+  start: string | null;
+  end: string | null;
+};
+
+export type CustomerNoticeSavedFilter = {
+  id: string;
+  name: string;
+  filters: CustomerNoticeFilters;
+};
 
 export type CustomerEstimateNotice = CustomerNoticeReadState & {
   estimate_id: string;
@@ -168,6 +181,10 @@ export const customerApi = {
     request<void>(`/customer/notifications/${kind}/${id}/unread`, { method: "PATCH" }),
   readAllNotifications: () =>
     request<Record<CustomerNoticeKind, string[]>>("/customer/notifications/read-all", { method: "PATCH" }),
+  savedNoticeFilters: (signal: AbortSignal) =>
+    request<CustomerNoticeSavedFilter[]>("/customer/notifications/saved-filters", { signal, cache: "no-store" }),
+  saveNoticeFilter: (name: string, filters: CustomerNoticeFilters) =>
+    request<CustomerNoticeSavedFilter>("/customer/notifications/saved-filters", postJson({ name, filters })),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

@@ -1089,6 +1089,22 @@ class ArchivedCustomerNotification(Base):
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class CustomerNoticeSavedFilter(Base):
+    __tablename__ = "customer_notice_saved_filters"
+    __table_args__ = (
+        UniqueConstraint("account_id", "name_key", name="uq_customer_notice_filter_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("customer_accounts.id", ondelete="CASCADE"),
+    )
+    name: Mapped[str] = mapped_column(String(80))
+    name_key: Mapped[str] = mapped_column(String(240))
+    filters: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class CustomerSavedLink(Base):
     __tablename__ = "customer_saved_links"
     __table_args__ = (

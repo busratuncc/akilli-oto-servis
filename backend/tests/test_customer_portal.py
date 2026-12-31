@@ -20,6 +20,44 @@ def sign_in(client, codes, email):
     return code
 
 
+def test_customer_notification_filters_persist_and_are_private(clients, monkeypatch):
+    owner, _ = clients
+    codes = {}
+    monkeypatch.setattr(auth, "_send_otp_email", lambda email, code, *_, **_kwargs: codes.update({email: code}))
+    path = "/api/customer/notifications/saved-filters"
+    payload = {"name": "  Okunmamış faturalar  ", "filters": {
+        "search": "  FTR-123  ", "notice_type": "invoice", "read_status": "unread",
+        "start": "2026-12-01", "end": "2026-12-31",
+    }}
+    assert owner.get(path).status_code == 401
+    assert owner.post(path, json=payload).status_code == 401
+    with TestClient(main.app) as customer, TestClient(main.app) as other, TestClient(main.app) as fresh:
+        sign_in(customer, codes, "filter-owner@example.com")
+        sign_in(other, codes, "filter-other@example.com")
+        assert checked(customer.get(path)) == []
+        response = customer.post(path, json={**payload, "filters": {}})
+        assert response.status_code == 422
+        assert customer.post(path, json={**payload, "name": "  "}).status_code == 422
+        filters = payload["filters"]
+        assert customer.post(path, json={**payload, "filters": {**filters, "start": "2027-01-01"}}).status_code == 422
+        assert customer.post(path, json={**payload, "filters": {**filters, "notice_type": "archive"}}).status_code == 422
+        response = customer.post(path, json=payload)
+        assert response.headers["cache-control"] == "private, no-store"
+        saved = checked(response, 201)
+        assert saved == {"id": saved["id"], "name": "Okunmamış faturalar", "filters": {**filters, "search": "FTR-123"}}
+        assert customer.post(path, json={**payload, "name": "okunmamış faturalar"}).status_code == 409
+        assert customer.post(path, json={**payload, "name": "OKUNMAMIŞ FATURALAR"}).status_code == 409
+        fresh.cookies.set(customer_portal.COOKIE_NAME, customer.cookies.get(customer_portal.COOKIE_NAME))
+        response = fresh.get(path)
+        assert response.headers["cache-control"] == "private, no-store"
+        assert checked(response) == [saved]
+        assert checked(other.get(path)) == []
+        other_saved = checked(other.post(path, json={"name": payload["name"], "filters": {"notice_type": "service"}}), 201)
+        assert other_saved["id"] != saved["id"]
+        assert checked(other.get(path)) == [other_saved]
+        assert checked(fresh.get(path)) == [saved]
+
+
 def test_customer_session_and_saved_links_are_separate_from_workshop_access(clients, monkeypatch):
     owner, other_workshop = clients
     codes = {}
