@@ -5,20 +5,25 @@ import { ApiError } from "../api";
 import { customerApi, type CustomerNoticeFilters, type CustomerNoticeSavedFilter } from "../customerPortal";
 import { useI18n } from "../i18n";
 
-export function CustomerNoticeSavedFilters({ historyOpen, appliedPresetId, filters, canSave, onApply, onApplyDefault, onClearFilters }: {
+export function CustomerNoticeSavedFilters({
+  historyOpen, appliedPresetId, dismissedPresetId, filters, canSave, onApply, onApplyDefault, onClearFilters, onDismissApplied,
+}: {
   historyOpen: boolean;
   appliedPresetId?: string;
+  dismissedPresetId?: string;
   filters: CustomerNoticeFilters;
   canSave: boolean;
   onApply: (filters: CustomerNoticeFilters, presetId?: string) => void;
   onApplyDefault: (filters: CustomerNoticeFilters, presetId: string) => void;
   onClearFilters: () => void;
+  onDismissApplied: (id: string) => void;
 }) {
   const { t } = useI18n();
   const nameId = useId();
   const deletePromptId = useId();
   const summary = useRef<HTMLElement>(null);
   const cancelDelete = useRef<HTMLButtonElement>(null);
+  const undoDismiss = useRef<HTMLButtonElement>(null);
   const [saved, setSaved] = useState<CustomerNoticeSavedFilter[]>();
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<{ id: string; previousFilters: CustomerNoticeFilters; previousPresetId?: string }>();
@@ -33,6 +38,7 @@ export function CustomerNoticeSavedFilters({ historyOpen, appliedPresetId, filte
   const handledOpening = useRef(false);
   const busy = saving || changingDefault || Boolean(confirmDelete);
   const appliedPreset = saved?.find((item) => item.id === appliedPresetId);
+  const dismissedPreset = saved?.find((item) => item.id === dismissedPresetId);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -47,6 +53,10 @@ export function CustomerNoticeSavedFilters({ historyOpen, appliedPresetId, filte
   useEffect(() => {
     if (confirmDelete) cancelDelete.current?.focus();
   }, [confirmDelete]);
+
+  useEffect(() => {
+    if (dismissedPresetId) undoDismiss.current?.focus({ preventScroll: true });
+  }, [dismissedPresetId]);
 
   useEffect(() => {
     if (!historyOpen) {
@@ -206,10 +216,17 @@ export function CustomerNoticeSavedFilters({ historyOpen, appliedPresetId, filte
     <div className={appliedPreset ? "customer-notice-applied-filter" : undefined}>
       {appliedPreset && <Bookmark size={15} aria-hidden="true" />}
       <span role="status">{appliedPreset && t("customer.appliedNoticeFilter", { name: appliedPreset.name })}</span>
-      {appliedPreset && <button type="button" className="icon-button customer-notice-clear-applied"
+      {appliedPreset && <button type="button" className="icon-button customer-notice-clear-applied" disabled={busy}
         aria-label={t("customer.clearAppliedNoticeFilter")} title={t("customer.clearAppliedNoticeFilter")}
-        onClick={() => { onClearFilters(); summary.current?.focus({ preventScroll: true }); }}>
+        onClick={() => onDismissApplied(appliedPreset.id)}>
         <X size={15} aria-hidden="true" />
+      </button>}
+    </div>
+    <div className={dismissedPreset ? "customer-notice-filter-feedback" : undefined}>
+      <span role="status">{dismissedPreset && t("customer.noticeFilterDismissed")}</span>
+      {dismissedPreset && <button ref={undoDismiss} type="button" className="ghost-button customer-notice-action" disabled={busy}
+        onClick={() => { onApply(dismissedPreset.filters, dismissedPreset.id); summary.current?.focus({ preventScroll: true }); }}>
+        {t("customer.undoNoticeFilterDismiss")}
       </button>}
     </div>
     {savedFilters}

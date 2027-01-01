@@ -86,6 +86,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const [items, setItems] = useState<CustomerNotice[]>();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [appliedPresetId, setAppliedPresetId] = useState<string>();
+  const [dismissedPresetId, setDismissedPresetId] = useState<string>();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<keyof typeof noticeFilters>("all");
   const [typeFilter, setTypeFilter] = useState<keyof typeof noticeTypeFilters>("all");
@@ -251,7 +252,10 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
 
   function changeFilters(changed = true) {
     filtersTouched.current = true;
-    if (changed) setAppliedPresetId(undefined);
+    if (changed) {
+      setAppliedPresetId(undefined);
+      setDismissedPresetId(undefined);
+    }
   }
 
   function clearFilters() {
@@ -264,6 +268,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
 
   const applyFilters = useCallback((filters: CustomerNoticeFilters, presetId?: string) => {
     setAppliedPresetId(presetId);
+    setDismissedPresetId(undefined);
     setSearch(filters.search);
     setDateRange({ start: filters.start ?? "", end: filters.end ?? "" });
     setTypeFilter(filters.notice_type);
@@ -282,7 +287,10 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
 
   return <details ref={details} className="part-ready-notifications customer-notifications" onToggle={(event) => {
     if (event.target !== event.currentTarget) return;
-    if (!event.currentTarget.open) filtersTouched.current = false;
+    if (!event.currentTarget.open) {
+      filtersTouched.current = false;
+      setDismissedPresetId(undefined);
+    }
     setHistoryOpen(event.currentTarget.open);
   }}>
     <summary className="icon-button" title={label} aria-label={label}>
@@ -352,11 +360,13 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       <CustomerNoticeSavedFilters
         historyOpen={historyOpen}
         appliedPresetId={appliedPresetId}
+        dismissedPresetId={dismissedPresetId}
         filters={{ search, notice_type: typeFilter, read_status: filter, start: start || null, end: end || null }}
         canSave={!invalidDateRange && Boolean(searchTerm || hasDateFilter || typeFilter !== "all" || filter !== "all")}
         onApply={(saved, presetId) => { filtersTouched.current = true; applyFilters(saved, presetId); }}
         onApplyDefault={applyDefaultFilters}
         onClearFilters={clearFilters}
+        onDismissApplied={(id) => { clearFilters(); setDismissedPresetId(id); }}
       />
       {visibleItems?.length ? <ul>{visibleItems.map((item) => {
         const delivered = item.kind === "service" && item.status === "delivered";

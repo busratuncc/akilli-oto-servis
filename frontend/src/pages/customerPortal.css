@@ -48,6 +48,10 @@
 .customer-notice-clear-applied:hover, .customer-notice-clear-applied:focus-visible {
   background: color-mix(in srgb, var(--orange) 15%, transparent);
 }
+.customer-notice-filter-feedback {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px;
+  margin-bottom: 10px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: .8rem;
+}
 .customer-notice-presets { margin-bottom: 12px; border: 1px solid var(--border); border-radius: 9px; padding: 8px; }
 .customer-notice-presets summary { display: flex; align-items: center; gap: 6px; font-size: .85rem; cursor: pointer; }
 .customer-notice-presets summary::after { content: "+"; margin-inline-start: auto; }
