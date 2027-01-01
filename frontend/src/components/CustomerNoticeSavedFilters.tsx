@@ -5,7 +5,8 @@ import { ApiError } from "../api";
 import { customerApi, type CustomerNoticeFilters, type CustomerNoticeSavedFilter } from "../customerPortal";
 import { useI18n } from "../i18n";
 
-const undoDismissDurationMs = 5000;
+const undoDismissDurationSeconds = 5;
+const millisecondsPerSecond = 1000;
 
 export function CustomerNoticeSavedFilters({
   historyOpen, appliedPresetId, dismissedPresetId, filters, canSave, onApply, onApplyDefault, onClearFilters, onDismissApplied,
@@ -39,6 +40,7 @@ export function CustomerNoticeSavedFilters({
   const [loadError, setLoadError] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [message, setMessage] = useState<{ key: string; name: string }>();
+  const [undoSecondsLeft, setUndoSecondsLeft] = useState(undoDismissDurationSeconds);
   const handledOpening = useRef(false);
   const busy = saving || changingDefault || Boolean(confirmDelete);
   const appliedPreset = saved?.find((item) => item.id === appliedPresetId);
@@ -61,10 +63,22 @@ export function CustomerNoticeSavedFilters({
   useEffect(() => {
     if (!dismissedPresetId) return;
     undoDismiss.current?.focus({ preventScroll: true });
-    const timeout = window.setTimeout(() => {
-      if (undoDismiss.current === document.activeElement) summary.current?.focus({ preventScroll: true });
-      onDismissalExpired(dismissedPresetId);
-    }, undoDismissDurationMs);
+    const presetId = dismissedPresetId;
+    const deadline = performance.now() + undoDismissDurationSeconds * millisecondsPerSecond;
+    let timeout = window.setTimeout(tick, millisecondsPerSecond);
+
+    function tick() {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
+        if (undoDismiss.current === document.activeElement) summary.current?.focus({ preventScroll: true });
+        onDismissalExpired(presetId);
+        return;
+      }
+      const seconds = Math.ceil(remaining / millisecondsPerSecond);
+      setUndoSecondsLeft(seconds);
+      timeout = window.setTimeout(tick, Math.ceil(remaining - (seconds - 1) * millisecondsPerSecond));
+    }
+
     return () => window.clearTimeout(timeout);
   }, [dismissedPresetId, onDismissalExpired]);
 
@@ -228,16 +242,21 @@ export function CustomerNoticeSavedFilters({
       <span role="status">{appliedPreset && t("customer.appliedNoticeFilter", { name: appliedPreset.name })}</span>
       {appliedPreset && <button type="button" className="icon-button customer-notice-clear-applied" disabled={busy}
         aria-label={t("customer.clearAppliedNoticeFilter")} title={t("customer.clearAppliedNoticeFilter")}
-        onClick={() => onDismissApplied(appliedPreset.id)}>
+        onClick={() => { setUndoSecondsLeft(undoDismissDurationSeconds); onDismissApplied(appliedPreset.id); }}>
         <X size={15} aria-hidden="true" />
       </button>}
     </div>
     <div className={dismissedPreset ? "customer-notice-filter-feedback" : undefined}>
       <span role="status">{dismissedPreset && t("customer.noticeFilterDismissed", { name: dismissedPreset.name })}</span>
-      {dismissedPreset && <button ref={undoDismiss} type="button" className="ghost-button customer-notice-action" disabled={busy}
-        onClick={() => { onApply(dismissedPreset.filters, dismissedPreset.id); summary.current?.focus({ preventScroll: true }); }}>
-        {t("customer.undoNoticeFilterDismiss")}
-      </button>}
+      {dismissedPreset && <div className="customer-notice-undo-actions">
+        <button ref={undoDismiss} type="button" className="ghost-button customer-notice-action" disabled={busy}
+          onClick={() => { onApply(dismissedPreset.filters, dismissedPreset.id); summary.current?.focus({ preventScroll: true }); }}>
+          {t("customer.undoNoticeFilterDismiss")}
+        </button>
+        <span role="timer" aria-label={t("customer.noticeFilterUndoTimeLeft")}>
+          {t("customer.noticeFilterUndoSeconds", { seconds: undoSecondsLeft })}
+        </span>
+      </div>}
     </div>
     {savedFilters}
   </>;

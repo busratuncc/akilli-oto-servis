@@ -53,6 +53,8 @@
   margin-bottom: 10px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: .8rem;
 }
 .customer-notice-filter-feedback > span { min-width: 0; overflow-wrap: anywhere; }
+.customer-notice-undo-actions { display: flex; align-items: center; gap: 8px; }
+.customer-notice-undo-actions [role="timer"] { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .customer-notice-presets { margin-bottom: 12px; border: 1px solid var(--border); border-radius: 9px; padding: 8px; }
 .customer-notice-presets summary { display: flex; align-items: center; gap: 6px; font-size: .85rem; cursor: pointer; }
 .customer-notice-presets summary::after { content: "+"; margin-inline-start: auto; }
