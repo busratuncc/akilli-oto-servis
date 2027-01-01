@@ -103,17 +103,24 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const hasFilters = Boolean(search || hasDateFilter || typeFilter !== "all" || filter !== "all");
   const invalidDateRange = Boolean(start && end && start > end);
   const matchingItems = invalidDateRange ? [] : items?.filter((item) => {
-    if (typeFilter !== "all" && noticeType(item) !== typeFilter) return false;
     if (searchTerm && !item.number.toUpperCase().includes(searchTerm)) return false;
     if (!hasDateFilter) return true;
     const day = noticeDay.format(new Date(item.date));
     return (!start || day >= start) && (!end || day <= end);
   });
-  const visibleItems = filter === "all" ? matchingItems : matchingItems?.filter((item) => item.read === (filter === "read"));
+  const matchingReadStatus = filter === "all" ? matchingItems : matchingItems?.filter((item) => item.read === (filter === "read"));
+  const matchingType = typeFilter === "all" ? matchingItems : matchingItems?.filter((item) => noticeType(item) === typeFilter);
+  const visibleItems = typeFilter === "all" ? matchingReadStatus : matchingReadStatus?.filter((item) => noticeType(item) === typeFilter);
   const canShowCounts = Boolean(items && !loadError && !invalidDateRange);
-  const matchingCount = matchingItems?.length ?? 0;
-  const matchingReadCount = matchingItems?.filter((item) => item.read).length ?? 0;
-  const readStatusCounts = { all: matchingCount, read: matchingReadCount, unread: matchingCount - matchingReadCount };
+  const matchingTypeCount = matchingType?.length ?? 0;
+  const matchingReadCount = matchingType?.filter((item) => item.read).length ?? 0;
+  const readStatusCounts = { all: matchingTypeCount, read: matchingReadCount, unread: matchingTypeCount - matchingReadCount };
+  const noticeTypeCounts = new Map<keyof typeof noticeTypeFilters, number>();
+  noticeTypeCounts.set("all", matchingReadStatus?.length ?? 0);
+  for (const item of matchingReadStatus ?? []) {
+    const type = noticeType(item);
+    noticeTypeCounts.set(type, (noticeTypeCounts.get(type) ?? 0) + 1);
+  }
   const emptyMessage = typeFilter !== "all" || hasDateFilter || searchTerm ? "customer.noMatchingNotices" :
     filter === "all" ? "customer.emptyNotificationHistory" :
     filter === "read" ? "customer.noReadNotices" : "customer.noNotifications";
@@ -335,8 +342,10 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
             changeFilters();
             setTypeFilter(event.target.value as keyof typeof noticeTypeFilters);
           }}>
-          {Object.entries(noticeTypeFilters).map(([type, title]) =>
-            <option key={type} value={type}>{t(title)}</option>,
+          {(Object.keys(noticeTypeFilters) as (keyof typeof noticeTypeFilters)[]).map((type) =>
+            <option key={type} value={type}>
+              {t(noticeTypeFilters[type])}{canShowCounts && ` (${formatNumber(noticeTypeCounts.get(type) ?? 0, language)})`}
+            </option>,
           )}
         </select>
       </div>
