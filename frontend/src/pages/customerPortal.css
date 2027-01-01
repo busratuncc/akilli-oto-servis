@@ -39,8 +39,15 @@
   margin: 0 0 10px; padding: 6px 9px; border: 1px solid color-mix(in srgb, var(--orange) 45%, var(--border));
   border-radius: 8px; background: color-mix(in srgb, var(--orange) 10%, transparent); font-size: .8rem; overflow-wrap: anywhere;
 }
-.customer-notice-applied-filter svg { flex: none; color: var(--orange); }
+.customer-notice-applied-filter > svg { flex: none; color: var(--orange); }
 .customer-notice-applied-filter span { min-width: 0; }
+.customer-notice-applied-filter .customer-notice-clear-applied {
+  flex: none; width: 30px; height: 30px; padding: 0; border-color: transparent;
+  border-radius: 6px; background: transparent; color: inherit;
+}
+.customer-notice-clear-applied:hover, .customer-notice-clear-applied:focus-visible {
+  background: color-mix(in srgb, var(--orange) 15%, transparent);
+}
 .customer-notice-presets { margin-bottom: 12px; border: 1px solid var(--border); border-radius: 9px; padding: 8px; }
 .customer-notice-presets summary { display: flex; align-items: center; gap: 6px; font-size: .85rem; cursor: pointer; }
 .customer-notice-presets summary::after { content: "+"; margin-inline-start: auto; }

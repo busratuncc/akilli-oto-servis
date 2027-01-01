@@ -1,18 +1,18 @@
-import { Bookmark, Pencil, Star, Trash2 } from "lucide-react";
+import { Bookmark, Pencil, Star, Trash2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../api";
 import { customerApi, type CustomerNoticeFilters, type CustomerNoticeSavedFilter } from "../customerPortal";
 import { useI18n } from "../i18n";
 
-export function CustomerNoticeSavedFilters({ historyOpen, appliedPresetId, filters, canSave, onApply, onApplyDefault, onDeleteDefault }: {
+export function CustomerNoticeSavedFilters({ historyOpen, appliedPresetId, filters, canSave, onApply, onApplyDefault, onClearFilters }: {
   historyOpen: boolean;
   appliedPresetId?: string;
   filters: CustomerNoticeFilters;
   canSave: boolean;
   onApply: (filters: CustomerNoticeFilters, presetId?: string) => void;
   onApplyDefault: (filters: CustomerNoticeFilters, presetId: string) => void;
-  onDeleteDefault: () => void;
+  onClearFilters: () => void;
 }) {
   const { t } = useI18n();
   const nameId = useId();
@@ -87,7 +87,7 @@ export function CustomerNoticeSavedFilters({ historyOpen, appliedPresetId, filte
         if (!(problem instanceof ApiError && problem.status === 404)) throw problem;
       });
       setSaved((current) => current?.filter((filter) => filter.id !== item.id));
-      if (item.is_default) onDeleteDefault();
+      if (item.is_default) onClearFilters();
       setConfirmDelete(undefined);
       setMessage({ key: "customer.noticeFilterDeleted", name: item.name });
       summary.current?.focus();
@@ -203,11 +203,14 @@ export function CustomerNoticeSavedFilters({ historyOpen, appliedPresetId, filte
   </details>;
 
   return <>
-    <div role="status">
-      {appliedPreset && <p className="customer-notice-applied-filter">
-        <Bookmark size={15} aria-hidden="true" />
-        <span>{t("customer.appliedNoticeFilter", { name: appliedPreset.name })}</span>
-      </p>}
+    <div className={appliedPreset ? "customer-notice-applied-filter" : undefined}>
+      {appliedPreset && <Bookmark size={15} aria-hidden="true" />}
+      <span role="status">{appliedPreset && t("customer.appliedNoticeFilter", { name: appliedPreset.name })}</span>
+      {appliedPreset && <button type="button" className="icon-button customer-notice-clear-applied"
+        aria-label={t("customer.clearAppliedNoticeFilter")} title={t("customer.clearAppliedNoticeFilter")}
+        onClick={() => { onClearFilters(); summary.current?.focus({ preventScroll: true }); }}>
+        <X size={15} aria-hidden="true" />
+      </button>}
     </div>
     {savedFilters}
   </>;
