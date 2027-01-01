@@ -30,6 +30,7 @@ export function CustomerNoticeSavedFilters({
   const summary = useRef<HTMLElement>(null);
   const cancelDelete = useRef<HTMLButtonElement>(null);
   const undoDismiss = useRef<HTMLButtonElement>(null);
+  const undoFeedback = useRef<HTMLDivElement>(null);
   const [saved, setSaved] = useState<CustomerNoticeSavedFilter[]>();
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<{ id: string; previousFilters: CustomerNoticeFilters; previousPresetId?: string }>();
@@ -42,6 +43,7 @@ export function CustomerNoticeSavedFilters({
   const [saveError, setSaveError] = useState("");
   const [message, setMessage] = useState<{ key: string; name: string }>();
   const [undoSecondsLeft, setUndoSecondsLeft] = useState(undoDismissDurationSeconds);
+  const [undoPaused, setUndoPaused] = useState(false);
   const handledOpening = useRef(false);
   const busy = saving || changingDefault || Boolean(confirmDelete);
   const appliedPreset = saved?.find((item) => item.id === appliedPresetId);
@@ -62,10 +64,12 @@ export function CustomerNoticeSavedFilters({
   }, [confirmDelete]);
 
   useEffect(() => {
-    if (!dismissedPresetId) return;
+    const feedback = undoFeedback.current;
+    if (!dismissedPresetId || !feedback) return;
     undoDismiss.current?.focus({ preventScroll: true });
     const presetId = dismissedPresetId;
-    const deadline = performance.now() + undoDismissDurationMs;
+    let deadline = performance.now() + undoDismissDurationMs;
+    let pausedRemaining: number | undefined;
     let timeout = window.setTimeout(tick, millisecondsPerSecond);
 
     function tick() {
@@ -80,7 +84,39 @@ export function CustomerNoticeSavedFilters({
       timeout = window.setTimeout(tick, Math.ceil(remaining - (seconds - 1) * millisecondsPerSecond));
     }
 
-    return () => window.clearTimeout(timeout);
+    function pause() {
+      if (pausedRemaining !== undefined) return;
+      window.clearTimeout(timeout);
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
+        tick();
+        return;
+      }
+      pausedRemaining = remaining;
+      setUndoSecondsLeft(Math.ceil(remaining / millisecondsPerSecond));
+      setUndoPaused(true);
+    }
+
+    function enter(event: PointerEvent) {
+      if (event.pointerType === "mouse") pause();
+    }
+
+    function resume(event: PointerEvent) {
+      if (event.pointerType !== "mouse" || pausedRemaining === undefined) return;
+      deadline = performance.now() + pausedRemaining;
+      pausedRemaining = undefined;
+      setUndoPaused(false);
+      tick();
+    }
+
+    feedback.addEventListener("pointerenter", enter);
+    feedback.addEventListener("pointerleave", resume);
+    if (window.matchMedia("(hover: hover)").matches && feedback.matches(":hover")) pause();
+    return () => {
+      window.clearTimeout(timeout);
+      feedback.removeEventListener("pointerenter", enter);
+      feedback.removeEventListener("pointerleave", resume);
+    };
   }, [dismissedPresetId, onDismissalExpired]);
 
   useEffect(() => {
@@ -243,11 +279,15 @@ export function CustomerNoticeSavedFilters({
       <span role="status">{appliedPreset && t("customer.appliedNoticeFilter", { name: appliedPreset.name })}</span>
       {appliedPreset && <button type="button" className="icon-button customer-notice-clear-applied" disabled={busy}
         aria-label={t("customer.clearAppliedNoticeFilter")} title={t("customer.clearAppliedNoticeFilter")}
-        onClick={() => { setUndoSecondsLeft(undoDismissDurationSeconds); onDismissApplied(appliedPreset.id); }}>
+        onClick={() => {
+          setUndoSecondsLeft(undoDismissDurationSeconds);
+          setUndoPaused(false);
+          onDismissApplied(appliedPreset.id);
+        }}>
         <X size={15} aria-hidden="true" />
       </button>}
     </div>
-    <div className={dismissedPreset ? "customer-notice-filter-feedback" : undefined}>
+    <div ref={undoFeedback} className={dismissedPreset ? "customer-notice-filter-feedback" : undefined}>
       <span role="status">{dismissedPreset && t("customer.noticeFilterDismissed", { name: dismissedPreset.name })}</span>
       {dismissedPreset && <div className="customer-notice-undo-actions">
         <button ref={undoDismiss} type="button" className="ghost-button customer-notice-action" disabled={busy}
@@ -261,6 +301,7 @@ export function CustomerNoticeSavedFilters({
       {dismissedPreset && <div className="customer-notice-undo-track" aria-hidden="true">
         <div className="customer-notice-undo-fill" style={{
           animationDuration: `${undoDismissDurationMs}ms`,
+          animationPlayState: undoPaused ? "paused" : "running",
           transform: `scaleX(${undoSecondsLeft / undoDismissDurationSeconds})`,
         }} />
       </div>}
