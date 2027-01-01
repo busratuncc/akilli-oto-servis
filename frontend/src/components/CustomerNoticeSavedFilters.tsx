@@ -223,7 +223,7 @@ export function CustomerNoticeSavedFilters({
       </button>}
     </div>
     <div className={dismissedPreset ? "customer-notice-filter-feedback" : undefined}>
-      <span role="status">{dismissedPreset && t("customer.noticeFilterDismissed")}</span>
+      <span role="status">{dismissedPreset && t("customer.noticeFilterDismissed", { name: dismissedPreset.name })}</span>
       {dismissedPreset && <button ref={undoDismiss} type="button" className="ghost-button customer-notice-action" disabled={busy}
         onClick={() => { onApply(dismissedPreset.filters, dismissedPreset.id); summary.current?.focus({ preventScroll: true }); }}>
         {t("customer.undoNoticeFilterDismiss")}
