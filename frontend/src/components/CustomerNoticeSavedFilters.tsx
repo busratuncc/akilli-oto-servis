@@ -31,6 +31,7 @@ export function CustomerNoticeSavedFilters({
   const cancelDelete = useRef<HTMLButtonElement>(null);
   const undoDismiss = useRef<HTMLButtonElement>(null);
   const undoFeedback = useRef<HTMLDivElement>(null);
+  const undoStatus = useRef<HTMLSpanElement>(null);
   const [saved, setSaved] = useState<CustomerNoticeSavedFilter[]>();
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<{ id: string; previousFilters: CustomerNoticeFilters; previousPresetId?: string }>();
@@ -65,17 +66,21 @@ export function CustomerNoticeSavedFilters({
 
   useEffect(() => {
     const feedback = undoFeedback.current;
-    if (!dismissedPresetId || !feedback) return;
-    undoDismiss.current?.focus({ preventScroll: true });
+    const undoButton = undoDismiss.current;
+    const status = undoStatus.current;
+    if (!dismissedPresetId || !feedback || !undoButton || !status) return;
+    status.focus({ preventScroll: true });
     const presetId = dismissedPresetId;
     let deadline = performance.now() + undoDismissDurationMs;
     let pausedRemaining: number | undefined;
+    let mouseOverFeedback = window.matchMedia("(hover: hover)").matches && feedback.matches(":hover");
+    let keyboardOnUndo = false;
     let timeout = window.setTimeout(tick, millisecondsPerSecond);
 
     function tick() {
       const remaining = deadline - performance.now();
       if (remaining <= 0) {
-        if (undoDismiss.current === document.activeElement) summary.current?.focus({ preventScroll: true });
+        if (undoFeedback.current?.contains(document.activeElement)) summary.current?.focus({ preventScroll: true });
         onDismissalExpired(presetId);
         return;
       }
@@ -97,25 +102,41 @@ export function CustomerNoticeSavedFilters({
       setUndoPaused(true);
     }
 
-    function enter(event: PointerEvent) {
-      if (event.pointerType === "mouse") pause();
-    }
-
-    function resume(event: PointerEvent) {
-      if (event.pointerType !== "mouse" || pausedRemaining === undefined) return;
+    function resume() {
+      if (pausedRemaining === undefined) return;
       deadline = performance.now() + pausedRemaining;
       pausedRemaining = undefined;
       setUndoPaused(false);
       tick();
     }
 
-    feedback.addEventListener("pointerenter", enter);
-    feedback.addEventListener("pointerleave", resume);
-    if (window.matchMedia("(hover: hover)").matches && feedback.matches(":hover")) pause();
+    function updatePause() {
+      if (mouseOverFeedback || keyboardOnUndo) pause();
+      else resume();
+    }
+
+    function updateHover(event: PointerEvent) {
+      if (event.pointerType !== "mouse") return;
+      mouseOverFeedback = event.type === "pointerenter";
+      updatePause();
+    }
+
+    function updateUndoFocus(event: FocusEvent) {
+      keyboardOnUndo = event.type === "focus" && undoButton?.matches(":focus-visible") === true;
+      updatePause();
+    }
+
+    feedback.addEventListener("pointerenter", updateHover);
+    feedback.addEventListener("pointerleave", updateHover);
+    undoButton.addEventListener("focus", updateUndoFocus);
+    undoButton.addEventListener("blur", updateUndoFocus);
+    updatePause();
     return () => {
       window.clearTimeout(timeout);
-      feedback.removeEventListener("pointerenter", enter);
-      feedback.removeEventListener("pointerleave", resume);
+      feedback.removeEventListener("pointerenter", updateHover);
+      feedback.removeEventListener("pointerleave", updateHover);
+      undoButton.removeEventListener("focus", updateUndoFocus);
+      undoButton.removeEventListener("blur", updateUndoFocus);
     };
   }, [dismissedPresetId, onDismissalExpired]);
 
@@ -288,7 +309,9 @@ export function CustomerNoticeSavedFilters({
       </button>}
     </div>
     <div ref={undoFeedback} className={dismissedPreset ? "customer-notice-filter-feedback" : undefined}>
-      <span role="status">{dismissedPreset && t("customer.noticeFilterDismissed", { name: dismissedPreset.name })}</span>
+      <span ref={undoStatus} role="status" tabIndex={-1}>
+        {dismissedPreset && t("customer.noticeFilterDismissed", { name: dismissedPreset.name })}
+      </span>
       {dismissedPreset && <div className="customer-notice-undo-actions">
         <button ref={undoDismiss} type="button" className="ghost-button customer-notice-action" disabled={busy}
           onClick={() => { onApply(dismissedPreset.filters, dismissedPreset.id); summary.current?.focus({ preventScroll: true }); }}>
