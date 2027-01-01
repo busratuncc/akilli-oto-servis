@@ -34,6 +34,7 @@
 .customer-notice-dates label { display: grid; gap: 4px; min-width: 0; }
 .customer-notice-dates input { min-width: 0; min-height: 36px; padding: 6px 8px; }
 .customer-notice-filter-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.customer-notice-result-count { margin: 0 0 8px; color: var(--muted); font-size: .8rem; font-weight: 650; }
 .customer-notice-applied-filter {
   display: flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%;
   margin: 0 0 10px; padding: 6px 9px; border: 1px solid color-mix(in srgb, var(--orange) 45%, var(--border));

@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { ApiError } from "../api";
 import { customerApi, type ArchivedCustomerNotice, type CustomerNoticeFilters, type CustomerServiceStatusNotice } from "../customerPortal";
 import { useI18n } from "../i18n";
-import { formatCurrency, formatDate, formatDateOnly } from "../utils";
+import { formatCurrency, formatDate, formatDateOnly, formatNumber } from "../utils";
 import { CustomerNoticeSavedFilters } from "./CustomerNoticeSavedFilters";
 
 type CustomerNotice = {
@@ -373,6 +373,13 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
         onDismissApplied={(id) => { clearFilters(); setDismissedPresetId(id); }}
         onDismissalExpired={expireDismissal}
       />
+      <div role="status">
+        {items && visibleItems && !loadError && !invalidDateRange && <p className="customer-notice-result-count">
+          {t(hasFilters ? "customer.filteredNoticeCount" : "customer.totalNoticeCount", {
+            count: formatNumber(visibleItems.length, language), total: formatNumber(items.length, language),
+          })}
+        </p>}
+      </div>
       {visibleItems?.length ? <ul>{visibleItems.map((item) => {
         const delivered = item.kind === "service" && item.status === "delivered";
         const title = delivered ? "tracking.status.delivered" : noticeTitle[noticeType(item)];
