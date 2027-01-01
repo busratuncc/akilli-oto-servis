@@ -5,12 +5,13 @@ import { ApiError } from "../api";
 import { customerApi, type CustomerNoticeFilters, type CustomerNoticeSavedFilter } from "../customerPortal";
 import { useI18n } from "../i18n";
 
-export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onApply, onApplyDefault, onDeleteDefault }: {
+export function CustomerNoticeSavedFilters({ historyOpen, appliedPresetId, filters, canSave, onApply, onApplyDefault, onDeleteDefault }: {
   historyOpen: boolean;
+  appliedPresetId?: string;
   filters: CustomerNoticeFilters;
   canSave: boolean;
-  onApply: (filters: CustomerNoticeFilters) => void;
-  onApplyDefault: (filters: CustomerNoticeFilters) => void;
+  onApply: (filters: CustomerNoticeFilters, presetId?: string) => void;
+  onApplyDefault: (filters: CustomerNoticeFilters, presetId: string) => void;
   onDeleteDefault: () => void;
 }) {
   const { t } = useI18n();
@@ -20,7 +21,7 @@ export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onAp
   const cancelDelete = useRef<HTMLButtonElement>(null);
   const [saved, setSaved] = useState<CustomerNoticeSavedFilter[]>();
   const [name, setName] = useState("");
-  const [editing, setEditing] = useState<{ id: string; previousFilters: CustomerNoticeFilters }>();
+  const [editing, setEditing] = useState<{ id: string; previousFilters: CustomerNoticeFilters; previousPresetId?: string }>();
   const [saving, setSaving] = useState(false);
   const [changingDefault, setChangingDefault] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<CustomerNoticeSavedFilter>();
@@ -31,6 +32,7 @@ export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onAp
   const [message, setMessage] = useState<{ key: string; name: string }>();
   const handledOpening = useRef(false);
   const busy = saving || changingDefault || Boolean(confirmDelete);
+  const appliedPreset = saved?.find((item) => item.id === appliedPresetId);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -54,7 +56,7 @@ export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onAp
     if (!saved || handledOpening.current) return;
     handledOpening.current = true;
     const defaultFilter = saved.find((item) => item.is_default);
-    if (defaultFilter && !editing) onApplyDefault(defaultFilter.filters);
+    if (defaultFilter && !editing) onApplyDefault(defaultFilter.filters, defaultFilter.id);
   }, [historyOpen, saved, editing, onApplyDefault]);
 
   async function changeDefault(item: CustomerNoticeSavedFilter) {
@@ -98,16 +100,16 @@ export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onAp
   }
 
   function edit(item: CustomerNoticeSavedFilter) {
-    setEditing({ id: item.id, previousFilters: filters });
+    setEditing({ id: item.id, previousFilters: filters, previousPresetId: appliedPresetId });
     setName(item.name);
     setSaveError("");
     setMessage(undefined);
-    onApply(item.filters);
+    onApply(item.filters, item.id);
   }
 
   function cancelEdit() {
     if (!editing) return;
-    onApply(editing.previousFilters);
+    onApply(editing.previousFilters, editing.previousPresetId);
     setEditing(undefined);
     setName("");
     setSaveError("");
@@ -138,12 +140,12 @@ export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onAp
     }
   }
 
-  return <details className="customer-notice-presets">
+  const savedFilters = <details className="customer-notice-presets">
     <summary ref={summary}><Bookmark size={15} aria-hidden="true" />{t("customer.savedNoticeFilters")}</summary>
     {saved?.length ? <div className="customer-notice-preset-list" role="group" aria-label={t("customer.applyNoticeFilters")}>
       {saved.map((item) => <div key={item.id} className="customer-notice-preset-row">
         <button type="button" className="ghost-button customer-notice-action" disabled={busy || Boolean(editing)}
-          onClick={() => { onApply(item.filters); setMessage(undefined); setSaveError(""); }}>
+          onClick={() => { onApply(item.filters, item.id); setMessage(undefined); setSaveError(""); }}>
           {item.name}
         </button>
         <button type="button" className="ghost-button customer-notice-action" disabled={busy || Boolean(editing)}
@@ -199,4 +201,14 @@ export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onAp
     {saveError && <p className="inline-warning" role="alert">{t(saveError)}</p>}
     {message && <p role="status">{t(message.key, { name: message.name })}</p>}
   </details>;
+
+  return <>
+    <div role="status">
+      {appliedPreset && <p className="customer-notice-applied-filter">
+        <Bookmark size={15} aria-hidden="true" />
+        <span>{t("customer.appliedNoticeFilter", { name: appliedPreset.name })}</span>
+      </p>}
+    </div>
+    {savedFilters}
+  </>;
 }

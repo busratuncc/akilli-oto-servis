@@ -85,6 +85,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const dateRangeErrorId = useId();
   const [items, setItems] = useState<CustomerNotice[]>();
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [appliedPresetId, setAppliedPresetId] = useState<string>();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<keyof typeof noticeFilters>("all");
   const [typeFilter, setTypeFilter] = useState<keyof typeof noticeTypeFilters>("all");
@@ -248,22 +249,29 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     }
   }
 
+  function changeFilters(changed = true) {
+    filtersTouched.current = true;
+    if (changed) setAppliedPresetId(undefined);
+  }
+
   function clearFilters() {
+    changeFilters();
     setSearch("");
     setDateRange(emptyDateRange);
     setTypeFilter("all");
     setFilter("all");
   }
 
-  const applyFilters = useCallback((filters: CustomerNoticeFilters) => {
+  const applyFilters = useCallback((filters: CustomerNoticeFilters, presetId?: string) => {
+    setAppliedPresetId(presetId);
     setSearch(filters.search);
     setDateRange({ start: filters.start ?? "", end: filters.end ?? "" });
     setTypeFilter(filters.notice_type);
     setFilter(filters.read_status);
   }, []);
 
-  const applyDefaultFilters = useCallback((filters: CustomerNoticeFilters) => {
-    if (!filtersTouched.current) applyFilters(filters);
+  const applyDefaultFilters = useCallback((filters: CustomerNoticeFilters, presetId: string) => {
+    if (!filtersTouched.current) applyFilters(filters, presetId);
   }, [applyFilters]);
 
   async function open(item: CustomerNotice) {
@@ -291,7 +299,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       <div className="customer-notice-filters" role="group" aria-label={t("customer.notificationFilter")}>
         {(Object.keys(noticeFilters) as (keyof typeof noticeFilters)[]).map((value) =>
           <button key={value} type="button" aria-pressed={filter === value}
-            onClick={() => { filtersTouched.current = true; setFilter(value); }}>
+            onClick={() => { changeFilters(filter !== value); setFilter(value); }}>
             {t(noticeFilters[value])}
           </button>,
         )}
@@ -299,13 +307,13 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       <div className="customer-notice-field">
         <label htmlFor={searchId}>{t("customer.noticeSearch")}</label>
         <input id={searchId} type="search" value={search} maxLength={120} autoComplete="off" spellCheck={false}
-          onChange={(event) => { filtersTouched.current = true; setSearch(event.target.value); }} />
+          onChange={(event) => { changeFilters(); setSearch(event.target.value); }} />
       </div>
       <div className="customer-notice-field">
         <label htmlFor={typeFilterId}>{t("customer.notificationTypeFilter")}</label>
         <select id={typeFilterId} value={typeFilter}
           onChange={(event) => {
-            filtersTouched.current = true;
+            changeFilters();
             setTypeFilter(event.target.value as keyof typeof noticeTypeFilters);
           }}>
           {Object.entries(noticeTypeFilters).map(([type, title]) =>
@@ -319,22 +327,22 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
           <label>
             {t("vehicleHistory.startDate")}
             <input type="date" value={start} aria-invalid={invalidDateRange || undefined}
-              onChange={(event) => { filtersTouched.current = true; setDateRange({ start: event.target.value, end }); }} />
+              onChange={(event) => { changeFilters(); setDateRange({ start: event.target.value, end }); }} />
           </label>
           <label>
             {t("vehicleHistory.endDate")}
             <input type="date" value={end} aria-invalid={invalidDateRange || undefined}
-              onChange={(event) => { filtersTouched.current = true; setDateRange({ start, end: event.target.value }); }} />
+              onChange={(event) => { changeFilters(); setDateRange({ start, end: event.target.value }); }} />
           </label>
         </div>
       </fieldset>
       <div className="customer-notice-filter-actions">
         {hasDateFilter && <button type="button" className="ghost-button customer-notice-action"
-          onClick={() => { filtersTouched.current = true; setDateRange(emptyDateRange); }}>
+          onClick={() => { changeFilters(); setDateRange(emptyDateRange); }}>
           {t("customer.clearNoticeDates")}
         </button>}
         <button type="button" className="ghost-button customer-notice-action" disabled={!hasFilters}
-          onClick={() => { filtersTouched.current = true; clearFilters(); }}>
+          onClick={clearFilters}>
           {t("customer.clearNoticeFilters")}
         </button>
       </div>
@@ -343,9 +351,10 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       </p>}
       <CustomerNoticeSavedFilters
         historyOpen={historyOpen}
+        appliedPresetId={appliedPresetId}
         filters={{ search, notice_type: typeFilter, read_status: filter, start: start || null, end: end || null }}
         canSave={!invalidDateRange && Boolean(searchTerm || hasDateFilter || typeFilter !== "all" || filter !== "all")}
-        onApply={(saved) => { filtersTouched.current = true; applyFilters(saved); }}
+        onApply={(saved, presetId) => { filtersTouched.current = true; applyFilters(saved, presetId); }}
         onApplyDefault={applyDefaultFilters}
         onDeleteDefault={clearFilters}
       />
