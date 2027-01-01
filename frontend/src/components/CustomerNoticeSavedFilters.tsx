@@ -5,8 +5,11 @@ import { ApiError } from "../api";
 import { customerApi, type CustomerNoticeFilters, type CustomerNoticeSavedFilter } from "../customerPortal";
 import { useI18n } from "../i18n";
 
+const undoDismissDurationMs = 5000;
+
 export function CustomerNoticeSavedFilters({
   historyOpen, appliedPresetId, dismissedPresetId, filters, canSave, onApply, onApplyDefault, onClearFilters, onDismissApplied,
+  onDismissalExpired,
 }: {
   historyOpen: boolean;
   appliedPresetId?: string;
@@ -17,6 +20,7 @@ export function CustomerNoticeSavedFilters({
   onApplyDefault: (filters: CustomerNoticeFilters, presetId: string) => void;
   onClearFilters: () => void;
   onDismissApplied: (id: string) => void;
+  onDismissalExpired: (id: string) => void;
 }) {
   const { t } = useI18n();
   const nameId = useId();
@@ -55,8 +59,14 @@ export function CustomerNoticeSavedFilters({
   }, [confirmDelete]);
 
   useEffect(() => {
-    if (dismissedPresetId) undoDismiss.current?.focus({ preventScroll: true });
-  }, [dismissedPresetId]);
+    if (!dismissedPresetId) return;
+    undoDismiss.current?.focus({ preventScroll: true });
+    const timeout = window.setTimeout(() => {
+      if (undoDismiss.current === document.activeElement) summary.current?.focus({ preventScroll: true });
+      onDismissalExpired(dismissedPresetId);
+    }, undoDismissDurationMs);
+    return () => window.clearTimeout(timeout);
+  }, [dismissedPresetId, onDismissalExpired]);
 
   useEffect(() => {
     if (!historyOpen) {

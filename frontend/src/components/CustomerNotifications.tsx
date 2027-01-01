@@ -279,6 +279,10 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
     if (!filtersTouched.current) applyFilters(filters, presetId);
   }, [applyFilters]);
 
+  const expireDismissal = useCallback((id: string) => {
+    setDismissedPresetId((current) => current === id ? undefined : current);
+  }, []);
+
   async function open(item: CustomerNotice) {
     if (!item.read && !(await markNotice(item, true))) return;
     if (details.current) details.current.open = false;
@@ -367,6 +371,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
         onApplyDefault={applyDefaultFilters}
         onClearFilters={clearFilters}
         onDismissApplied={(id) => { clearFilters(); setDismissedPresetId(id); }}
+        onDismissalExpired={expireDismissal}
       />
       {visibleItems?.length ? <ul>{visibleItems.map((item) => {
         const delivered = item.kind === "service" && item.status === "delivered";
