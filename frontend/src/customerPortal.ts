@@ -192,6 +192,8 @@ export const customerApi = {
   setDefaultNoticeFilter: (id: string, isDefault: boolean) =>
     request<void>(`/customer/notifications/saved-filters/${id}/default`,
       { ...postJson({ is_default: isDefault }), method: "PUT" }),
+  deleteNoticeFilter: (id: string) =>
+    request<void>(`/customer/notifications/saved-filters/${id}`, { method: "DELETE" }),
   links: (signal?: AbortSignal) => request<CustomerSavedLink[]>("/customer/links", { signal }),
   save: (link: SharedLink) => request<CustomerSavedLink>("/customer/links", postJson(link)),
   open: (id: string) => request<{ path: string }>(`/customer/links/${id}/open`),

@@ -1,30 +1,36 @@
-import { Bookmark, Pencil, Star } from "lucide-react";
+import { Bookmark, Pencil, Star, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../api";
 import { customerApi, type CustomerNoticeFilters, type CustomerNoticeSavedFilter } from "../customerPortal";
 import { useI18n } from "../i18n";
 
-export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onApply, onApplyDefault }: {
+export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onApply, onApplyDefault, onDeleteDefault }: {
   historyOpen: boolean;
   filters: CustomerNoticeFilters;
   canSave: boolean;
   onApply: (filters: CustomerNoticeFilters) => void;
   onApplyDefault: (filters: CustomerNoticeFilters) => void;
+  onDeleteDefault: () => void;
 }) {
   const { t } = useI18n();
   const nameId = useId();
+  const deletePromptId = useId();
+  const summary = useRef<HTMLElement>(null);
+  const cancelDelete = useRef<HTMLButtonElement>(null);
   const [saved, setSaved] = useState<CustomerNoticeSavedFilter[]>();
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<{ id: string; previousFilters: CustomerNoticeFilters }>();
   const [saving, setSaving] = useState(false);
   const [changingDefault, setChangingDefault] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<CustomerNoticeSavedFilter>();
+  const [deleting, setDeleting] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loadError, setLoadError] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [message, setMessage] = useState<{ key: string; name: string }>();
   const handledOpening = useRef(false);
-  const busy = saving || changingDefault;
+  const busy = saving || changingDefault || Boolean(confirmDelete);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -35,6 +41,10 @@ export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onAp
     });
     return () => controller.abort();
   }, [loadAttempt]);
+
+  useEffect(() => {
+    if (confirmDelete) cancelDelete.current?.focus();
+  }, [confirmDelete]);
 
   useEffect(() => {
     if (!historyOpen) {
@@ -63,6 +73,27 @@ export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onAp
         ? "customer.sessionExpired" : "customer.noticeDefaultFailed");
     } finally {
       setChangingDefault(false);
+    }
+  }
+
+  async function remove(item: CustomerNoticeSavedFilter) {
+    if (deleting) return;
+    setDeleting(true);
+    setSaveError("");
+    try {
+      await customerApi.deleteNoticeFilter(item.id).catch((problem: unknown) => {
+        if (!(problem instanceof ApiError && problem.status === 404)) throw problem;
+      });
+      setSaved((current) => current?.filter((filter) => filter.id !== item.id));
+      if (item.is_default) onDeleteDefault();
+      setConfirmDelete(undefined);
+      setMessage({ key: "customer.noticeFilterDeleted", name: item.name });
+      summary.current?.focus();
+    } catch (problem) {
+      setSaveError(problem instanceof ApiError && problem.status === 401
+        ? "customer.sessionExpired" : "customer.noticeFilterDeleteFailed");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -108,7 +139,7 @@ export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onAp
   }
 
   return <details className="customer-notice-presets">
-    <summary><Bookmark size={15} aria-hidden="true" />{t("customer.savedNoticeFilters")}</summary>
+    <summary ref={summary}><Bookmark size={15} aria-hidden="true" />{t("customer.savedNoticeFilters")}</summary>
     {saved?.length ? <div className="customer-notice-preset-list" role="group" aria-label={t("customer.applyNoticeFilters")}>
       {saved.map((item) => <div key={item.id} className="customer-notice-preset-row">
         <button type="button" className="ghost-button customer-notice-action" disabled={busy || Boolean(editing)}
@@ -125,6 +156,11 @@ export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onAp
           onClick={() => void changeDefault(item)}>
           <Star size={14} fill={item.is_default ? "currentColor" : "none"} aria-hidden="true" />
         </button>
+        <button type="button" className="ghost-button customer-notice-action" disabled={busy || Boolean(editing)}
+          aria-label={t("customer.deleteNamedNoticeFilter", { name: item.name })} title={t("customer.deleteNoticeFilter")}
+          onClick={() => { setConfirmDelete(item); setMessage(undefined); setSaveError(""); }}>
+          <Trash2 size={14} aria-hidden="true" />
+        </button>
       </div>)}
     </div> : <p role={loadError ? "alert" : "status"}>{t(loadError ? "customer.noticeFiltersLoadFailed" :
       saved ? "customer.noSavedNoticeFilters" : "common.loading")}</p>}
@@ -132,11 +168,23 @@ export function CustomerNoticeSavedFilters({ historyOpen, filters, canSave, onAp
       onClick={() => { setLoadError(false); setLoadAttempt((attempt) => attempt + 1); }}>
       {t("customer.retryNoticeFilters")}
     </button>}
+    {confirmDelete && <div className="customer-notice-delete-confirm" role="group" aria-labelledby={deletePromptId}>
+      <p id={deletePromptId}>{t(confirmDelete.is_default ? "customer.confirmDeleteDefaultNoticeFilter" :
+        "customer.confirmDeleteNoticeFilter", { name: confirmDelete.name })}</p>
+      <div className="customer-notice-preset-list">
+        <button ref={cancelDelete} type="button" className="ghost-button customer-notice-action" disabled={deleting}
+          onClick={() => { setConfirmDelete(undefined); setSaveError(""); summary.current?.focus(); }}>
+          {t("common.cancel")}
+        </button>
+        <button type="button" className="primary-button customer-notice-action" disabled={deleting}
+          onClick={() => void remove(confirmDelete)}>{t("customer.deleteNoticeFilter")}</button>
+      </div>
+    </div>}
     {saved && (canSave || editing) && <form onSubmit={(event) => void save(event)}>
       {editing && <p className="customer-notice-edit-help">{t("customer.editNoticeFilterHelp")}</p>}
       <div className="customer-notice-field">
         <label htmlFor={nameId}>{t("customer.noticeFilterName")}</label>
-        <input id={nameId} value={name} maxLength={80} disabled={saving}
+        <input id={nameId} value={name} maxLength={80} disabled={saving || Boolean(confirmDelete)}
           onChange={(event) => { setName(event.target.value); setSaveError(""); setMessage(undefined); }} />
       </div>
       <div className="customer-notice-preset-list">

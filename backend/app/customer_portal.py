@@ -782,6 +782,16 @@ def update_notice_filter(filter_id: uuid.UUID, payload: SaveNoticeFilter, respon
     return write_notice_filter(db, saved, payload)
 
 
+@router.delete("/notifications/saved-filters/{filter_id}", status_code=204)
+def delete_notice_filter(filter_id: uuid.UUID, account: models.CustomerAccount = Depends(require_customer),
+                         db: Session = Depends(get_db)):
+    preset = models.CustomerNoticeSavedFilter
+    removed = db.scalar(delete(preset).where(preset.id == filter_id, preset.account_id == account.id).returning(preset.id))
+    if removed is None:
+        raise HTTPException(status_code=404, detail="Kayıtlı filtre bulunamadı")
+    db.commit()
+
+
 @router.put("/notifications/saved-filters/{filter_id}/default", status_code=204)
 def set_default_notice_filter(filter_id: uuid.UUID, payload: NoticeFilterDefault,
                               account: models.CustomerAccount = Depends(require_customer), db: Session = Depends(get_db)):

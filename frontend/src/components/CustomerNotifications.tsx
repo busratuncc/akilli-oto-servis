@@ -347,6 +347,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
         canSave={!invalidDateRange && Boolean(searchTerm || hasDateFilter || typeFilter !== "all" || filter !== "all")}
         onApply={(saved) => { filtersTouched.current = true; applyFilters(saved); }}
         onApplyDefault={applyDefaultFilters}
+        onDeleteDefault={clearFilters}
       />
       {visibleItems?.length ? <ul>{visibleItems.map((item) => {
         const delivered = item.kind === "service" && item.status === "delivered";

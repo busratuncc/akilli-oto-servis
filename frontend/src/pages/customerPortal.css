@@ -47,6 +47,8 @@
 .customer-notice-presets form { margin-top: 8px; }
 .customer-notice-presets p { margin: 6px 0 0; font-size: .8rem; overflow-wrap: anywhere; }
 .customer-notice-presets .customer-notice-edit-help { margin-bottom: 8px; }
+.customer-notice-delete-confirm { margin-top: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
+.customer-notice-delete-confirm p { margin: 0 0 8px; }
 .customer-notice-presets button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .customer-notice-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 .customer-notice-meta .customer-notice-unread { color: var(--orange); font-weight: 700; }

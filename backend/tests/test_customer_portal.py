@@ -106,6 +106,18 @@ def test_customer_notification_filters_persist_and_are_private(clients, monkeypa
         assert customer.put(conflict_default, json={"is_default": False}).status_code == 204
         assert defaults(fresh) == []
 
+        assert customer.put(default_endpoint, json=select_default).status_code == 204
+        assert owner.delete(endpoint).status_code == 401
+        assert other.delete(endpoint).status_code == 404
+        assert defaults(fresh) == [saved["id"]]
+        assert customer.delete(endpoint).status_code == 204
+        assert customer.delete(endpoint).status_code == 404
+        assert checked(fresh.get(path)) == [conflicting]
+        assert defaults(fresh) == []
+        assert checked(other.get(path)) == [other_saved]
+        assert customer.delete(f"{path}/{conflicting['id']}").status_code == 204
+        assert checked(fresh.get(path)) == []
+
 
 def test_customer_session_and_saved_links_are_separate_from_workshop_access(clients, monkeypatch):
     owner, other_workshop = clients
