@@ -102,14 +102,18 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
   const hasDateFilter = Boolean(start || end);
   const hasFilters = Boolean(search || hasDateFilter || typeFilter !== "all" || filter !== "all");
   const invalidDateRange = Boolean(start && end && start > end);
-  const visibleItems = invalidDateRange ? [] : items?.filter((item) => {
-    if (filter !== "all" && item.read !== (filter === "read")) return false;
+  const matchingItems = invalidDateRange ? [] : items?.filter((item) => {
     if (typeFilter !== "all" && noticeType(item) !== typeFilter) return false;
     if (searchTerm && !item.number.toUpperCase().includes(searchTerm)) return false;
     if (!hasDateFilter) return true;
     const day = noticeDay.format(new Date(item.date));
     return (!start || day >= start) && (!end || day <= end);
   });
+  const visibleItems = filter === "all" ? matchingItems : matchingItems?.filter((item) => item.read === (filter === "read"));
+  const canShowCounts = Boolean(items && !loadError && !invalidDateRange);
+  const matchingCount = matchingItems?.length ?? 0;
+  const matchingReadCount = matchingItems?.filter((item) => item.read).length ?? 0;
+  const readStatusCounts = { all: matchingCount, read: matchingReadCount, unread: matchingCount - matchingReadCount };
   const emptyMessage = typeFilter !== "all" || hasDateFilter || searchTerm ? "customer.noMatchingNotices" :
     filter === "all" ? "customer.emptyNotificationHistory" :
     filter === "read" ? "customer.noReadNotices" : "customer.noNotifications";
@@ -312,7 +316,10 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
         {(Object.keys(noticeFilters) as (keyof typeof noticeFilters)[]).map((value) =>
           <button key={value} type="button" aria-pressed={filter === value}
             onClick={() => { changeFilters(filter !== value); setFilter(value); }}>
-            {t(noticeFilters[value])}
+            <span>{t(noticeFilters[value])}</span>
+            {canShowCounts && <span className="customer-notice-status-count">
+              {formatNumber(readStatusCounts[value], language)}
+            </span>}
           </button>,
         )}
       </div>
@@ -374,7 +381,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
         onDismissalExpired={expireDismissal}
       />
       <div role="status">
-        {items && visibleItems && !loadError && !invalidDateRange && <p className="customer-notice-result-count">
+        {canShowCounts && items && visibleItems && <p className="customer-notice-result-count">
           {t(hasFilters ? "customer.filteredNoticeCount" : "customer.totalNoticeCount", {
             count: formatNumber(visibleItems.length, language), total: formatNumber(items.length, language),
           })}
