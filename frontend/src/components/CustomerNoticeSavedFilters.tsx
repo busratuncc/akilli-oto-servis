@@ -7,6 +7,7 @@ import { useI18n } from "../i18n";
 
 const undoDismissDurationSeconds = 5;
 const millisecondsPerSecond = 1000;
+const undoDismissDurationMs = undoDismissDurationSeconds * millisecondsPerSecond;
 
 export function CustomerNoticeSavedFilters({
   historyOpen, appliedPresetId, dismissedPresetId, filters, canSave, onApply, onApplyDefault, onClearFilters, onDismissApplied,
@@ -64,7 +65,7 @@ export function CustomerNoticeSavedFilters({
     if (!dismissedPresetId) return;
     undoDismiss.current?.focus({ preventScroll: true });
     const presetId = dismissedPresetId;
-    const deadline = performance.now() + undoDismissDurationSeconds * millisecondsPerSecond;
+    const deadline = performance.now() + undoDismissDurationMs;
     let timeout = window.setTimeout(tick, millisecondsPerSecond);
 
     function tick() {
@@ -256,6 +257,12 @@ export function CustomerNoticeSavedFilters({
         <span role="timer" aria-label={t("customer.noticeFilterUndoTimeLeft")}>
           {t("customer.noticeFilterUndoSeconds", { seconds: undoSecondsLeft })}
         </span>
+      </div>}
+      {dismissedPreset && <div className="customer-notice-undo-track" aria-hidden="true">
+        <div className="customer-notice-undo-fill" style={{
+          animationDuration: `${undoDismissDurationMs}ms`,
+          transform: `scaleX(${undoSecondsLeft / undoDismissDurationSeconds})`,
+        }} />
       </div>}
     </div>
     {savedFilters}
