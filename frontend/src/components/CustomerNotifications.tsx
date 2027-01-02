@@ -337,16 +337,17 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       </div>
       <div className="customer-notice-field">
         <label htmlFor={typeFilterId}>{t("customer.notificationTypeFilter")}</label>
-        <select id={typeFilterId} value={typeFilter}
+        <select id={typeFilterId} className="customer-notice-type-filter" value={typeFilter}
           onChange={(event) => {
             changeFilters();
             setTypeFilter(event.target.value as keyof typeof noticeTypeFilters);
           }}>
-          {(Object.keys(noticeTypeFilters) as (keyof typeof noticeTypeFilters)[]).map((type) =>
-            <option key={type} value={type}>
-              {t(noticeTypeFilters[type])}{canShowCounts && ` (${formatNumber(noticeTypeCounts.get(type) ?? 0, language)})`}
-            </option>,
-          )}
+          {(Object.keys(noticeTypeFilters) as (keyof typeof noticeTypeFilters)[]).map((type) => {
+            const count = noticeTypeCounts.get(type) ?? 0;
+            return <option key={type} value={type} disabled={canShowCounts && type !== "all" && count === 0}>
+              {t(noticeTypeFilters[type])}{canShowCounts && ` (${formatNumber(count, language)})`}
+            </option>;
+          })}
         </select>
       </div>
       <fieldset className="customer-notice-dates" aria-describedby={invalidDateRange ? dateRangeErrorId : undefined}>

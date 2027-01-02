@@ -35,6 +35,8 @@
 }
 .customer-notice-field { display: grid; gap: 5px; margin-bottom: 12px; color: var(--muted); font-size: .8rem; }
 .customer-notice-field :is(input, select) { min-width: 0; min-height: 36px; padding: 6px 8px; }
+.customer-notice-type-filter option:disabled,
+.customer-notice-type-filter:has(option:checked:disabled) { color: var(--muted); }
 .customer-notice-dates { min-width: 0; border: 0; padding: 0; margin: 0 0 12px; color: var(--muted); font-size: .8rem; }
 .customer-notice-dates legend { padding: 0; margin-bottom: 5px; }
 .customer-notice-dates > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 122px), 1fr)); gap: 8px; }
