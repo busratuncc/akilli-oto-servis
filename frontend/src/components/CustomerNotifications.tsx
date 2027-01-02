@@ -322,6 +322,7 @@ export function CustomerNotifications({ refreshKey }: { refreshKey: number }) {
       <div className="customer-notice-filters" role="group" aria-label={t("customer.notificationFilter")}>
         {(Object.keys(noticeFilters) as (keyof typeof noticeFilters)[]).map((value) =>
           <button key={value} type="button" aria-pressed={filter === value}
+            disabled={canShowCounts && value !== "all" && readStatusCounts[value] === 0}
             onClick={() => { changeFilters(filter !== value); setFilter(value); }}>
             <span>{t(noticeFilters[value])}</span>
             {canShowCounts && <span className="customer-notice-status-count">

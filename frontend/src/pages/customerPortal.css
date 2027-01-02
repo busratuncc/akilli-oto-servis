@@ -33,6 +33,10 @@
   flex: none; min-width: 18px; padding-inline: 4px; border-radius: 999px;
   background: var(--border); color: var(--text); font-size: .75rem; font-variant-numeric: tabular-nums;
 }
+.customer-notice-filters button:disabled {
+  color: var(--muted); border-color: var(--border); background: transparent; cursor: default; opacity: .65;
+}
+.customer-notice-filters button:disabled .customer-notice-status-count { color: inherit; }
 .customer-notice-field { display: grid; gap: 5px; margin-bottom: 12px; color: var(--muted); font-size: .8rem; }
 .customer-notice-field :is(input, select) { min-width: 0; min-height: 36px; padding: 6px 8px; }
 .customer-notice-type-filter option:disabled,
